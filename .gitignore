@@ -27,6 +27,7 @@ android/app/src/main/java/uniffi/
 
 # Vercel
 .vercel/
+.env*
 
 # Bench / temp artifacts
 *.log
