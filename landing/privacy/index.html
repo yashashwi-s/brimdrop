@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Brimdrop Privacy Policy | Mac and Android Data Use</title>
+  <meta name="description" content="How Brimdrop for Mac and Android handles notifications, clipboard items, files, direct QUIC connections, blind relay fallback, and your privacy controls.">
+  <meta name="author" content="Yashashwi Singhania">
+  <meta name="robots" content="index, follow">
+  <meta name="googlebot" content="index, follow, max-video-preview:-1, max-image-preview:large, max-snippet:-1">
+  <link rel="canonical" href="https://brimdrop.app/privacy/">
+  <link rel="manifest" href="../site.webmanifest">
+  <link rel="icon" type="image/png" sizes="64x64" href="../assets/brimdrop-favicon-64.png">
+  <link rel="apple-touch-icon" sizes="192x192" href="../assets/brimdrop-icon-192.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Brimdrop">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:url" content="https://brimdrop.app/privacy/">
+  <meta property="og:title" content="Brimdrop Privacy Policy | Mac and Android Data Use">
+  <meta property="og:description" content="Zero cloud accounts, zero message or photo storage, on-device OTP and password filtering, and end-to-end encrypted QUIC sync.">
+  <meta property="og:image" content="https://brimdrop.app/assets/social-og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Brimdrop for Mac and Android — Direct QUIC Sync">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Brimdrop Privacy Policy | Mac and Android Data Use">
+  <meta name="twitter:description" content="Direct encrypted sync between your Mac and Android. Zero cloud accounts, zero trackers.">
+  <meta name="twitter:image" content="https://brimdrop.app/assets/social-og.png">
+  <link rel="stylesheet" href="../styles.css">
+  <script src="../app.js" defer></script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebPage",
+        "@id": "https://brimdrop.app/privacy/#page",
+        "url": "https://brimdrop.app/privacy/",
+        "name": "Brimdrop Privacy Policy",
+        "description": "Privacy policy explaining how Brimdrop for Mac and Brimdrop for Android process synced data directly between paired devices.",
+        "dateModified": "2026-12-05",
+        "isPartOf": { "@id": "https://brimdrop.app/#website" },
+        "breadcrumb": { "@id": "https://brimdrop.app/privacy/#breadcrumb" },
+        "about": [
+          { "@id": "https://brimdrop.app/#software" },
+          { "@id": "https://brimdrop.app/android/#app" }
+        ]
+      },
+      {
+        "@type": "BreadcrumbList",
+        "@id": "https://brimdrop.app/privacy/#breadcrumb",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Brimdrop", "item": "https://brimdrop.app/" },
+          { "@type": "ListItem", "position": 2, "name": "Privacy Policy", "item": "https://brimdrop.app/privacy/" }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body id="top">
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <nav class="wrap site-nav" aria-label="Primary">
+    <a class="brand" href="../" aria-label="Brimdrop home">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="30" height="30" viewBox="0 0 64 64" fill="none">
+          <defs>
+            <linearGradient id="priv-hdr-bg" x1="32" y1="0" x2="32" y2="64" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#22252B"/>
+              <stop offset="100%" stop-color="#0F1115"/>
+            </linearGradient>
+            <linearGradient id="priv-hdr-white" x1="32" y1="17" x2="32" y2="47" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FAFBFC"/>
+              <stop offset="100%" stop-color="#E6E9EE"/>
+            </linearGradient>
+            <linearGradient id="priv-hdr-orange" x1="31" y1="28" x2="31" y2="36" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FF5D2B"/>
+              <stop offset="100%" stop-color="#E53E0E"/>
+            </linearGradient>
+          </defs>
+          <rect width="64" height="64" rx="14.5" fill="url(#priv-hdr-bg)"/>
+          <rect x="12.5" y="17" width="10.5" height="30" rx="3.4" fill="url(#priv-hdr-white)"/>
+          <rect x="31.5" y="17" width="20" height="30" rx="4.5" fill="#F4F5F7" fill-opacity="0.14" stroke="url(#priv-hdr-white)" stroke-width="2.4"/>
+          <rect x="18" y="28" width="26" height="8" rx="4" fill="url(#priv-hdr-orange)"/>
+        </svg>
+      </span>
+      <span>Brimdrop</span>
+    </a>
+
+    <div class="nav-links">
+      <a href="../#features">Features</a>
+      <a href="../#faq">FAQs</a>
+      <a href="../support/">Support</a>
+      <a href="./" aria-current="page">Privacy</a>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme" aria-pressed="false" title="Switch light or dark theme">
+        <span class="theme-icon theme-icon-sun" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+        </span>
+        <span class="theme-icon theme-icon-moon" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>
+        </span>
+        <span class="theme-label" id="theme-label">Theme</span>
+      </button>
+      <a class="nav-download" href="../#install">Get Brimdrop &darr;</a>
+    </div>
+  </nav>
+
+  <main id="main">
+    <header class="wrap doc-header">
+      <p class="breadcrumb"><a href="../">Brimdrop</a> / Privacy Policy</p>
+      <h1>Your devices.<br><em>Your keys.</em></h1>
+      <p class="intro">Brimdrop moves notifications, clipboard items, photos, and files directly between your paired Mac and Android. There is no Brimdrop account and no cloud server storing your content. Effective date: December 5, 2026.</p>
+    </header>
+
+    <div class="wrap doc-layout">
+      <aside class="doc-toc" aria-label="On this page">
+        <nav>
+          <p class="label">On this page</p>
+          <a href="#what-we-process">What Brimdrop processes</a>
+          <a href="#direct-and-relay">Direct QUIC &amp; blind relay</a>
+          <a href="#sensitive-filtering">OTP &amp; password protection</a>
+          <a href="#permissions">Permissions &amp; your control</a>
+          <a href="#analytics-website">Analytics, website &amp; third parties</a>
+          <a href="#retention-contact">Retention, deletion &amp; contact</a>
+        </nav>
+      </aside>
+
+      <div class="doc-body">
+        <section id="what-we-process">
+          <h2>What Brimdrop processes</h2>
+          <p>Brimdrop does not require registration, an email address, or a cloud profile. The Mac app (<code>com.brimdrop.app</code>) and Android companion (<code>com.brimdrop.android</code>) process only the data you explicitly enable to sync between your paired devices:</p>
+          <ul class="doc-list">
+            <li><strong>Notifications:</strong> Incoming notification metadata, text, and reply actions sent from your Android phone to your paired Mac when Notification sync is enabled.</li>
+            <li><strong>Clipboard:</strong> Copied text and PNG/TIFF screenshots synchronized between paired devices when Clipboard sync is enabled.</li>
+            <li><strong>Files, folders &amp; recent photos:</strong> Files you choose to send or recent photo thumbnails/originals you pull to your Mac.</li>
+            <li><strong>Device status:</strong> Battery level, charging state, network type, and media playback controls shown in the Mac menu bar.</li>
+          </ul>
+          <p>None of this content is uploaded to a Brimdrop database or retained on any Brimdrop server.</p>
+        </section>
+
+        <section id="direct-and-relay">
+          <h2>Direct connection &amp; encrypted relay</h2>
+          <p>Pairing exchanges local Ed25519 device keys through a single-use <code>brimdrop://pair</code> QR code. All traffic between your Mac and Android runs over mutually authenticated TLS 1.3 QUIC (<code>brimdrop/sync/1</code>) with replay protection.</p>
+          <p>By default, Brimdrop connects directly over local Wi-Fi (refreshed via local <code>_brimdrop._udp</code> Bonjour/NSD), your own Tailscale HTTPS endpoint if configured, or direct NAT-traversed QUIC. Only when strict network firewalls block direct UDP does Brimdrop fall back to the encrypted relay (<code>relay.brimdrop.app</code>), which forwards opaque encrypted packets and handles transient routing metadata (such as public NodeIds and connection IPs) without holding decryption keys or inspecting payloads. You can restrict or disable clipboard and file sync on the relay route at any time in Route Policy.</p>
+        </section>
+
+        <section id="sensitive-filtering">
+          <h2>OTP &amp; password-manager protection</h2>
+          <p>Brimdrop requests <strong>zero</strong> SMS, call-log, accessibility, or sensitive-notification permissions on Android. On the phone, Brimdrop respects Android 13+/15 OS redaction and filters recognized one-time verification codes (2FA/OTP) and authenticator notifications before they leave the device.</p>
+          <p>For clipboard sync, Brimdrop on macOS checks pasteboard markers used by password managers (including concealed and transient types used by 1Password, Bitwarden, Apple Passwords, and KeePassXC), and Brimdrop on Android checks <code>EXTRA_IS_SENSITIVE</code>. Items that an app marks as sensitive or concealed are skipped. Unmarked plain text copied from apps that do not set OS privacy flags will sync normally when Clipboard sync is turned on.</p>
+        </section>
+
+        <section id="permissions">
+          <h2>Permissions &amp; your control</h2>
+          <ul class="doc-list">
+            <li><strong>macOS App Sandbox:</strong> Runs strictly inside Apple&rsquo;s App Sandbox using only 4 minimal entitlements (<code>app-sandbox</code>, <code>network.client</code>, <code>network.server</code>, and <code>files.user-selected.read-write</code>) with zero privileged helper daemons.</li>
+            <li><strong>Android permissions:</strong> Notification access is used solely to mirror and reply to notifications; camera access is used only to scan the pairing QR code; photo/media access is used only for the recent photos strip and file transfers; foreground service keeps active transfers and sync reliable.</li>
+            <li><strong>Per-route toggles:</strong> You can disable Notifications, Clipboard, or Files independently per route (LAN, Tailscale, Direct QUIC, Relay) or unpair a device in one click.</li>
+          </ul>
+        </section>
+
+        <section id="analytics-website">
+          <h2>Analytics, website &amp; third parties</h2>
+          <p><strong>The apps:</strong> Brimdrop for Mac and Brimdrop for Android contain zero third-party analytics SDKs, zero advertising identifiers, and zero hidden telemetry. Opt-in diagnostics export is manually triggered by you and strips notification text, clipboard entries, and file names.</p>
+          <p><strong>This website:</strong> This site loads zero external CDN scripts, zero tracking pixels, and zero cookies. Your light/dark theme toggle preference is saved locally in your browser&rsquo;s <code>localStorage</code>. Standard infrastructure access logs may be processed transiently by our static host (Vercel) for security and delivery.</p>
+          <p><strong>Distribution &amp; billing:</strong> Mac App Store downloads, trials, and purchases are processed by Apple under Apple&rsquo;s Privacy Policy. Public source code and signed Android APK releases are hosted on GitHub under GitHub&rsquo;s Privacy Statement.</p>
+        </section>
+
+        <section id="retention-contact">
+          <h2>Retention, deletion &amp; contact</h2>
+          <p>Pairing keys, route preferences, and received files live strictly on your own Mac and Android phone. Unpairing removes the trusted peer key from the app immediately; uninstalling deletes local app state, and received files can be deleted anytime from Finder or your Android Downloads folder.</p>
+          <p>If you email support, we keep your message only as long as needed to help resolve your question and delete support correspondence on request. To ask a privacy question or request deletion of support emails, contact Yashashwi Singhania at <a href="mailto:support@brimdrop.app?subject=Brimdrop%20privacy">support@brimdrop.app</a> or visit <a href="../support/">Brimdrop Support</a>.</p>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="wrap site-footer">
+    <a class="footer-brand" href="../">Brimdrop</a>
+    <p class="footer-credit">Built by <a href="https://yashashwi.me" rel="noopener">Yashashwi Singhania</a>.</p>
+    <nav class="footer-nav" aria-label="Footer">
+      <a href="../#features">Features</a>
+      <a href="../#faq">FAQs</a>
+      <a href="../android/">Android APK</a>
+      <a href="../support/">Support</a>
+      <a href="./" aria-current="page">Privacy</a>
+      <a href="https://github.com/yashashwi-s/brimdrop" rel="noopener">Source &nearr;</a>
+    </nav>
+  </footer>
+</body>
+</html>

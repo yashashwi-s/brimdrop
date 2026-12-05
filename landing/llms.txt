@@ -1,11 +1,13 @@
 # Brimdrop
 
-> Your Android, native in the Mac menu bar. Brimdrop is a native SwiftUI macOS menu-bar app (`com.brimdrop.app`, Mac App Store) paired with a free direct-download Kotlin Android companion APK (`com.brimdrop.android`), powered by an embedded Rust + `iroh v1.6.0` QUIC peer-to-peer engine (`brimdrop/sync/1`) with zero cloud accounts.
+> Your Android, native in the Mac menu bar. Brimdrop is a native SwiftUI macOS menu-bar app (`com.brimdrop.app`, Mac App Store) paired with a free direct-download Kotlin Android companion APK (`com.brimdrop.android`), powered by an embedded Rust + `iroh v1.6.0` QUIC peer-to-peer engine (`brimdrop/sync/1`) with zero cloud accounts. Built by Yashashwi Singhania.
 
 Full consolidated reference for AI and search tools: https://brimdrop.app/llms-full.txt
 
 ## Canonical resources
-- [Brimdrop for Mac + Android (Homepage)](https://brimdrop.app/): Product overview, interactive menu-bar preview, measured QUIC benchmarks, 7-competitor matrix, Mac App Store download, and audited FAQs.
-- [Direct Android APK Download & Sideload Guide](https://brimdrop.app/android/): Free direct signed Android APK download (no Play Store account required), SHA-256 verification, 0 SMS/OTP permissions disclosure, and OEM-specific sideload instructions for Pixel, Samsung One UI, Xiaomi HyperOS, and OnePlus OxygenOS.
+- [Brimdrop for Mac (Homepage)](https://brimdrop.app/): Product overview, interactive menu-bar preview, measured QUIC benchmarks, competitor comparison, 2-step setup, and audited FAQs.
+- [Brimdrop Android APK Setup Guide](https://brimdrop.app/android/): Free direct signed Android APK setup (no Google Play account required), SHA-256 verification, 0 SMS/OTP permissions disclosure, and OEM-specific sideload instructions for Pixel, Samsung One UI, Xiaomi HyperOS, and OnePlus OxygenOS.
+- [Brimdrop Support](https://brimdrop.app/support/): Pairing, Local Network permissions, notification/clipboard sync, Android background battery survival, trial/purchases, and developer contact.
+- [Brimdrop Privacy Policy](https://brimdrop.app/privacy/): Local-first data handling, Ed25519 QUIC & blind relay details, OTP and password-manager protection, zero analytics, and data deletion.
 - [Full consolidated AI reference](https://brimdrop.app/llms-full.txt): Complete product facts, measured benchmarks, competitor comparison, installation guides, security model, and audited Q&A capsules.
 - [Open-source repository](https://github.com/yashashwi-s/brimdrop): Full Rust (`brimdrop-core`, `brimdrop-ffi`), macOS SwiftUI, Android Kotlin, self-hosted `iroh-relay`, and benchmark source code.

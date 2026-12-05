@@ -4,8 +4,6 @@
   <url>
     <loc>https://brimdrop.app/</loc>
     <lastmod>2026-12-05</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>1.0</priority>
     <image:image>
       <image:loc>https://brimdrop.app/assets/social-og.png</image:loc>
       <image:title>Brimdrop for Mac and Android — Direct QUIC Sync</image:title>
@@ -18,11 +16,17 @@
   <url>
     <loc>https://brimdrop.app/android/</loc>
     <lastmod>2026-12-05</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.9</priority>
     <image:image>
       <image:loc>https://brimdrop.app/assets/android-apk-qr.png</image:loc>
       <image:title>Brimdrop Direct Android APK Download QR Code</image:title>
     </image:image>
+  </url>
+  <url>
+    <loc>https://brimdrop.app/support/</loc>
+    <lastmod>2026-12-05</lastmod>
+  </url>
+  <url>
+    <loc>https://brimdrop.app/privacy/</loc>
+    <lastmod>2026-12-05</lastmod>
   </url>
 </urlset>

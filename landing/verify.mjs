@@ -18,6 +18,8 @@ const require = createRequire(import.meta.url);
 const paths = {
   html: path.join(__dirname, "index.html"),
   androidHtml: path.join(__dirname, "android", "index.html"),
+  supportHtml: path.join(__dirname, "support", "index.html"),
+  privacyHtml: path.join(__dirname, "privacy", "index.html"),
   css: path.join(__dirname, "styles.css"),
   js: path.join(__dirname, "app.js"),
   readme: path.join(__dirname, "README.md"),
@@ -180,7 +182,7 @@ await runCheck("2. HTML structure, studio logo, benchmarks, comparison matrix & 
     seenIds.add(id);
   }
 
-  // Required interactive controls (hero popover, benchmarks, route demo, matrix, waitlist)
+  // Required interactive controls (hero popover, benchmarks, route demo, matrix)
   for (const requiredId of [
     "theme-toggle",
     "hero-popover",
@@ -203,21 +205,15 @@ await runCheck("2. HTML structure, studio logo, benchmarks, comparison matrix & 
     "demo-decision-result",
     "compare",
     "compare-matrix",
-    "waitlist-form",
-    "waitlist-email",
-    "waitlist-oem",
-    "waitlist-macos",
-    "waitlist-usecases-fieldset",
-    "waitlist-company-website",
-    "waitlist-submit",
-    "export-json-btn",
-    "export-csv-btn",
+    "mac-appstore-cta",
+    "android-apk-cta",
   ]) {
     assert.ok(seenIds.has(requiredId), `Missing expected id="${requiredId}"`);
   }
 
-  // Zero unfilled placeholders
+  // Zero unfilled placeholders & waitlist removed from homepage
   assert.doesNotMatch(html, /MATRIX_ROWS|MATRIX_NOTES|TODO|FIXME/);
+  assert.ok(!seenIds.has("waitlist-form"), "Waitlist section should be removed from homepage");
 
   // Measured benchmark figures from docs/benchmarks.md
   for (const metric of ["51.8 MB/s", "47.5 MB/s", "46.2 MB/s", "0.95 ms", "21.44 ms", "22.6"]) {
@@ -235,23 +231,6 @@ await runCheck("2. HTML structure, studio logo, benchmarks, comparison matrix & 
   ]) {
     assert.ok(html.includes(rival), `Missing competitor column "${rival}"`);
   }
-
-  // Android OEM selector options
-  for (const oem of ["Pixel", "Samsung", "Xiaomi", "OnePlus/Realme", "Other"]) {
-    assert.ok(html.includes(`>${oem}</option>`), `Missing Android OEM option "${oem}"`);
-  }
-
-  // macOS version selector options
-  for (const ver of ["14 Sonoma", "15 Sequoia", "26/27"]) {
-    assert.ok(html.includes(`>${ver}</option>`), `Missing macOS version option "${ver}"`);
-  }
-
-  // Honeypot attributes
-  assert.match(
-    html,
-    /<input[^>]*id="waitlist-company-website"[^>]*tabindex="-1"[^>]*autocomplete="off"/i,
-    "Honeypot input missing tabindex=\"-1\" or autocomplete=\"off\""
-  );
 
   // Core positioning & Brimdrop identifiers
   assert.match(html, /Your Android, native in the Mac menu bar/i);
@@ -271,8 +250,6 @@ await runCheck("2. HTML structure, studio logo, benchmarks, comparison matrix & 
     "section",
     "article",
     "form",
-    "fieldset",
-    "select",
     "table",
     "ol",
     "ul",
@@ -790,7 +767,7 @@ await runCheck("14. Technical SEO metadata, connected JSON-LD @graph & 1:1 FAQPa
   const ld = JSON.parse(ldMatch[1]);
   assert.ok(Array.isArray(ld["@graph"]), "JSON-LD must contain @graph array");
   const types = new Set(ld["@graph"].map((n) => n["@type"]));
-  for (const t of ["WebSite", "Organization", "WebPage", "SoftwareApplication", "FAQPage"]) {
+  for (const t of ["WebSite", "Person", "WebPage", "SoftwareApplication", "FAQPage"]) {
     assert.ok(types.has(t), `Homepage JSON-LD @graph missing @type ${t}`);
   }
   const faqNode = ld["@graph"].find((n) => n["@type"] === "FAQPage");
@@ -810,6 +787,8 @@ await runCheck("15. AEO / GEO manifests (robots.txt AI bots, sitemap.xml, llms.t
   const sitemap = fs.readFileSync(paths.sitemap, "utf8");
   assert.ok(sitemap.includes("<loc>https://brimdrop.app/</loc>"), "sitemap missing homepage");
   assert.ok(sitemap.includes("<loc>https://brimdrop.app/android/</loc>"), "sitemap missing /android/");
+  assert.ok(sitemap.includes("<loc>https://brimdrop.app/support/</loc>"), "sitemap missing /support/");
+  assert.ok(sitemap.includes("<loc>https://brimdrop.app/privacy/</loc>"), "sitemap missing /privacy/");
   assert.ok(sitemap.includes("<image:image>"), "sitemap missing image entries");
 
   const llms = fs.readFileSync(paths.llms, "utf8");
@@ -839,6 +818,39 @@ await runCheck("16. Dedicated Android direct APK download & OEM sideload page (l
   const types = new Set(ld["@graph"].map((n) => n["@type"]));
   for (const t of ["WebPage", "BreadcrumbList", "SoftwareApplication", "HowTo"]) {
     assert.ok(types.has(t), `Android page JSON-LD @graph missing @type ${t}`);
+  }
+});
+
+await runCheck("17. Support & Privacy Policy pages + clean attribution footers (no crawler links)", () => {
+  const supportHtml = fs.readFileSync(paths.supportHtml, "utf8");
+  const privacyHtml = fs.readFileSync(paths.privacyHtml, "utf8");
+  const homeHtml = fs.readFileSync(paths.html, "utf8");
+  const apkHtml = fs.readFileSync(paths.androidHtml, "utf8");
+
+  assert.ok(supportHtml.includes('<link rel="canonical" href="https://brimdrop.app/support/">'), "Missing support canonical");
+  assert.ok(privacyHtml.includes('<link rel="canonical" href="https://brimdrop.app/privacy/">'), "Missing privacy canonical");
+  assert.equal((supportHtml.match(/<h1\b/gi) || []).length, 1, "Support page must have exactly 1 <h1>");
+  assert.equal((privacyHtml.match(/<h1\b/gi) || []).length, 1, "Privacy page must have exactly 1 <h1>");
+
+  const supportLd = JSON.parse(supportHtml.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+  const supportTypes = new Set(supportLd["@graph"].map((n) => n["@type"]));
+  assert.ok(supportTypes.has("ContactPage") && supportTypes.has("BreadcrumbList"), "Support JSON-LD missing ContactPage/BreadcrumbList");
+
+  const privacyLd = JSON.parse(privacyHtml.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+  const privacyTypes = new Set(privacyLd["@graph"].map((n) => n["@type"]));
+  assert.ok(privacyTypes.has("WebPage") && privacyTypes.has("BreadcrumbList"), "Privacy JSON-LD missing WebPage/BreadcrumbList");
+
+  for (const [name, doc] of [
+    ["index.html", homeHtml],
+    ["android/index.html", apkHtml],
+    ["support/index.html", supportHtml],
+    ["privacy/index.html", privacyHtml],
+  ]) {
+    const footerMatch = doc.match(/<footer\b[\s\S]*?<\/footer>/i);
+    assert.ok(footerMatch, `Missing <footer> in ${name}`);
+    const footer = footerMatch[0];
+    assert.ok(footer.includes("Yashashwi Singhania"), `Footer missing attribution in ${name}`);
+    assert.doesNotMatch(footer, /llms\.txt|robots\.txt|sitemap\.xml/i, `Footer must not list crawler files in ${name}`);
   }
 });
 
