@@ -25,6 +25,9 @@ android/app/src/main/java/uniffi/
 *.jks
 *.keystore
 
+# Vercel
+.vercel/
+
 # Bench / temp artifacts
 *.log
 /tmp/
