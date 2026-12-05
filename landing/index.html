@@ -107,10 +107,10 @@
         "mainEntity": [
           {
             "@type": "Question",
-            "name": "How is Brimdrop different from LocalSend, NearDrop, Blip, and KDE Connect?",
+            "name": "How is Brimdrop different from AndroMeld, AirSync, LinkMyMac, EasyJoin, Synqed, LocalSend, and Blip?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Brimdrop combines Mac menu-bar companion features (inline notification reply, live battery, recent photos, screenshot clipboard, ring phone, media remote) with fast resumable file and folder transfers that work off-LAN without cloud accounts. LocalSend, NearDrop, and KDE Connect stop working away from Wi-Fi or skip companion workflows, while Blip requires an account and transfers files only."
+              "text": "AndroMeld and EasyJoin Pro also offer account-free remote P2P, and AirSync works off-LAN over Tailscale. Brimdrop focuses on a lightweight, open-source Rust QUIC engine (4-stripe BBRv3 with resumable chunks and 0-byte dedup), automatic zero-config LAN/Tailscale/Direct/Relay switching with per-route permission scopes, and zero Accessibility, ADB, or SMS permissions — unlike file-only tools (LocalSend, Blip) or LAN-only companions (LinkMyMac, Synqed, KDE Connect)."
             }
           },
           {
@@ -494,85 +494,86 @@
 
         <div class="proof-stats">
           <div class="proof-stat">
-            <strong>55.0<span> MB/s</span></strong>
-            <span>1 GiB resumable transfer across 4 parallel streams (local Mac loopback test)</span>
+            <strong>4<span> streams</span></strong>
+            <span>Parallel BBRv3 QUIC stripes with SHA-256 chunk resume and 0-byte dedup for identical files</span>
           </div>
           <div class="proof-stat">
-            <strong>0.95<span> ms</span></strong>
-            <span>Median notification delivery during a 64 MiB drop &mdash; 22.6&times; faster than single-stream TCP</span>
+            <strong>4<span> routes</span></strong>
+            <span>Automatic failover across Same Wi-Fi, Tailscale, Direct Internet QUIC, and encrypted Relay &mdash; zero accounts</span>
           </div>
         </div>
 
         <div class="dark-disclosures">
           <details class="dark-disclosure">
-            <summary>Benchmark details</summary>
+            <summary>Benchmark details &amp; real-device test status</summary>
             <div class="dark-disclosure-body">
               <div class="bench-layout">
                 <div>
                   <div class="bench-block-head">
-                    <h3>Transfer Throughput</h3>
-                    <span class="bench-unit">MB/s &middot; Higher is better</span>
+                    <h3>Real-Device Mac &harr; Android Benchmarks</h3>
+                    <span class="bench-unit">Hardware runs &middot; 500 MiB &amp; 1 GiB</span>
                   </div>
-                  <ul class="bench-bars" aria-label="Transfer throughput in megabytes per second">
+                  <ul class="bench-bars" aria-label="Real-device benchmark test matrix">
                     <li class="bench-row is-brimdrop">
                       <div>
-                        <strong>Brimdrop 1 GiB Resumable (4-Stripe)</strong>
-                        <span class="bench-sub">Drop at 25% + corrupt chunk rejected &middot; 46.2 MB/s single-stream</span>
+                        <strong>Mac &harr; Android over real Wi-Fi (same AP)</strong>
+                        <span class="bench-sub">5-run median vs LocalSend &amp; Blip &middot; SHA-256 verified via <code>scripts/bench-compare.sh</code></span>
                       </div>
-                      <span class="bench-value tabular">55.0 MB/s</span>
-                      <div class="bench-bar-track" aria-hidden="true"><div class="bench-bar-fill" style="width: 100%;"></div></div>
+                      <span class="bench-value tabular">In progress</span>
                     </li>
                     <li class="bench-row is-brimdrop">
                       <div>
-                        <strong>Brimdrop Direct QUIC</strong>
-                        <span class="bench-sub">128 MiB &middot; SHA-256 verified</span>
+                        <strong>Android 5G mobile data &rarr; Mac on home Wi-Fi</strong>
+                        <span class="bench-sub">Off-LAN Direct QUIC hole-punch &amp; encrypted Relay failover &middot; real cellular RTT</span>
                       </div>
-                      <span class="bench-value tabular">51.8 MB/s</span>
-                      <div class="bench-bar-track" aria-hidden="true"><div class="bench-bar-fill" style="width: 94.2%;"></div></div>
-                    </li>
-                    <li class="bench-row is-brimdrop">
-                      <div>
-                        <strong>Brimdrop 200-Photo Batch</strong>
-                        <span class="bench-sub">250 MiB &middot; 8 streams &middot; 200/200 verified</span>
-                      </div>
-                      <span class="bench-value tabular">47.5 MB/s</span>
-                      <div class="bench-bar-track" aria-hidden="true"><div class="bench-bar-fill" style="width: 86.4%;"></div></div>
+                      <span class="bench-value tabular">In progress</span>
                     </li>
                   </ul>
+                  <p class="bench-footnote">
+                    We do not present single-machine loopback numbers as real Wi-Fi or 5G speeds. Hardware Wi-Fi and 5G&rarr;Wi-Fi CSV results will replace these rows directly from <code>scripts/bench-compare.sh</code> runs.
+                  </p>
                 </div>
 
                 <div>
                   <div class="bench-block-head">
-                    <h3>Notification Latency Under Load</h3>
-                    <span class="bench-unit">p50 ms &middot; Lower is better</span>
+                    <h3>Local Engine Self-Test (Mac arm64 Loopback)</h3>
+                    <span class="bench-unit">Single-host protocol ceiling &middot; NOT Wi-Fi/5G</span>
                   </div>
-                  <ul class="bench-bars" aria-label="Notification latency under bulk load">
+                  <ul class="bench-bars" aria-label="Local macOS arm64 loopback engine self-test">
                     <li class="bench-row is-brimdrop">
                       <div>
-                        <strong>Brimdrop QUIC</strong>
-                        <span class="bench-sub">Priority +10 control vs &minus;10 bulk stream</span>
+                        <strong>500 MiB CSPRNG transfer + SHA-256 verify</strong>
+                        <span class="bench-sub">BBRv3 + AckFrequency &middot; 60.0 MB/s E2E incl. prepare &middot; 0 / 364,159 lost packets</span>
                       </div>
-                      <span class="bench-value tabular">0.95 ms</span>
-                      <div class="bench-bar-track" aria-hidden="true"><div class="bench-bar-fill" style="width: 4.4%;"></div></div>
+                      <span class="bench-value tabular">63.7 MB/s</span>
+                      <div class="bench-bar-track" aria-hidden="true"><div class="bench-bar-fill" style="width: 94.7%;"></div></div>
                     </li>
-                    <li class="bench-row">
+                    <li class="bench-row is-brimdrop">
                       <div>
-                        <strong>Single-stream TCP baseline</strong>
-                        <span class="bench-sub">Head-of-line blocking baseline</span>
+                        <strong>200-Photo Concurrent Batch (250 MiB)</strong>
+                        <span class="bench-sub">8 QUIC streams &middot; 200/200 SHA-256 verified</span>
                       </div>
-                      <span class="bench-value tabular">21.44 ms</span>
+                      <span class="bench-value tabular">67.25 MB/s</span>
                       <div class="bench-bar-track" aria-hidden="true"><div class="bench-bar-fill" style="width: 100%;"></div></div>
+                    </li>
+                    <li class="bench-row is-brimdrop">
+                      <div>
+                        <strong>1 GiB Resumable + Kill + Corrupt Chunk</strong>
+                        <span class="bench-sub">Mid-transfer disconnect + tampered chunk rejected &middot; 1 ms reconnect</span>
+                      </div>
+                      <span class="bench-value tabular">58.70 MB/s</span>
+                      <div class="bench-bar-track" aria-hidden="true"><div class="bench-bar-fill" style="width: 87.3%;"></div></div>
                     </li>
                   </ul>
                   <div class="bench-callout">
-                    <span class="bench-callout-num tabular">22.6&times;</span>
+                    <span class="bench-callout-num tabular">31.4 ms</span>
                     <div>
-                      <strong>Faster median delivery under active 64 MiB load</strong>
-                      <p class="tabular">Reconnect stress (20 trials): min 1 ms &middot; p50 1 ms &middot; p95 2 ms &middot; max 2 ms.</p>
+                      <strong>p99 notification latency under active 64 MiB load (unthrottled loopback)</strong>
+                      <p class="tabular">Loaded RTT: 1.15&ndash;1.72 ms &middot; Reconnect stress (20 trials): p50 1 ms, max 2 ms.</p>
                     </div>
                   </div>
                   <p class="bench-footnote">
-                    Measured with <code>brimdrop-bench</code> on macOS arm64 loopback with TLS 1.3 and SHA-256 verification. Real-world throughput depends on Wi-Fi and device hardware.
+                    Measured with <code>brimdrop-bench compare</code> on Apple M2 macOS loopback (4 FFI workers, TLS 1.3 + SHA-256). Single-host macOS loopback pays double UDP syscall overhead without GSO; real Wi-Fi and 5G numbers depend on link rate, router, and phone hardware.
                   </p>
                 </div>
               </div>
@@ -584,79 +585,93 @@
             <div class="dark-disclosure-body">
               <div class="comparison-wrap" role="region" aria-labelledby="compare-title" tabindex="0">
                 <table class="comparison-table" id="compare-matrix">
-                  <caption class="sr-only">Feature comparison of Brimdrop against KDE Connect / Soduto, NearDrop, LocalSend, Blip, AirDroid, and Microsoft Phone Link</caption>
+                  <caption class="sr-only">Feature comparison of Brimdrop against AndroMeld, AirSync, LinkMyMac, EasyJoin, Synqed, LocalSend, Blip, and KDE Connect</caption>
                   <thead>
                     <tr>
                       <th scope="col">Capability</th>
                       <th scope="col" class="col-brimdrop">Brimdrop</th>
-                      <th scope="col">KDE Connect / Soduto</th>
-                      <th scope="col">NearDrop</th>
+                      <th scope="col">AndroMeld</th>
+                      <th scope="col">AirSync</th>
+                      <th scope="col">LinkMyMac</th>
+                      <th scope="col">EasyJoin</th>
+                      <th scope="col">Synqed</th>
                       <th scope="col">LocalSend</th>
                       <th scope="col">Blip</th>
-                      <th scope="col">AirDroid</th>
-                      <th scope="col">Phone Link (Windows)</th>
+                      <th scope="col">KDE Connect</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr>
-                      <th scope="row">Mac menu bar &amp; sandbox</th>
+                      <th scope="row">Native Mac app &amp; sandbox</th>
                       <td class="col-brimdrop"><span class="mv">Yes</span><span class="mv-note">SwiftUI &middot; 4 entitlements</span></td>
-                      <td><span class="mv">No</span><span class="mv-note">Beta Qt / Soduto unmaintained</span></td>
-                      <td><span class="mv">Partial</span><span class="mv-note">Menu bar DMG, unsandboxed</span></td>
-                      <td><span class="mv">Partial</span><span class="mv-note">Flutter window app</span></td>
+                      <td><span class="mv">Yes</span><span class="mv-note">Mac App Store</span></td>
+                      <td><span class="mv">Yes</span><span class="mv-note">SwiftUI &middot; open source</span></td>
+                      <td><span class="mv">Yes</span><span class="mv-note">Mac App Store</span></td>
+                      <td><span class="mv">Partial</span><span class="mv-note">Cross-platform UI</span></td>
+                      <td><span class="mv">Yes</span><span class="mv-note">Native companion</span></td>
+                      <td><span class="mv">Partial</span><span class="mv-note">Flutter window</span></td>
                       <td><span class="mv">Partial</span><span class="mv-note">Native file app</span></td>
-                      <td><span class="mv">No</span><span class="mv-note">Electron / Web</span></td>
-                      <td><span class="mv">No</span><span class="mv-note">Windows only</span></td>
+                      <td><span class="mv">No</span><span class="mv-note">Beta Qt / Soduto</span></td>
                     </tr>
                     <tr>
-                      <th scope="row">Off-LAN without account</th>
-                      <td class="col-brimdrop"><span class="mv">Yes</span><span class="mv-note">Direct QUIC + local keys</span></td>
-                      <td><span class="mv">No</span><span class="mv-note">LAN only</span></td>
-                      <td><span class="mv">No</span><span class="mv-note">LAN only</span></td>
+                      <th scope="row">Off-LAN P2P (no account)</th>
+                      <td class="col-brimdrop"><span class="mv">Yes</span><span class="mv-note">Built-in QUIC + relay</span></td>
+                      <td><span class="mv">Yes</span><span class="mv-note">Remote P2P mode</span></td>
+                      <td><span class="mv">Partial</span><span class="mv-note">Manual Tailscale</span></td>
+                      <td><span class="mv">No</span><span class="mv-note">Wi-Fi &amp; USB only</span></td>
+                      <td><span class="mv">Yes</span><span class="mv-note">Pro &middot; Internet P2P</span></td>
+                      <td><span class="mv">No</span><span class="mv-note">Wi-Fi / hotspot</span></td>
                       <td><span class="mv">No</span><span class="mv-note">Same subnet only</span></td>
-                      <td><span class="mv">Partial</span><span class="mv-note">Email login required</span></td>
-                      <td><span class="mv">No</span><span class="mv-note">AirDroid account</span></td>
-                      <td><span class="mv">No</span><span class="mv-note">Microsoft account</span></td>
+                      <td><span class="mv">Partial</span><span class="mv-note">Email login req.</span></td>
+                      <td><span class="mv">No</span><span class="mv-note">LAN only</span></td>
                     </tr>
                     <tr>
-                      <th scope="row">Inline reply &amp; dismiss</th>
-                      <td class="col-brimdrop"><span class="mv">Yes</span><span class="mv-note">OTP-safe redaction</span></td>
-                      <td><span class="mv">Partial</span><span class="mv-note">LAN only</span></td>
-                      <td><span class="mv">No</span><span class="mv-note">Receive only</span></td>
+                      <th scope="row">Notifications &amp; reply</th>
+                      <td class="col-brimdrop"><span class="mv">Yes</span><span class="mv-note">OTP-safe &middot; 0 SMS perms</span></td>
+                      <td><span class="mv">Yes</span><span class="mv-note">Reply + app mirror</span></td>
+                      <td><span class="mv">Yes</span><span class="mv-note">Native reply/dismiss</span></td>
+                      <td><span class="mv">Yes</span><span class="mv-note">Reply + SMS bridge</span></td>
+                      <td><span class="mv">Yes</span><span class="mv-note">Dismiss &middot; SMS in Pro</span></td>
+                      <td><span class="mv">Yes</span><span class="mv-note">Reply + SMS &amp; calls</span></td>
                       <td><span class="mv">No</span><span class="mv-note">Share only</span></td>
                       <td><span class="mv">No</span><span class="mv-note">Files only</span></td>
-                      <td><span class="mv">Yes</span><span class="mv-note">Cloud account gated</span></td>
-                      <td><span class="mv">Yes</span><span class="mv-note">Windows only</span></td>
+                      <td><span class="mv">Partial</span><span class="mv-note">LAN only</span></td>
                     </tr>
                     <tr>
-                      <th scope="row">Battery &amp; recent photos</th>
-                      <td class="col-brimdrop"><span class="mv">Yes</span><span class="mv-note">Battery + 1-click pull</span></td>
-                      <td><span class="mv">Partial</span><span class="mv-note">Battery only</span></td>
-                      <td><span class="mv">No</span></td>
-                      <td><span class="mv">No</span></td>
-                      <td><span class="mv">No</span></td>
-                      <td><span class="mv">Partial</span><span class="mv-note">Web gallery</span></td>
-                      <td><span class="mv">Yes</span><span class="mv-note">Windows only</span></td>
+                      <th scope="row">Clipboard &amp; permissions</th>
+                      <td class="col-brimdrop"><span class="mv">Yes</span><span class="mv-note">0 Accessibility &middot; pwd shield</span></td>
+                      <td><span class="mv">Yes</span><span class="mv-note">Two-way clipboard</span></td>
+                      <td><span class="mv">Yes</span><span class="mv-note">Auto via Accessibility</span></td>
+                      <td><span class="mv">Yes</span><span class="mv-note">Text/img + history</span></td>
+                      <td><span class="mv">Yes</span><span class="mv-note">Auto sync in Pro</span></td>
+                      <td><span class="mv">Yes</span><span class="mv-note">Text &amp; images</span></td>
+                      <td><span class="mv">Partial</span><span class="mv-note">Manual text share</span></td>
+                      <td><span class="mv">No</span><span class="mv-note">Files only</span></td>
+                      <td><span class="mv">Partial</span><span class="mv-note">Text &middot; LAN only</span></td>
                     </tr>
                     <tr>
-                      <th scope="row">Safe clipboard &amp; controls</th>
-                      <td class="col-brimdrop"><span class="mv">Yes</span><span class="mv-note">Text+img, password shield</span></td>
-                      <td><span class="mv">Partial</span><span class="mv-note">Text clip, ring, media</span></td>
-                      <td><span class="mv">No</span></td>
-                      <td><span class="mv">Partial</span><span class="mv-note">Manual share</span></td>
-                      <td><span class="mv">No</span></td>
-                      <td><span class="mv">Partial</span><span class="mv-note">Limited clip, ring</span></td>
-                      <td><span class="mv">Partial</span><span class="mv-note">OEM clip, no ring</span></td>
-                    </tr>
-                    <tr>
-                      <th scope="row">Folder drop &amp; 1 GB resume</th>
-                      <td class="col-brimdrop"><span class="mv">Yes</span><span class="mv-note">4-stripe + 0-byte dedup</span></td>
-                      <td><span class="mv">No</span><span class="mv-note">TCP stalls on batches</span></td>
-                      <td><span class="mv">No</span><span class="mv-note">No resume</span></td>
+                      <th scope="row">Resumable large transfers</th>
+                      <td class="col-brimdrop"><span class="mv">Yes</span><span class="mv-note">4-stripe QUIC + 0B dedup</span></td>
+                      <td><span class="mv">Partial</span><span class="mv-note">Finder mount &middot; free caps</span></td>
+                      <td><span class="mv">Partial</span><span class="mv-note">QuickShare / WebDAV</span></td>
+                      <td><span class="mv">Partial</span><span class="mv-note">Wi-Fi / USB drop</span></td>
+                      <td><span class="mv">Partial</span><span class="mv-note">Direct LAN/P2P</span></td>
+                      <td><span class="mv">Yes</span><span class="mv-note">Pause/resume (LAN)</span></td>
                       <td><span class="mv">No</span><span class="mv-note">No resume</span></td>
                       <td><span class="mv">Yes</span><span class="mv-note">Multi-GB resume</span></td>
-                      <td><span class="mv">Partial</span><span class="mv-note">200 MB/mo free cap</span></td>
-                      <td><span class="mv">No</span><span class="mv-note">No resumable engine</span></td>
+                      <td><span class="mv">No</span><span class="mv-note">Single-TCP stalls</span></td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Per-route policy &amp; open core</th>
+                      <td class="col-brimdrop"><span class="mv">Yes</span><span class="mv-note">Open Rust core &middot; per-route</span></td>
+                      <td><span class="mv">No</span><span class="mv-note">Closed source</span></td>
+                      <td><span class="mv">Partial</span><span class="mv-note">Open source &middot; manual IP</span></td>
+                      <td><span class="mv">No</span><span class="mv-note">Closed &middot; LAN only</span></td>
+                      <td><span class="mv">No</span><span class="mv-note">Closed source</span></td>
+                      <td><span class="mv">No</span><span class="mv-note">Closed &middot; LAN only</span></td>
+                      <td><span class="mv">Partial</span><span class="mv-note">Open &middot; LAN only</span></td>
+                      <td><span class="mv">No</span><span class="mv-note">Closed source</span></td>
+                      <td><span class="mv">Partial</span><span class="mv-note">Open &middot; LAN only</span></td>
                     </tr>
                     <tr>
                       <th scope="row">One-time or free option</th>
@@ -820,9 +835,9 @@
 
       <div class="faq-list">
         <details class="faq-item">
-          <summary>How is Brimdrop different from LocalSend, NearDrop, Blip, and KDE Connect?</summary>
+          <summary>How is Brimdrop different from AndroMeld, AirSync, LinkMyMac, EasyJoin, Synqed, LocalSend, and Blip?</summary>
           <div class="faq-body">
-            <p>Brimdrop combines Mac menu-bar companion features (inline notification reply, live battery, recent photos, screenshot clipboard, ring phone, media remote) with fast resumable file and folder transfers that work off-LAN without cloud accounts. LocalSend, NearDrop, and KDE Connect stop working away from Wi-Fi or skip companion workflows, while Blip requires an account and transfers files only.</p>
+            <p>AndroMeld and EasyJoin Pro also offer account-free remote P2P, and AirSync works off-LAN over Tailscale. Brimdrop focuses on a lightweight, open-source Rust QUIC engine (4-stripe BBRv3 with resumable chunks and 0-byte dedup), automatic zero-config LAN/Tailscale/Direct/Relay switching with per-route permission scopes, and zero Accessibility, ADB, or SMS permissions &mdash; unlike file-only tools (LocalSend, Blip) or LAN-only companions (LinkMyMac, Synqed, KDE Connect).</p>
           </div>
         </details>
 

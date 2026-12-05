@@ -96,3 +96,26 @@ Every feature below was audited from top Windows/Mac rivals and implemented end-
 10. **Live 4-Stripe Parallel QUIC Transfers + Parallel Multi-Core SHA-256** — Files `>= 4 MiB` automatically stripe across 4 concurrent QUIC bidirectional streams with worker-parallel SHA-256 verification and lower-priority bulk streams (`-10`) so urgent control frames (`+10`) preempt immediately with zero HoL blocking.
 11. **Smart Safe-Link 1-Click Open on Mirrored Notifications** — Detects `https://`/`http://` URLs in non-OTP notifications (strictly rejecting `javascript:`, `file:`, `data:`, and embedded credentials) for 1-click open from the Mac menu bar.
 12. **Opt-In Zero-PII Beta Diagnostics Export** *(built for strict OEM 14-day Play Closed Testing)* — Exports route states, reconnect latency percentiles, and service health with zero notification text, clipboard text, or file names.
+
+
+---
+
+## Addendum (2026-12-06): Closest Android ↔ macOS Continuity Rivals Audit
+
+Primary-source verification of the five closest Android-to-macOS companion competitors omitted from the initial matrix (verified against official product pages, App Store / Play Store listings, and GitHub repositories):
+
+| App | Native Mac UI | Off-LAN without Account | Key Strengths | Pricing Model | Key Gap vs. Brimdrop |
+|---|---|---|---|---|---|
+| **AndroMeld** | Yes (Mac App Store) | **Yes** (Remote Peer-to-Peer mode, no account) | Multi-app window mirroring, Finder mount, Spotlight/Dock integration, Universal Control, notifications/reply, clipboard, calls/webcam, MCP server | Freemium (free caps) + Pro (~$17–$18 lifetime, or quarterly/yearly sub) | Closed-source; heavier screen-mirroring focus rather than open-source 4-stripe resumable QUIC + per-route policy scopes |
+| **AirSync** (sameerasw) | Yes (SwiftUI, open-source) | **Partial** (LAN-only out of the box; off-LAN via manual Tailscale IP config, no account) | Open-source SwiftUI + Compose, notification reply/dismiss, ADB/scrcpy mirroring, Desktop Mode, media/battery, auto-clipboard (Accessibility) | Free core + AirSync+ (~$2.49/mo or ~$50 lifetime; free self-compile) | Requires manual Tailscale setup for off-LAN, Android Accessibility for auto-clipboard, and ADB for mirroring |
+| **LinkMyMac** | Yes (Mac App Store) | **No** (Wi-Fi & USB only; no internet relay) | Native App Store one-time purchase, screen mirroring, notifications/SMS, Finder drag-and-drop, photo browser, clipboard history, webcam, Duo Mode | One-time Mac App Store purchase (free Android companion, no sub) | Closed-source; strictly LAN/USB only (no off-LAN sync) |
+| **EasyJoin** | Partial (cross-platform desktop) | **Yes (Pro)** (E2E encrypted Internet P2P, no account) | Zero-knowledge serverless P2P, file/folder transfer, notifications, auto-clipboard (Pro), SMS/calls (Pro) | Free Essential (LAN only) + Pro one-time (~$10.99–$19.99) | Closed-source cross-platform UI; no native SwiftUI menu-bar popover, no 4-stripe resumable QUIC with 0-byte dedup |
+| **Synqed** | Yes (native Mac companion) | **No** (Local Wi-Fi / hotspot only; no relay) | Account-free AES-256-GCM, SMS (dual-SIM), calls, notification replies, clipboard, pause/resume file transfers (notch/Dock/Finder), screen sharing, MCP | Free Mac app + Android 7-day trial, then ~$20 one-time Pro | Closed-source; strictly local Wi-Fi / hotspot only |
+
+### Positioning & Pricing Takeaways
+1. **Never claim `"Off-LAN without account: only Brimdrop"`** — both **AndroMeld** and **EasyJoin Pro** provide account-free remote P2P, and **AirSync** supports off-LAN via Tailscale.
+2. **Brimdrop's honest, defensible wedge:**
+   - Open-source Rust `iroh` QUIC engine (4-stripe BBRv3, chunk-level SHA-256 resume, 0-byte dedup)
+   - Built-in zero-config 4-route failover (Same Wi-Fi → Tailscale → Direct Internet QUIC → Blind Relay) with **per-route permission scopes**
+   - Native SwiftUI Mac App Store sandbox (4 entitlements) + **zero Accessibility, ADB, or SMS permissions** on Android
+3. **Pricing reality check against rivals:** Most direct Android↔Mac rivals anchor their one-time lifetime unlock between **$17–$20** (AndroMeld ~$17–$18, EasyJoin Pro ~$11–$20, Synqed ~$20) with AirSync+ at $2.49/mo or $50 lifetime. When finalizing pricing after real-device speed & battery validation, our current placeholder ($19.99/yr or $39.99 lifetime) sits at the upper end of the indie Mac↔Android market unless backed by verified real-world speed + reliability advantages.

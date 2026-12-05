@@ -215,19 +215,22 @@ await runCheck("2. HTML structure, studio logo, benchmarks, comparison matrix & 
   assert.doesNotMatch(html, /MATRIX_ROWS|MATRIX_NOTES|TODO|FIXME/);
   assert.ok(!seenIds.has("waitlist-form"), "Waitlist section should be removed from homepage");
 
-  // Measured benchmark figures from docs/benchmarks.md
-  for (const metric of ["51.8 MB/s", "47.5 MB/s", "46.2 MB/s", "0.95 ms", "21.44 ms", "22.6"]) {
-    assert.ok(html.includes(metric), `Missing measured benchmark figure "${metric}"`);
+  // Honest loopback self-test figures (and zero simulated 22.6x / 21.44 ms claims)
+  for (const metric of ["63.7 MB/s", "67.25 MB/s", "58.70 MB/s", "31.4 ms", "scripts/bench-compare.sh"]) {
+    assert.ok(html.includes(metric), `Missing honest benchmark figure "${metric}"`);
   }
+  assert.doesNotMatch(html, /22\.6&times;|21\.44 ms|0\.95 ms/, "Simulated TCP sleep metrics must not appear on landing page");
 
-  // Competitor comparison matrix columns
+  // Competitor comparison matrix columns (including closest Android↔Mac rivals)
   for (const rival of [
-    "KDE Connect / Soduto",
-    "NearDrop",
+    "AndroMeld",
+    "AirSync",
+    "LinkMyMac",
+    "EasyJoin",
+    "Synqed",
     "LocalSend",
     "Blip",
-    "AirDroid",
-    "Phone Link (Windows)",
+    "KDE Connect",
   ]) {
     assert.ok(html.includes(rival), `Missing competitor column "${rival}"`);
   }
@@ -797,7 +800,14 @@ await runCheck("15. AEO / GEO manifests (robots.txt AI bots, sitemap.xml, llms.t
 
   const llmsFull = fs.readFileSync(paths.llmsFull, "utf8");
   assert.ok(llmsFull.length > 4000, "llms-full.txt should be comprehensive");
-  assert.ok(llmsFull.includes("55.0 MB/s") && llmsFull.includes("com.brimdrop.app") && llmsFull.includes("com.brimdrop.android"));
+  assert.ok(
+    llmsFull.includes("63.7 MB/s") &&
+      llmsFull.includes("AndroMeld") &&
+      llmsFull.includes("EasyJoin") &&
+      llmsFull.includes("com.brimdrop.app") &&
+      llmsFull.includes("com.brimdrop.android"),
+  );
+  assert.doesNotMatch(llmsFull, /22\.6×|21\.44 ms|0\.95 ms/, "llms-full.txt must not contain simulated TCP sleep metrics");
 
   const manifest = JSON.parse(fs.readFileSync(paths.manifest, "utf8"));
   assert.equal(manifest.name, "Brimdrop");

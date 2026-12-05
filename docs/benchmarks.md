@@ -66,3 +66,27 @@ Competitor baseline speeds come from primary-source documentation and benchmarks
 - 4-network NAT hole-punching matrix (`>= 3/4` direct across cellular ↔ home/office Wi-Fi & hotspot) against a live deployed [relay/README.md](../relay/README.md).
 - 8-hour overnight Doze/battery survival across physical Pixel, Samsung One UI, Xiaomi HyperOS, and OnePlus/Realme ColorOS devices via [scripts/oem-overnight-harness.sh](../scripts/oem-overnight-harness.sh).
 - Apple Developer Distribution signing + App Store Connect submission ([store-readiness/app-store-submission.md](store-readiness/app-store-submission.md)) and Google Play signed `.aab` upload + 14-day closed testing ([store-readiness/play-data-safety.md](store-readiness/play-data-safety.md)).
+
+
+---
+
+## Addendum (2026-12-06): Honest Loopback Baseline Removal & Real-Device Hardware Protocol
+
+### Audit Finding
+- The earlier `22.6×` / `21.44 ms` single-stream TCP comparison in `brimdrop-bench` included an artificial `tokio::time::sleep(18ms)` per 1 MiB chunk and was measured on macOS arm64 loopback (one host talking to itself). That simulated sleep has been removed from `core/crates/brimdrop-bench/`, and those figures have been removed from the website and `llms-full.txt`.
+- Real **Mac ↔ Android over Wi-Fi** and **Android 5G mobile data → Mac on home Wi-Fi** numbers must be collected on physical hardware before leading with throughput numbers on the landing page.
+
+### Updated Local Engine Self-Test (M2 macOS Loopback, 4 FFI Workers, BBRv3 + AckFrequency, 3-Run Median)
+*Single-host protocol ceiling only — NOT Wi-Fi or 5G performance:*
+- **500 MiB CSPRNG transfer + SHA-256 verify:** `63.7 MB/s` (`60.0 MB/s` E2E incl. 506 ms prepare), loaded RTT `1.15–1.72 ms`, `0 / 364,159` lost packets (up from `44.4 MB/s`, `96–210 ms` RTT, `5k–10.7k` lost packets under default Cubic).
+- **200-photo concurrent batch (250 MiB, 8 streams):** `67.25 MB/s`, `200/200` SHA-256 verified.
+- **1 GiB resumable + mid-transfer kill + corrupt chunk:** `58.70 MB/s`, `1 ms` reconnect, `1` corrupt chunk rejected.
+- **Notification multiplexing under 64 MiB bulk load (unthrottled):** `31.41 ms` p99 alongside `58.18 MB/s` bulk QUIC.
+
+### Real-Device Hardware Test Matrix (Pending Physical Runs via `scripts/bench-compare.sh`)
+| Scenario | File Size | Brimdrop (Median) | LocalSend (Median) | Blip (Median) | Raw TCP Wi-Fi Ceiling | SHA-256 Verified |
+|---|---|---:|---:|---:|---:|---|
+| Mac → Android (Same Wi-Fi AP) | 500 MiB | _Pending run_ | _Pending run_ | _Pending run_ | _Pending run_ | Required |
+| Android → Mac (Same Wi-Fi AP) | 500 MiB | _Pending run_ | _Pending run_ | _Pending run_ | _Pending run_ | Required |
+| Android 5G → Mac Home Wi-Fi | 100 MiB / 500 MiB | _Pending run_ | N/A (LAN only) | _Pending run_ | N/A | Required |
+| Mac Home Wi-Fi → Android 5G | 100 MiB / 500 MiB | _Pending run_ | N/A (LAN only) | _Pending run_ | N/A | Required |

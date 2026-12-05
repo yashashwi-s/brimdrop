@@ -22,21 +22,25 @@
 6. **Reorderable Route Policy & Zero-Config mDNS LAN Refresh:** Priority order across LAN Direct (auto-refreshed via `_brimdrop._udp` Bonjour/NSD), optional Tailscale HTTPS, `iroh` Direct QUIC hole-punching, and blind self-hosted `iroh-relay` (`relay.brimdrop.app`) with per-route permission scopes (Notifications, Clipboard, Files) and skip-then-retry-last failover.
 7. **Phone Companion Controls:** Live battery %, charging bolt, network badge, recent camera-roll thumbnail strip with 1-click full-res QUIC pull, Find My Phone alarm-override ring with Stop action, safe `https://`/`http://` 1-click URL handoff + smart notification link open, media playback remote, and zero-PII diagnostics JSON export.
 
-## 3. Measured Benchmarks (`brimdrop-bench`, real `iroh v1.6.0` QUIC)
-- **1 GiB Resumable Transfer (4-stripe parallel, corrupt chunk injected + mid-transfer disconnect):** `55.0 MB/s` effective throughput, 1 corrupt chunk rejected immediately, final SHA-256 verified match.
-- **128 MiB Direct QUIC Transfer:** `47.8–59.0 MB/s`, SHA-256 verified.
-- **200-Photo Concurrent Batch (8 parallel QUIC streams):** `46.8–53.0 MB/s`, 0 corrupt files.
-- **Reconnect Stress (20 consecutive wake/network-change cycles):** `p50 = 1–2 ms` (well below 3000 ms gate).
-- **QUIC vs Single-TCP Head-of-Line Blocking Under Load:** Brimdrop QUIC urgent notification median `0.39–0.95 ms` vs single-socket TCP `20.66–21.44 ms` (`22.6×–52.4×` faster).
-- **Binary Footprint (Thin LTO + Post-Bindgen Stripping):** macOS sandboxed `.app` binary `10.9 MiB`; Android dual-ABI (`arm64-v8a` + `x86_64`) R8 APK `26.5 MiB` (16 KB page-aligned).
+## 3. Benchmarks & Real-Device Testing (`brimdrop-bench` & `scripts/bench-compare.sh`)
+- **Real-Device Hardware Tests (Mac ↔ Android Wi-Fi + Android 5G → Mac Home Wi-Fi):** Reproducible side-by-side protocol against LocalSend and Blip via `scripts/bench-compare.sh` (500 MiB & 1 GiB CSPRNG files, 5 runs, receiver-side ms-stamped size watcher, SHA-256 verification). We do **not** represent loopback speeds as Wi-Fi or cellular speeds.
+- **Local Engine Self-Test (`brimdrop-bench compare`, Apple M2 macOS arm64 loopback, 4 FFI workers, BBRv3 + AckFrequency, TLS 1.3 + SHA-256, 3-run median — single-host protocol ceiling, NOT Wi-Fi/5G):**
+  - **500 MiB CSPRNG Transfer + Verify:** `63.7 MB/s` transfer+verify (`60.0 MB/s` E2E incl. 506 ms SHA-256 prepare), loaded RTT `1.15–1.72 ms`, `0 / 364,159` lost packets.
+  - **200-Photo Concurrent Batch (250 MiB, 8 streams):** `67.25 MB/s`, `200/200` verified.
+  - **1 GiB Resumable Transfer (mid-transfer kill + tampered chunk injected):** `58.70 MB/s`, 1 corrupt chunk rejected immediately, `1 ms` reconnect, final SHA-256 verified.
+  - **Notification Multiplexing Under 64 MiB Bulk Load (unthrottled loopback):** `31.41 ms` p99 notification latency alongside `58.18 MB/s` bulk QUIC throughput.
+  - **Reconnect Stress (20 trials):** `p50 = 1 ms`, `max = 2 ms`.
+- **Binary Footprint:** macOS sandboxed `.app` Rust static lib `libbrimdrop_ffi.a`; Android dual-ABI (`arm64-v8a` + `x86_64`) signed R8 APK `27.2 MiB` (16 KB ELF page-aligned).
 
-## 4. Competitor Comparison (macOS + Windows)
-- **vs. LocalSend:** LocalSend is LAN-only (breaks across subnets/AP isolation), Flutter HTTP/TLS (~15–20 MB/s), requires repeated manual accept prompts, and lacks notifications, inline reply, clipboard sync, battery telemetry, or resumable transfers. Brimdrop works off-LAN without accounts, hits 55 MB/s over QUIC, auto-accepts from your trusted paired device, and includes full companion workflows.
-- **vs. NearDrop:** NearDrop is receive-only on Mac (cannot send Mac → Android), LAN-only, and file transfer only. Brimdrop is full two-way continuity + bidirectional files & folders.
-- **vs. Blip:** Blip requires a verified email account, is closed-source, and does file transfer only (no notifications, clipboard, battery, recent photos, or media remote). Brimdrop requires zero accounts and includes full Android-to-Mac companion features alongside parallel QUIC transfers.
-- **vs. KDE Connect / Soduto:** KDE Connect uses single-socket TCP (suffers head-of-line blocking and multi-photo stalls), is LAN-only without manual VPN, and lacks a clean Mac App Store sandboxed build. Brimdrop uses multiplexed `iroh` QUIC with native SwiftUI macOS polish.
-- **vs. AirDroid Personal:** AirDroid requires a cloud account, caps free remote transfers at 200 MB/month, relies on cloud proxy servers, and ships a heavy web/Electron UI. Brimdrop stores zero user data on any cloud server and has zero per-GB caps.
-- **vs. Microsoft Phone Link:** Phone Link is Windows-only, requires a Microsoft account, and locks advanced features to specific OEMs. Brimdrop brings native Phone Link ergonomics directly to macOS across Pixel, Samsung, Xiaomi, OnePlus, and stock Android.
+## 4. Competitor Comparison (Android ↔ macOS)
+- **vs. AndroMeld:** Native Mac App Store app with multi-app window mirroring, Finder mount, notifications, clipboard, and **account-free Remote Peer-to-Peer access** (freemium with free-tier caps; Pro ~$17–$18 lifetime or subscription). Closed-source. Brimdrop skips heavy screen mirroring in favor of a lightweight open-source Rust QUIC transfer & menu-bar engine with 4-stripe chunk resume, 0-byte dedup, and per-route permission scopes.
+- **vs. AirSync (sameerasw):** Open-source SwiftUI Mac + Compose Android companion with notification replies, media/battery, screen mirroring (ADB/scrcpy), and automated clipboard (via Android Accessibility). LAN-only out of the box, with off-LAN available via manual Tailscale IP configuration (no account). AirSync+ ~$2.49/mo or ~$50 lifetime (or self-compiled). Brimdrop adds zero-config automatic off-LAN NAT traversal/relay, zero Accessibility/ADB permissions, and striped resumable QUIC transfers.
+- **vs. LinkMyMac:** Native Mac App Store one-time purchase (free Android companion), no account required, with screen mirroring, notifications/SMS, Finder drag-and-drop, clipboard history, and webcam. **Local Wi-Fi and USB only** (no off-LAN internet relay).
+- **vs. EasyJoin:** Zero-account, E2E encrypted cross-platform utility. Free Essential is LAN-only; **EasyJoin Pro** (one-time ~$10.99–$19.99) adds **account-free Internet P2P**, SMS/calls, and automatic clipboard sync. Closed-source cross-platform UI without native SwiftUI Mac menu-bar ergonomics or 4-stripe resumable QUIC with 0-byte dedup.
+- **vs. Synqed:** Account-free AES-256-GCM Android↔Mac continuity app (free Mac app, Android 7-day trial then ~$20 one-time Pro) with SMS, calls, notification replies, clipboard, screen sharing, and pause/resume transfers. **Strictly local Wi-Fi / hotspot only** (no off-LAN relay).
+- **vs. LocalSend:** Open-source Flutter app over local HTTPS/TCP (LAN/same subnet only, no resume, file/text share only — no notifications, battery, or companion controls).
+- **vs. Blip:** Closed-source file-transfer app with direct LAN + internet relay and multi-GB resume, but requires an email login and handles file transfer only (no notifications, clipboard, battery, or media controls).
+- **vs. KDE Connect / Soduto:** Open-source LAN-only companion over single-socket TCP (suffers head-of-line stalls on large batches and lacks a maintained Mac App Store sandboxed build).
 
 ## 5. Direct Android APK Sideload Installation Guide
 1. Open Brimdrop on your Mac and click **Pair Device → 1. Get Android APK** to show the scannable QR code (or open `https://brimdrop.app/android/` on your Android phone).
@@ -45,8 +49,8 @@
 4. Launch Brimdrop on Android, grant notification/network permissions as needed (zero SMS permissions are ever requested), and scan **Step 2: Pair This Mac** inside the Mac app.
 
 ## 6. Audited FAQ Capsules
-- **Q: How is Brimdrop different from LocalSend, NearDrop, Blip, and KDE Connect?**
-  A: Brimdrop combines Microsoft Phone Link–grade macOS companion features (inline notification reply, live battery, recent photos, screenshot clipboard, Find My Phone, media remote) with parallel 4-stripe `iroh` QUIC file and folder transfers that work off-LAN without cloud accounts. LocalSend, NearDrop, and KDE Connect fail off-LAN or lack companion features; Blip requires an email account and transfers files only.
+- **Q: How is Brimdrop different from AndroMeld, AirSync, LinkMyMac, EasyJoin, Synqed, LocalSend, and Blip?**
+  A: AndroMeld and EasyJoin Pro also offer account-free remote P2P, and AirSync works off-LAN over Tailscale. Brimdrop focuses on a lightweight, open-source Rust QUIC engine (4-stripe BBRv3 with resumable chunks and 0-byte dedup), automatic zero-config LAN/Tailscale/Direct/Relay switching with per-route permission scopes, and zero Accessibility, ADB, or SMS permissions — unlike file-only tools (LocalSend, Blip) or LAN-only companions (LinkMyMac, Synqed, KDE Connect).
 - **Q: Why is the Android app a direct APK instead of on Google Play right now?**
   A: Brimdrop ships its free Android companion directly as a signed APK from `brimdrop.app/android/` so users can install immediately with zero Play Store account, zero regional rollout delays, and full SHA-256 transparency alongside open-source verification on GitHub.
 - **Q: Is sideloading the Brimdrop Android APK safe? How do I verify it?**
