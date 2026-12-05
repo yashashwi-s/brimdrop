@@ -704,9 +704,24 @@ public final class CoreBridge {
         }
 
         let path = url.path
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue {
+            let batch = try await sendFolder(url: url, deviceId: targetId)
+            return TransferReceipt(
+                transferId: batch.batchId,
+                fileName: url.lastPathComponent,
+                fileSize: batch.totalBytes,
+                totalChunks: max(1, batch.totalFiles),
+                sha256Hex: "",
+                routeId: batch.routeId,
+                delivered: batch.deliveredFiles == batch.totalFiles
+            )
+        }
+
         let receipt = try await Self.runOffMain {
             try engine.sendFile(deviceId: targetId, filePath: path)
         }
+        transfers.removeAll(where: { $0.id == receipt.transferId })
         transfers.insert(
             TransferFeedItem(
                 id: receipt.transferId,
@@ -725,6 +740,88 @@ public final class CoreBridge {
         lastBannerMessage = "File \(receipt.fileName) ready (SHA-256 \(receipt.sha256Hex.prefix(12))…)."
         lastErrorMessage = nil
         return receipt
+    }
+
+    /// Recursively transfers a folder while preserving its relative directory structure over QUIC.
+    @discardableResult
+    public func sendFolder(url: URL, deviceId: String? = nil) async throws -> BatchTransferReceipt {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessed {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+        if isDemoMode {
+            let item = try demoMode.simulateFileTransfer(
+                fileName: "\(url.lastPathComponent)/ (Folder)",
+                fileSize: 4 * 1024 * 1024
+            )
+            lastBannerMessage = "Folder \(url.lastPathComponent) synced via Demo Route."
+            return BatchTransferReceipt(
+                batchId: item.id,
+                totalFiles: 4,
+                totalBytes: item.fileSize,
+                deliveredFiles: 4,
+                corruptFiles: 0,
+                routeId: item.routeId
+            )
+        }
+        guard let engine else {
+            throw FfiError.TransportError(message: "Brimdrop engine not initialized")
+        }
+        guard let targetId = deviceId ?? activeDevice?.deviceId else {
+            throw FfiError.SessionError(message: "No paired Android device available")
+        }
+        if let current = activeRoute, !current.permissions.files {
+            throw FfiError.PermissionDenied(
+                message: "Files disabled on active route (\(current.kind.displayName))"
+            )
+        }
+        let path = url.path
+        let receipt = try await Self.runOffMain {
+            try engine.sendFolder(deviceId: targetId, folderPath: path)
+        }
+        transfers.insert(
+            TransferFeedItem(
+                id: receipt.batchId,
+                fileName: "\(url.lastPathComponent)/ (\(receipt.totalFiles) files)",
+                fileSize: receipt.totalBytes,
+                totalChunks: max(1, receipt.totalFiles),
+                completedChunks: receipt.deliveredFiles,
+                sha256Hex: "",
+                routeId: receipt.routeId,
+                direction: .outbound,
+                status: receipt.deliveredFiles == receipt.totalFiles ? .verified : .queued
+            ),
+            at: 0
+        )
+        drainEngineEvents()
+        lastBannerMessage = "Folder \(url.lastPathComponent) (\(receipt.totalFiles) files) sent."
+        lastErrorMessage = nil
+        return receipt
+    }
+
+    /// Cancels/pauses an active transfer cleanly while retaining its resumable checkpoint.
+    @discardableResult
+    public func cancelTransfer(transferId: String) -> Bool {
+        guard let engine else { return false }
+        let cancelled = engine.cancelTransfer(transferId: transferId)
+        if cancelled {
+            lastBannerMessage = "Transfer paused — checkpoint kept for instant resume."
+        }
+        return cancelled
+    }
+
+    /// Refreshes a paired Android device's private LAN route (e.g. discovered via `_brimdrop._udp` Bonjour).
+    @discardableResult
+    public func refreshLanRoute(deviceId: String, lanAddr: String) throws -> RouteRecord {
+        guard let engine else {
+            throw FfiError.TransportError(message: "Brimdrop engine not initialized")
+        }
+        let updated = try engine.refreshLanRoute(deviceId: deviceId, lanAddr: lanAddr)
+        refreshStateFromEngine()
+        drainEngineEvents()
+        return updated
     }
 
     /// Executes the real embedded Rust + `iroh` 16 MiB QUIC loopback self-test off the main actor.
@@ -921,6 +1018,49 @@ public final class CoreBridge {
                 lastBannerMessage = "Opened URL from Android: \(urlStr)"
             }
 
+        case .transferProgress:
+            if let meta = Self.parseTransferProgressMetadata(from: event.payloadJson),
+               let tid = meta.transferId
+            {
+                let total = max(UInt64(1), meta.totalBytes ?? 1)
+                let done = min(total, meta.bytesTransferred ?? 0)
+                let pct = Double(done) / Double(total)
+                let item = TransferFeedItem(
+                    id: tid,
+                    fileName: meta.fileName ?? event.title ?? "Transfer",
+                    fileSize: total,
+                    totalChunks: UInt32(max(1, (total + 262_143) / 262_144)),
+                    completedChunks: UInt32((done + 262_143) / 262_144),
+                    sha256Hex: "",
+                    routeId: event.routeId ?? activeRoute?.routeId ?? "iroh-direct",
+                    direction: .outbound,
+                    status: .inProgress(progress: pct)
+                )
+                transfers.removeAll(where: { $0.id == tid })
+                transfers.insert(item, at: 0)
+            }
+
+        case .transferCancelled:
+            if let meta = Self.parseTransferProgressMetadata(from: event.payloadJson),
+               let tid = meta.transferId
+            {
+                if let idx = transfers.firstIndex(where: { $0.id == tid }) {
+                    let old = transfers[idx]
+                    transfers[idx] = TransferFeedItem(
+                        id: old.id,
+                        fileName: old.fileName,
+                        fileSize: old.fileSize,
+                        totalChunks: old.totalChunks,
+                        completedChunks: old.completedChunks,
+                        sha256Hex: old.sha256Hex,
+                        routeId: old.routeId,
+                        direction: old.direction,
+                        status: .interrupted(completedChunks: old.completedChunks, totalChunks: old.totalChunks)
+                    )
+                }
+                lastBannerMessage = "Transfer paused — resume checkpoint saved."
+            }
+
         case .notificationSent, .notificationReplyReceived, .clipboardSent, .fileSent,
              .batchCompleted, .ringPhoneRequested, .mediaControlRequested, .mediaPullRequested:
             break
@@ -944,6 +1084,31 @@ public final class CoreBridge {
             return nil
         }
         return try? JSONDecoder().decode(ReceivedClipboardEventPayload.self, from: data)
+    }
+
+    private struct TransferProgressEventPayload: Decodable {
+        let transferId: String?
+        let fileName: String?
+        let bytesTransferred: UInt64?
+        let totalBytes: UInt64?
+        let throughputMbps: Double?
+        let etaSecs: UInt64?
+
+        enum CodingKeys: String, CodingKey {
+            case transferId = "transfer_id"
+            case fileName = "file_name"
+            case bytesTransferred = "bytes_transferred"
+            case totalBytes = "total_bytes"
+            case throughputMbps = "throughput_mbps"
+            case etaSecs = "eta_secs"
+        }
+    }
+
+    private static func parseTransferProgressMetadata(from payloadJson: String?) -> TransferProgressEventPayload? {
+        guard let json = payloadJson, let data = json.data(using: .utf8) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(TransferProgressEventPayload.self, from: data)
     }
 
     private struct ReceivedFileEventPayload: Decodable {

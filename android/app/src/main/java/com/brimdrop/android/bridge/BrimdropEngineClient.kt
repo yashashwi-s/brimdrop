@@ -24,6 +24,7 @@ import uniffi.brimdrop_ffi.PairedDeviceRecord
 import uniffi.brimdrop_ffi.PairingOffer
 import uniffi.brimdrop_ffi.RecentMediaRecord
 import uniffi.brimdrop_ffi.RouteRecord
+import uniffi.brimdrop_ffi.TransferProgressRecord
 import uniffi.brimdrop_ffi.TransferReceipt
 import uniffi.brimdrop_ffi.BrimdropEngine
 
@@ -71,7 +72,11 @@ interface BrimdropEngineClient {
     )
     fun sendClipboard(deviceId: String, text: String)
     fun sendFile(deviceId: String, filePath: String): TransferReceipt
+    fun sendFolder(deviceId: String, folderPath: String): BatchTransferReceipt
     fun sendPhotoBatch(deviceId: String, filePaths: List<String>): BatchTransferReceipt
+    fun cancelTransfer(transferId: String): Boolean
+    fun activeTransfers(): List<TransferProgressRecord>
+    fun refreshLanRoute(deviceId: String, lanAddr: String): RouteRecord
     fun publishRecentMedia(deviceId: String, items: List<RecentMediaRecord>)
     fun listRecentMedia(deviceId: String): List<RecentMediaRecord>
     fun pollEvents(): List<CoreEvent>
@@ -195,8 +200,20 @@ class NativeBrimdropEngineClient(
     override fun sendFile(deviceId: String, filePath: String): TransferReceipt =
         requireEngine().sendFile(deviceId, filePath)
 
+    override fun sendFolder(deviceId: String, folderPath: String): BatchTransferReceipt =
+        requireEngine().sendFolder(deviceId, folderPath)
+
     override fun sendPhotoBatch(deviceId: String, filePaths: List<String>): BatchTransferReceipt =
         requireEngine().sendPhotoBatch(deviceId, filePaths)
+
+    override fun cancelTransfer(transferId: String): Boolean =
+        requireEngine().cancelTransfer(transferId)
+
+    override fun activeTransfers(): List<TransferProgressRecord> =
+        requireEngine().activeTransfers()
+
+    override fun refreshLanRoute(deviceId: String, lanAddr: String): RouteRecord =
+        requireEngine().refreshLanRoute(deviceId, lanAddr)
 
     override fun publishRecentMedia(deviceId: String, items: List<RecentMediaRecord>) {
         requireEngine().publishRecentMedia(deviceId, items)
@@ -803,6 +820,66 @@ class DemoBrimdropEngineClient(
                 "${filePaths.size} photos verified (0 corrupt)",
             )
             return receipt
+        }
+    }
+
+    override fun sendFolder(deviceId: String, folderPath: String): BatchTransferReceipt {
+        synchronized(lock) {
+            val route = requireActiveRouteForScopeLocked(deviceId) { it.files }
+            val root = File(folderPath)
+            val files = if (root.isDirectory) {
+                root.walkTopDown().filter { it.isFile && it.name != ".DS_Store" }.toList()
+            } else {
+                emptyList()
+            }
+            var totalBytes = 0L
+            for (f in files) {
+                totalBytes += f.length()
+            }
+            val receipt = BatchTransferReceipt(
+                batchId = "folder-${UUID.randomUUID().toString().take(8)}",
+                totalFiles = files.size.toUInt(),
+                totalBytes = totalBytes.toULong(),
+                deliveredFiles = files.size.toUInt(),
+                corruptFiles = 0u,
+                routeId = route.routeId,
+            )
+            pushEvent(
+                FfiEventKind.BATCH_COMPLETED,
+                deviceId,
+                route.routeId,
+                "Folder ${receipt.batchId}",
+                "${files.size} files verified (tree preserved)",
+            )
+            return receipt
+        }
+    }
+
+    override fun cancelTransfer(transferId: String): Boolean = false
+
+    override fun activeTransfers(): List<TransferProgressRecord> = emptyList()
+
+    override fun refreshLanRoute(deviceId: String, lanAddr: String): RouteRecord {
+        synchronized(lock) {
+            val routes = routesByDevice[deviceId]
+                ?: throw FfiException.RouteException("No routes registered for device '$deviceId'.")
+            val routeId = "lan:$lanAddr"
+            val updated = RouteRecord(
+                routeId = routeId,
+                kind = FfiRouteKind.LAN_DIRECT,
+                endpoint = lanAddr,
+                userPriority = 0u,
+                status = FfiRouteStatus.REACHABLE,
+                ewmaRttMs = 4.0,
+                ewmaThroughputMbps = null,
+                consecutiveFailures = 0u,
+                learnedAfterPairing = true,
+                permissions = routes.firstOrNull()?.permissions
+                    ?: FfiRoutePermissions(notifications = true, clipboard = true, files = true),
+            )
+            routes.removeAll { it.routeId == routeId }
+            routes.add(0, updated)
+            return updated
         }
     }
 

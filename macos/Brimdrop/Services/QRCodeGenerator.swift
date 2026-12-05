@@ -5,6 +5,9 @@ import Foundation
 
 /// Generates crisp, non-interpolated QR code `NSImage`s using native `CoreImage`.
 public enum QRCodeGenerator {
+    /// Canonical public download & sideload guide page for the direct Brimdrop Android APK.
+    public static let androidApkDownloadURL = "https://brimdrop.app/android"
+
     private static let context = CIContext(options: [.useSoftwareRenderer: false])
 
     /// Generates a sharp QR code `NSImage` for the given payload string.

@@ -53,6 +53,9 @@ pub struct FileManifest {
     pub transfer_id: String,
     pub batch_id: Option<String>,
     pub file_name: String,
+    /// Optional safe relative path inside a dropped folder (e.g. `"Photos/Day1/img.jpg"`).
+    #[serde(default)]
+    pub relative_path: Option<String>,
     pub file_size: u64,
     pub chunk_size: u32,
     pub total_chunks: u32,
@@ -185,6 +188,38 @@ pub fn sanitize_file_name(raw: &str) -> String {
     }
 }
 
+/// Strictly validates and sanitizes a relative path for structure-preserving folder transfers.
+/// Rejects absolute paths, `..` / `.` traversal segments, Windows drive prefixes (`C:`), NUL bytes,
+/// empty segments, and excessive nesting (`> 16` levels).
+pub fn sanitize_relative_path(raw: &str) -> Result<PathBuf> {
+    if raw.is_empty() || raw.contains('\0') || raw.starts_with('/') || raw.starts_with('\\') {
+        return Err(BrimdropError::Protocol(format!(
+            "invalid relative path '{raw}'"
+        )));
+    }
+    let normalized = raw.replace('\\', "/");
+    let mut out = PathBuf::new();
+    let mut depth = 0usize;
+    for seg in normalized.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.contains(':') {
+            return Err(BrimdropError::Protocol(format!(
+                "unsafe path segment '{seg}' in '{raw}'"
+            )));
+        }
+        depth += 1;
+        if depth > 16 {
+            return Err(BrimdropError::Protocol(
+                "relative path exceeds maximum folder depth (16)".into(),
+            ));
+        }
+        out.push(seg);
+    }
+    if out.as_os_str().is_empty() {
+        return Err(BrimdropError::Protocol("empty relative path".into()));
+    }
+    Ok(out)
+}
+
 /// Derives a deterministic content-addressed transfer ID so re-sending an interrupted
 /// file (even after app restart) automatically matches its persisted resume checkpoint.
 pub fn derive_transfer_id(
@@ -261,6 +296,15 @@ impl FileSender {
         chunk_size: u32,
         batch_id: Option<String>,
     ) -> Result<Self> {
+        Self::prepare_with_relative_path(path, chunk_size, batch_id, None)
+    }
+
+    pub fn prepare_with_relative_path(
+        path: impl AsRef<Path>,
+        chunk_size: u32,
+        batch_id: Option<String>,
+        relative_path: Option<String>,
+    ) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         let clamped_chunk = chunk_size.clamp(4096, MAX_CHUNK_SIZE);
         let (digest, file_size) = hash_file_sha256(&path)?;
@@ -271,11 +315,16 @@ impl FileSender {
             .and_then(|n| n.to_str())
             .map(sanitize_file_name)
             .unwrap_or_else(|| "file.bin".to_string());
+        let safe_rel = match relative_path {
+            Some(rel) => Some(sanitize_relative_path(&rel)?.to_string_lossy().replace('\\', "/")),
+            None => None,
+        };
+        let identity_name = safe_rel.as_deref().unwrap_or(&file_name);
         let transfer_id = derive_transfer_id(
             &file_sha256_hex,
             file_size,
             clamped_chunk,
-            &file_name,
+            identity_name,
             batch_id.as_deref(),
         );
 
@@ -283,6 +332,7 @@ impl FileSender {
             transfer_id,
             batch_id,
             file_name,
+            relative_path: safe_rel,
             file_size,
             chunk_size: clamped_chunk,
             total_chunks,
@@ -347,6 +397,99 @@ pub fn prepare_batch(paths: &[PathBuf], chunk_size: u32) -> Result<(BatchManifes
     Ok((batch, senders))
 }
 
+const MAX_FOLDER_FILES: usize = 2000;
+
+/// Recursively prepares a structure-preserving folder drop batch (skipping symlinks & `.DS_Store`).
+/// Every file's manifest carries a sanitized `relative_path` rooted at the dropped folder name.
+pub fn prepare_folder(
+    folder_path: impl AsRef<Path>,
+    chunk_size: u32,
+) -> Result<(BatchManifest, Vec<FileSender>)> {
+    let root = folder_path.as_ref();
+    let meta = fs::symlink_metadata(root)?;
+    if !meta.is_dir() {
+        return Err(BrimdropError::Protocol(format!(
+            "not a directory: {}",
+            root.display()
+        )));
+    }
+    let root_name = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(sanitize_file_name)
+        .unwrap_or_else(|| "Folder".to_string());
+
+    let mut collected: Vec<(PathBuf, String)> = Vec::new();
+    let mut stack: Vec<(PathBuf, String, usize)> = vec![(root.to_path_buf(), root_name, 1)];
+    while let Some((dir, rel_prefix, depth)) = stack.pop() {
+        if depth > 15 {
+            continue;
+        }
+        let mut entries: Vec<_> = fs::read_dir(&dir)?.filter_map(|e| e.ok()).collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let name_os = entry.file_name();
+            let Some(name_str) = name_os.to_str() else {
+                continue;
+            };
+            if name_str == ".DS_Store" || name_str == "Thumbs.db" || name_str.starts_with("._") {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(md) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            // Never follow symlinks to prevent escaping the dropped directory.
+            if md.file_type().is_symlink() {
+                continue;
+            }
+            let safe_seg = sanitize_file_name(name_str);
+            let rel = format!("{rel_prefix}/{safe_seg}");
+            if md.is_dir() {
+                stack.push((path, rel, depth + 1));
+            } else if md.is_file() {
+                if collected.len() >= MAX_FOLDER_FILES {
+                    return Err(BrimdropError::Protocol(format!(
+                        "folder exceeds maximum of {MAX_FOLDER_FILES} files"
+                    )));
+                }
+                collected.push((path, rel));
+            }
+        }
+    }
+
+    if collected.is_empty() {
+        return Err(BrimdropError::Protocol(
+            "dropped folder contains no transferable files".into(),
+        ));
+    }
+
+    let batch_id = hex::encode(generate_random_bytes::<12>()?);
+    let mut senders = Vec::with_capacity(collected.len());
+    let mut manifests = Vec::with_capacity(collected.len());
+    let mut total_bytes = 0u64;
+    for (file_path, rel_path) in collected {
+        let sender = FileSender::prepare_with_relative_path(
+            &file_path,
+            chunk_size,
+            Some(batch_id.clone()),
+            Some(rel_path),
+        )?;
+        total_bytes = total_bytes.saturating_add(sender.manifest.file_size);
+        manifests.push(sender.manifest.clone());
+        senders.push(sender);
+    }
+    Ok((
+        BatchManifest {
+            batch_id,
+            total_files: manifests.len() as u32,
+            total_bytes,
+            files: manifests,
+        },
+        senders,
+    ))
+}
+
 /// Resumable, hash-verifying file receiver with atomic checkpoint persistence,
 /// instant 0-byte verified deduplication, and non-destructive collision naming.
 pub struct FileReceiver {
@@ -371,8 +514,18 @@ impl FileReceiver {
         fs::create_dir_all(checkpoint_dir)?;
 
         let safe_name = sanitize_file_name(&manifest.file_name);
-        let dest_path = dest_dir.join(&safe_name);
-        let part_path = dest_dir.join(format!("{}.{}.brimdrop.part", safe_name, manifest.transfer_id));
+        let dest_path = if let Some(ref rel) = manifest.relative_path {
+            let safe_rel = sanitize_relative_path(rel)?;
+            let joined = dest_dir.join(safe_rel);
+            if let Some(parent) = joined.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            joined
+        } else {
+            dest_dir.join(&safe_name)
+        };
+        let part_parent = dest_path.parent().unwrap_or(dest_dir);
+        let part_path = part_parent.join(format!("{}.{}.brimdrop.part", safe_name, manifest.transfer_id));
         let checkpoint_path = checkpoint_dir.join(format!("{}.checkpoint.json", manifest.transfer_id));
 
         // Fast-path content-addressed deduplication: if the exact file (same size + SHA-256)
@@ -723,6 +876,7 @@ mod tests {
             transfer_id: "big-1gb".into(),
             batch_id: None,
             file_name: "archive.tar".into(),
+            relative_path: None,
             file_size: 1024 * 1024 * 1024, // 1 GiB
             chunk_size: DEFAULT_CHUNK_SIZE, // 256 KiB -> 4096 chunks
             total_chunks: compute_total_chunks(1024 * 1024 * 1024, DEFAULT_CHUNK_SIZE),
@@ -813,5 +967,45 @@ mod tests {
         assert_eq!(saved2.file_name().unwrap(), "Screenshot (2).png");
         assert_eq!(fs::read(&saved1).unwrap(), b"first screenshot bytes");
         assert_eq!(fs::read(&saved2).unwrap(), b"second different screenshot bytes");
+    }
+
+    #[test]
+    fn folder_transfer_preserves_directory_tree_and_blocks_path_traversal() {
+        assert!(sanitize_relative_path("../etc/passwd").is_err());
+        assert!(sanitize_relative_path("/etc/passwd").is_err());
+        assert!(sanitize_relative_path("Trip/../../escape.txt").is_err());
+        assert!(sanitize_relative_path("C:/Windows/win.ini").is_err());
+        assert_eq!(
+            sanitize_relative_path("Trip/Day1/photo.jpg").unwrap(),
+            PathBuf::from("Trip/Day1/photo.jpg")
+        );
+
+        let src_root = tempdir().unwrap();
+        let trip_dir = src_root.path().join("KyotoTrip");
+        fs::create_dir_all(trip_dir.join("Day1/RAW")).unwrap();
+        fs::write(trip_dir.join("notes.txt"), b"ramen spots").unwrap();
+        fs::write(trip_dir.join("Day1/RAW/shrine.jpg"), b"jpeg-bytes-12345").unwrap();
+        fs::write(trip_dir.join(".DS_Store"), b"skip me").unwrap();
+
+        let (batch, senders) = prepare_folder(&trip_dir, DEFAULT_CHUNK_SIZE).unwrap();
+        assert_eq!(batch.total_files, 2);
+
+        let dst_dir = tempdir().unwrap();
+        let ckpt_dir = tempdir().unwrap();
+        for sender in &senders {
+            let mut rx =
+                FileReceiver::open_or_resume(sender.manifest.clone(), dst_dir.path(), ckpt_dir.path())
+                    .unwrap();
+            for idx in rx.missing_chunks() {
+                rx.write_chunk(&sender.read_chunk(idx).unwrap()).unwrap();
+            }
+            rx.finalize().unwrap();
+        }
+        assert_eq!(fs::read(dst_dir.path().join("KyotoTrip/notes.txt")).unwrap(), b"ramen spots");
+        assert_eq!(
+            fs::read(dst_dir.path().join("KyotoTrip/Day1/RAW/shrine.jpg")).unwrap(),
+            b"jpeg-bytes-12345"
+        );
+        assert!(!dst_dir.path().join("KyotoTrip/.DS_Store").exists());
     }
 }

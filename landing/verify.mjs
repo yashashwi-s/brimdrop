@@ -17,15 +17,23 @@ const require = createRequire(import.meta.url);
 
 const paths = {
   html: path.join(__dirname, "index.html"),
+  androidHtml: path.join(__dirname, "android", "index.html"),
   css: path.join(__dirname, "styles.css"),
   js: path.join(__dirname, "app.js"),
   readme: path.join(__dirname, "README.md"),
+  robots: path.join(__dirname, "robots.txt"),
+  sitemap: path.join(__dirname, "sitemap.xml"),
+  llms: path.join(__dirname, "llms.txt"),
+  llmsFull: path.join(__dirname, "llms-full.txt"),
+  manifest: path.join(__dirname, "site.webmanifest"),
 };
 
 const requiredAssets = [
   "assets/brimdrop-favicon-64.png",
   "assets/brimdrop-icon-192.png",
   "assets/brimdrop-icon-512.png",
+  "assets/social-og.png",
+  "assets/android-apk-qr.png",
 ];
 
 function createMemoryStorage() {
@@ -146,10 +154,10 @@ await runCheck("2. HTML structure, studio logo, benchmarks, comparison matrix & 
   const h1Matches = html.match(/<h1\b/gi) || [];
   assert.equal(h1Matches.length, 1, `Expected exactly 1 <h1>, found ${h1Matches.length}`);
 
-  // Zero external CDN scripts/stylesheets
+  // Zero external CDN scripts/stylesheets (canonical <link rel="canonical"> is allowed)
   assert.doesNotMatch(
     html,
-    /<(?:script|link)\b[^>]*(?:src|href)=["']https?:\/\//i,
+    /<script\b[^>]*\bsrc=["']https?:\/\/|<link\b[^>]*\brel=["'](?:stylesheet|preload|modulepreload|preconnect|dns-prefetch)["'][^>]*\bhref=["']https?:\/\//i,
     "Found external HTTP/HTTPS CDN dependency in index.html"
   );
 
@@ -312,24 +320,26 @@ await runCheck("4. CSS syntax, design-system tokens, spring motion & zero transi
     "Found forbidden `transition: all` in styles.css; use explicit GPU-composited properties"
   );
 
-  // Zero generic purple/magenta AI gradients
+  // Zero generic purple/magenta AI gradients or dual radial hero blobs
   assert.doesNotMatch(
     css,
     /#(?:6366f1|a855f7|c084fc|f0abfc|ec4899|d946ef)\b/i,
     "Found forbidden purple/magenta gradient hex in styles.css"
   );
+  assert.doesNotMatch(
+    css,
+    /radial-gradient\(/i,
+    "Found radial-gradient hero blob slop in styles.css"
+  );
 
-  // Design-system tokens & motion curve checks
+  // Brimdrop Swiss Hardware + International Orange design-system tokens & motion checks
   for (const requiredToken of [
-    "#0B0F17",
-    "#F7F9FC",
-    "#121926",
-    "#2563EB",
-    "#3B82F6",
-    "#06B6D4",
-    "#0891B2",
-    "#10B981",
-    "#F59E0B",
+    "#F7F7F5",
+    "#111113",
+    "#0E0F12",
+    "#FF4D1A",
+    "#FF5C2B",
+    "#FF6B3D",
     "cubic-bezier(0.22, 1, 0.36, 1)",
     "tabular-nums",
   ]) {
@@ -765,6 +775,71 @@ await runCheck("13. README covers Day 1-2 protocol, OEM goals, privacy & static 
   assert.match(readme, /window\.BRIMDROP_WAITLIST_ENDPOINT/);
   assert.match(readme, /wrangler pages deploy/i);
   assert.match(readme, /GitHub Pages/i);
+});
+
+await runCheck("14. Technical SEO metadata, connected JSON-LD @graph & 1:1 FAQPage parity", () => {
+  const html = fs.readFileSync(paths.html, "utf8");
+  assert.ok(html.includes('<link rel="canonical" href="https://brimdrop.app/">'), "Missing homepage canonical");
+  assert.ok(html.includes('property="og:image" content="https://brimdrop.app/assets/social-og.png"'), "Missing OG image");
+  assert.ok(html.includes('name="twitter:card" content="summary_large_image"'), "Missing Twitter card");
+  assert.ok(html.includes('id="mac-appstore-cta"'), "Missing Mac App Store hero CTA");
+  assert.ok(html.includes('id="android-apk-cta"'), "Missing direct Android APK hero CTA");
+
+  const ldMatch = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+  assert.ok(ldMatch, "Missing JSON-LD script in index.html");
+  const ld = JSON.parse(ldMatch[1]);
+  assert.ok(Array.isArray(ld["@graph"]), "JSON-LD must contain @graph array");
+  const types = new Set(ld["@graph"].map((n) => n["@type"]));
+  for (const t of ["WebSite", "Organization", "WebPage", "SoftwareApplication", "FAQPage"]) {
+    assert.ok(types.has(t), `Homepage JSON-LD @graph missing @type ${t}`);
+  }
+  const faqNode = ld["@graph"].find((n) => n["@type"] === "FAQPage");
+  assert.ok(faqNode.mainEntity.length >= 8, "FAQPage should have at least 8 audited FAQs");
+  for (const q of faqNode.mainEntity) {
+    assert.ok(html.includes(`<summary>${q.name}</summary>`), `Visible FAQ missing JSON-LD question: ${q.name}`);
+  }
+});
+
+await runCheck("15. AEO / GEO manifests (robots.txt AI bots, sitemap.xml, llms.txt & llms-full.txt)", () => {
+  const robots = fs.readFileSync(paths.robots, "utf8");
+  for (const bot of ["OAI-SearchBot", "GPTBot", "ClaudeBot", "PerplexityBot", "Google-Extended", "Applebot"]) {
+    assert.ok(robots.includes(`User-agent: ${bot}`), `robots.txt must explicitly allow ${bot}`);
+  }
+  assert.ok(robots.includes("Sitemap: https://brimdrop.app/sitemap.xml"), "robots.txt missing sitemap");
+
+  const sitemap = fs.readFileSync(paths.sitemap, "utf8");
+  assert.ok(sitemap.includes("<loc>https://brimdrop.app/</loc>"), "sitemap missing homepage");
+  assert.ok(sitemap.includes("<loc>https://brimdrop.app/android/</loc>"), "sitemap missing /android/");
+  assert.ok(sitemap.includes("<image:image>"), "sitemap missing image entries");
+
+  const llms = fs.readFileSync(paths.llms, "utf8");
+  assert.ok(llms.includes("https://brimdrop.app/llms-full.txt"), "llms.txt missing llms-full.txt link");
+  assert.ok(llms.includes("https://brimdrop.app/android/"), "llms.txt missing Android APK guide");
+
+  const llmsFull = fs.readFileSync(paths.llmsFull, "utf8");
+  assert.ok(llmsFull.length > 4000, "llms-full.txt should be comprehensive");
+  assert.ok(llmsFull.includes("55.0 MB/s") && llmsFull.includes("com.brimdrop.app") && llmsFull.includes("com.brimdrop.android"));
+
+  const manifest = JSON.parse(fs.readFileSync(paths.manifest, "utf8"));
+  assert.equal(manifest.name, "Brimdrop");
+});
+
+await runCheck("16. Dedicated Android direct APK download & OEM sideload page (landing/android/index.html)", () => {
+  const apkHtml = fs.readFileSync(paths.androidHtml, "utf8");
+  assert.ok(apkHtml.includes('<link rel="canonical" href="https://brimdrop.app/android/">'), "Missing Android page canonical");
+  assert.ok(apkHtml.includes('id="apk-download-btn"'), "Missing primary APK download button");
+  assert.ok(apkHtml.includes("Install unknown apps"), "Missing sideload install instructions");
+  assert.ok(apkHtml.includes("Auto Blocker"), "Missing Samsung One UI Auto Blocker note");
+  assert.ok(apkHtml.includes("../assets/android-apk-qr.png"), "Missing scannable QR image on Android page");
+  assert.equal((apkHtml.match(/<h1\b/gi) || []).length, 1, "Android page must have exactly 1 <h1>");
+
+  const ldMatch = apkHtml.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+  assert.ok(ldMatch, "Missing JSON-LD script in android/index.html");
+  const ld = JSON.parse(ldMatch[1]);
+  const types = new Set(ld["@graph"].map((n) => n["@type"]));
+  for (const t of ["WebPage", "BreadcrumbList", "SoftwareApplication", "HowTo"]) {
+    assert.ok(types.has(t), `Android page JSON-LD @graph missing @type ${t}`);
+  }
 });
 
 const failed = results.filter((r) => !r.passed);

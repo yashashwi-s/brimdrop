@@ -3,8 +3,12 @@ use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// Live transfer progress callback receiving `(bytes_transferred, total_bytes, throughput_mbps)`.
+pub type TransferProgressCallback = Arc<dyn Fn(u64, u64, f64) + Send + Sync>;
 
 use iroh::address_lookup::memory::MemoryLookup;
 use iroh::endpoint::{presets, Connection, MtuDiscoveryConfig, QuicTransportConfig};
@@ -412,6 +416,27 @@ pub async fn send_file_over_connection(
     max_chunks_before_interrupt: Option<usize>,
     corrupt_first_chunk_once: bool,
 ) -> Result<TransferSendOutcome> {
+    send_file_over_connection_with_controls(
+        conn,
+        sender,
+        max_chunks_before_interrupt,
+        corrupt_first_chunk_once,
+        None,
+        None,
+    )
+    .await
+}
+
+/// Streams a single file over `iroh` QUIC with live byte/MB/s progress reporting and
+/// graceful mid-transfer cancellation (preserving receiver checkpoint for instant resume).
+pub async fn send_file_over_connection_with_controls(
+    conn: &Connection,
+    sender: &FileSender,
+    max_chunks_before_interrupt: Option<usize>,
+    corrupt_first_chunk_once: bool,
+    cancel_flag: Option<Arc<AtomicBool>>,
+    progress_cb: Option<TransferProgressCallback>,
+) -> Result<TransferSendOutcome> {
     let started = Instant::now();
     let (mut send, mut recv) = conn
         .open_bi()
@@ -441,18 +466,25 @@ pub async fn send_file_over_connection(
     let missing: Vec<u32> = postcard::from_bytes(&resume_bytes)
         .map_err(|e| BrimdropError::Protocol(format!("decode resume: {e}")))?;
 
+    let total_file_bytes = sender.manifest.file_size;
+    let already_received_chunks = sender.manifest.total_chunks.saturating_sub(missing.len() as u32);
+    let already_received_bytes = (already_received_chunks as u64)
+        .saturating_mul(sender.manifest.chunk_size as u64)
+        .min(total_file_bytes);
+
     // Pipeline disk reads + per-chunk SHA-256 on a blocking worker thread so the async QUIC
     // event loop never stalls while draining/pacing UDP packets.
     let to_send: Vec<u32> = match max_chunks_before_interrupt {
         Some(limit) => missing.into_iter().take(limit).collect(),
         None => missing,
     };
-    let interrupted = max_chunks_before_interrupt
+    let mut interrupted = max_chunks_before_interrupt
         .map(|limit| to_send.len() >= limit)
         .unwrap_or(false);
 
     let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::channel::<Result<ChunkFrame>>(4);
     let sender_clone = sender.clone();
+    let cancel_io = cancel_flag.clone();
     let producer_task = tokio::task::spawn_blocking(move || {
         let mut src_file = match fs::File::open(&sender_clone.path) {
             Ok(f) => f,
@@ -462,6 +494,13 @@ pub async fn send_file_over_connection(
             }
         };
         for chunk_idx in to_send {
+            if cancel_io
+                .as_ref()
+                .map(|f| f.load(Ordering::Relaxed))
+                .unwrap_or(false)
+            {
+                break;
+            }
             let res = sender_clone.read_chunk_from(&mut src_file, chunk_idx);
             if chunk_tx.blocking_send(res).is_err() {
                 break;
@@ -472,8 +511,17 @@ pub async fn send_file_over_connection(
     let mut chunks_sent = 0usize;
     let mut bytes_sent = 0u64;
     let mut injected_corruption = false;
+    let mut last_report = Instant::now();
 
     while let Some(chunk_res) = chunk_rx.recv().await {
+        if cancel_flag
+            .as_ref()
+            .map(|f| f.load(Ordering::Relaxed))
+            .unwrap_or(false)
+        {
+            interrupted = true;
+            break;
+        }
         let chunk = chunk_res?;
         if corrupt_first_chunk_once && !injected_corruption {
             injected_corruption = true;
@@ -488,8 +536,31 @@ pub async fn send_file_over_connection(
         bytes_sent += chunk.data.len() as u64;
         write_chunk_binary(&mut send, &chunk).await?;
         chunks_sent += 1;
+
+        if let Some(ref cb) = progress_cb {
+            if last_report.elapsed() >= Duration::from_millis(120) {
+                let elapsed_s = started.elapsed().as_secs_f64().max(0.001);
+                let mbps = (bytes_sent as f64 / (1024.0 * 1024.0)) / elapsed_s;
+                cb(
+                    already_received_bytes.saturating_add(bytes_sent).min(total_file_bytes),
+                    total_file_bytes,
+                    mbps,
+                );
+                last_report = Instant::now();
+            }
+        }
     }
+    drop(chunk_rx);
     let _ = producer_task.await;
+
+    if !interrupted
+        && cancel_flag
+            .as_ref()
+            .map(|f| f.load(Ordering::Relaxed))
+            .unwrap_or(false)
+    {
+        interrupted = true;
+    }
 
     if interrupted {
         // Finish stream cleanly WITHOUT sending `Done` so the receiver persists the
@@ -505,6 +576,12 @@ pub async fn send_file_over_connection(
             elapsed_ms: started.elapsed().as_millis() as u64,
             rejected_corrupt_chunks: 0,
         });
+    }
+
+    if let Some(ref cb) = progress_cb {
+        let elapsed_s = started.elapsed().as_secs_f64().max(0.001);
+        let mbps = (bytes_sent as f64 / (1024.0 * 1024.0)) / elapsed_s;
+        cb(total_file_bytes, total_file_bytes, mbps);
     }
 
     send.write_all(&[WIRE_TAG_DONE])
@@ -787,13 +864,37 @@ pub async fn send_file_striped_over_connection(
     max_chunks_before_interrupt: Option<usize>,
     corrupt_first_chunk_once: bool,
 ) -> Result<TransferSendOutcome> {
+    send_file_striped_over_connection_with_controls(
+        conn,
+        sender,
+        stripes,
+        max_chunks_before_interrupt,
+        corrupt_first_chunk_once,
+        None,
+        None,
+    )
+    .await
+}
+
+/// Striped parallel QUIC file sender with live byte/MB/s progress reporting and mid-transfer cancel.
+pub async fn send_file_striped_over_connection_with_controls(
+    conn: &Connection,
+    sender: &FileSender,
+    stripes: usize,
+    max_chunks_before_interrupt: Option<usize>,
+    corrupt_first_chunk_once: bool,
+    cancel_flag: Option<Arc<AtomicBool>>,
+    progress_cb: Option<TransferProgressCallback>,
+) -> Result<TransferSendOutcome> {
     let stripe_count = stripes.clamp(1, 8);
     if stripe_count == 1 || sender.manifest.total_chunks < 4 {
-        return send_file_over_connection(
+        return send_file_over_connection_with_controls(
             conn,
             sender,
             max_chunks_before_interrupt,
             corrupt_first_chunk_once,
+            cancel_flag,
+            progress_cb,
         )
         .await;
     }
@@ -828,17 +929,24 @@ pub async fn send_file_striped_over_connection(
     let missing: Vec<u32> = postcard::from_bytes(&resume_bytes)
         .map_err(|e| BrimdropError::Protocol(format!("decode striped resume: {e}")))?;
 
+    let total_file_bytes = sender.manifest.file_size;
+    let already_received_chunks = sender.manifest.total_chunks.saturating_sub(missing.len() as u32);
+    let already_received_bytes = (already_received_chunks as u64)
+        .saturating_mul(sender.manifest.chunk_size as u64)
+        .min(total_file_bytes);
+
     let to_send: Vec<u32> = match max_chunks_before_interrupt {
         Some(limit) => missing.into_iter().take(limit).collect(),
         None => missing,
     };
-    let interrupted = max_chunks_before_interrupt
+    let mut interrupted = max_chunks_before_interrupt
         .map(|limit| to_send.len() >= limit)
         .unwrap_or(false);
 
     // Fast-path dedup: if receiver already has every verified chunk on disk, skip opening worker streams!
     let mut total_chunks_sent = 0usize;
     let mut total_bytes_sent = 0u64;
+    let shared_bytes_sent = Arc::new(AtomicU64::new(0));
     if !to_send.is_empty() {
         // Partition chunks round-robin across `stripe_count` worker streams.
         let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); stripe_count];
@@ -851,6 +959,9 @@ pub async fn send_file_striped_over_connection(
             let conn_clone = conn.clone();
             let sender_clone = sender.clone();
             let corrupt_this_worker = corrupt_first_chunk_once && worker_idx == 0;
+            let cancel_w = cancel_flag.clone();
+            let cb_w = progress_cb.clone();
+            let shared_b = Arc::clone(&shared_bytes_sent);
             worker_handles.push(tokio::spawn(async move {
                 let (mut w_send, _w_recv) = conn_clone
                     .open_bi()
@@ -872,6 +983,7 @@ pub async fn send_file_striped_over_connection(
 
                 let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::channel::<Result<ChunkFrame>>(4);
                 let s_for_io = sender_clone.clone();
+                let cancel_io = cancel_w.clone();
                 let io_task = tokio::task::spawn_blocking(move || {
                     let mut src_file = match fs::File::open(&s_for_io.path) {
                         Ok(f) => f,
@@ -881,6 +993,13 @@ pub async fn send_file_striped_over_connection(
                         }
                     };
                     for chunk_idx in bucket {
+                        if cancel_io
+                            .as_ref()
+                            .map(|f| f.load(Ordering::Relaxed))
+                            .unwrap_or(false)
+                        {
+                            break;
+                        }
                         let res = s_for_io.read_chunk_from(&mut src_file, chunk_idx);
                         if chunk_tx.blocking_send(res).is_err() {
                             break;
@@ -892,6 +1011,13 @@ pub async fn send_file_striped_over_connection(
                 let mut sent_bytes = 0u64;
                 let mut injected = false;
                 while let Some(chunk_res) = chunk_rx.recv().await {
+                    if cancel_w
+                        .as_ref()
+                        .map(|f| f.load(Ordering::Relaxed))
+                        .unwrap_or(false)
+                    {
+                        break;
+                    }
                     let chunk = chunk_res?;
                     if corrupt_this_worker && !injected {
                         injected = true;
@@ -901,10 +1027,22 @@ pub async fn send_file_striped_over_connection(
                         }
                         write_chunk_binary(&mut w_send, &bad).await?;
                     }
-                    sent_bytes += chunk.data.len() as u64;
+                    let clen = chunk.data.len() as u64;
+                    sent_bytes += clen;
                     write_chunk_binary(&mut w_send, &chunk).await?;
                     sent_chunks += 1;
+                    let cumulative = shared_b.fetch_add(clen, Ordering::Relaxed) + clen;
+                    if let Some(ref cb) = cb_w {
+                        let elapsed_s = started.elapsed().as_secs_f64().max(0.001);
+                        let mbps = (cumulative as f64 / (1024.0 * 1024.0)) / elapsed_s;
+                        cb(
+                            already_received_bytes.saturating_add(cumulative).min(total_file_bytes),
+                            total_file_bytes,
+                            mbps,
+                        );
+                    }
                 }
+                drop(chunk_rx);
                 let _ = io_task.await;
                 w_send
                     .write_all(&[WIRE_TAG_DONE])
@@ -923,6 +1061,23 @@ pub async fn send_file_striped_over_connection(
                 .map_err(|e| BrimdropError::Transport(format!("striped worker join: {e}")))??;
             total_chunks_sent += c;
             total_bytes_sent += b;
+        }
+    }
+
+    if !interrupted
+        && cancel_flag
+            .as_ref()
+            .map(|f| f.load(Ordering::Relaxed))
+            .unwrap_or(false)
+    {
+        interrupted = true;
+    }
+
+    if !interrupted {
+        if let Some(ref cb) = progress_cb {
+            let elapsed_s = started.elapsed().as_secs_f64().max(0.001);
+            let mbps = (total_bytes_sent as f64 / (1024.0 * 1024.0)) / elapsed_s;
+            cb(total_file_bytes, total_file_bytes, mbps);
         }
     }
 

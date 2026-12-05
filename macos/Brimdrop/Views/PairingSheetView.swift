@@ -3,15 +3,25 @@ import Combine
 import SwiftUI
 
 struct PairingSheetView: View {
+    enum SetupStep: String, CaseIterable, Identifiable {
+        case getAndroidApk = "1. Get Android APK"
+        case pairDevice = "2. Pair This Mac"
+
+        var id: String { rawValue }
+    }
+
     @Bindable var bridge: CoreBridge
     var isModal: Bool = false
 
     @Environment(\.dismiss) private var dismiss
+    @State private var activeStep: SetupStep = .pairDevice
     @State private var offer: PairingOffer?
     @State private var qrImage: NSImage?
+    @State private var apkQrImage: NSImage?
     @State private var tailscaleHintInput: String = ""
     @State private var errorMessage: String?
     @State private var copiedConfirmation: Bool = false
+    @State private var copiedApkLink: Bool = false
     @State private var nowDate: Date = Date()
 
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -20,11 +30,15 @@ struct PairingSheetView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Pair Android Device")
+                    Text(activeStep == .getAndroidApk ? "Install Brimdrop on Android" : "Pair Android Device")
                         .font(.title3.weight(.semibold))
-                    Text("Scan this single-use QR code in Brimdrop for Android to establish an E2E encrypted iroh QUIC session.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text(
+                        activeStep == .getAndroidApk
+                            ? "Scan with your Android camera to open the direct APK download and sideload guide — no Play Store account required."
+                            : "Scan this single-use QR code in Brimdrop for Android to establish an E2E encrypted iroh QUIC session."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
                 Spacer()
                 if isModal {
@@ -33,6 +47,137 @@ struct PairingSheetView: View {
                 }
             }
 
+            Picker("Setup Step", selection: $activeStep) {
+                ForEach(SetupStep.allCases) { step in
+                    Text(step.rawValue).tag(step)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            if activeStep == .getAndroidApk {
+                apkDownloadView
+            } else {
+                pairDeviceView
+            }
+        }
+        .padding(16)
+        .onAppear {
+            if apkQrImage == nil {
+                apkQrImage = QRCodeGenerator.generate(
+                    from: QRCodeGenerator.androidApkDownloadURL,
+                    dimension: 220
+                )
+            }
+            if offer == nil {
+                generateFreshOffer()
+            }
+        }
+        .onReceive(ticker) { date in
+            nowDate = date
+        }
+    }
+
+    // MARK: - Step 1: Direct Android APK Download QR
+
+    private var apkDownloadView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 16) {
+                VStack(spacing: 8) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(Color.white)
+                            .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+                        if let apkQrImage {
+                            Image(nsImage: apkQrImage)
+                                .interpolation(.none)
+                                .resizable()
+                                .scaledToFit()
+                                .padding(12)
+                        } else {
+                            ProgressView()
+                        }
+                    }
+                    .frame(width: 210, height: 210)
+
+                    Text(QRCodeGenerator.androidApkDownloadURL)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    GroupBox("How to Install on Android") {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Label("1. Point your Android camera at this QR code", systemImage: "camera.viewfinder")
+                            Label("2. Tap Download Brimdrop APK (direct signed build)", systemImage: "arrow.down.circle")
+                            Label("3. Enable \"Install unknown apps\" for your browser if prompted", systemImage: "checkmark.shield")
+                            Label("4. Open Brimdrop on Android, then switch to Step 2", systemImage: "qrcode.viewfinder")
+                        }
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 2)
+                    }
+
+                    GroupBox("Direct APK Verification") {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("Free companion · No Google Play setup needed", systemImage: "sparkles")
+                            Label("Android 15/16 16 KB page-aligned · 0 SMS/OTP permissions", systemImage: "lock.shield.fill")
+                            Label("SHA-256 checksum published on the download page", systemImage: "number.square")
+                        }
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 2)
+                    }
+
+                    HStack(spacing: 8) {
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(QRCodeGenerator.androidApkDownloadURL, forType: .string)
+                            copiedApkLink = true
+                            Task {
+                                try? await Task.sleep(for: .seconds(2))
+                                copiedApkLink = false
+                            }
+                        } label: {
+                            Label(
+                                copiedApkLink ? "Copied Link" : "Copy Download URL",
+                                systemImage: copiedApkLink ? "checkmark" : "doc.on.doc"
+                            )
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button {
+                            if let url = URL(string: QRCodeGenerator.androidApkDownloadURL) {
+                                NSWorkspace.shared.open(url)
+                            }
+                        } label: {
+                            Label("Open Page", systemImage: "safari")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
+                    Button {
+                        activeStep = .pairDevice
+                    } label: {
+                        Label("Installed? Continue to Step 2: Pair This Mac", systemImage: "arrow.right")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(BrimdropPalette.signalCobalt)
+                    .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    // MARK: - Step 2: Single-Use Cryptographic Pairing QR
+
+    private var pairDeviceView: some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 16) {
                 qrPanel
                 detailsPanel
@@ -56,15 +201,6 @@ struct PairingSheetView: View {
                     .font(.caption)
                     .foregroundStyle(BrimdropPalette.crimson)
             }
-        }
-        .padding(16)
-        .onAppear {
-            if offer == nil {
-                generateFreshOffer()
-            }
-        }
-        .onReceive(ticker) { date in
-            nowDate = date
         }
     }
 
@@ -162,20 +298,30 @@ struct PairingSheetView: View {
                         .font(.caption2.monospaced())
                         .foregroundStyle(.secondary)
 
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(offer.uri, forType: .string)
-                        copiedConfirmation = true
-                        Task {
-                            try? await Task.sleep(for: .seconds(2))
-                            copiedConfirmation = false
+                    HStack(spacing: 6) {
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(offer.uri, forType: .string)
+                            copiedConfirmation = true
+                            Task {
+                                try? await Task.sleep(for: .seconds(2))
+                                copiedConfirmation = false
+                            }
+                        } label: {
+                            Label(copiedConfirmation ? "Copied URI" : "Copy Pairing URI", systemImage: copiedConfirmation ? "checkmark" : "doc.on.doc")
+                                .frame(maxWidth: .infinity)
                         }
-                    } label: {
-                        Label(copiedConfirmation ? "Copied Pairing URI" : "Copy Pairing URI", systemImage: copiedConfirmation ? "checkmark" : "doc.on.doc")
-                            .frame(maxWidth: .infinity)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button {
+                            activeStep = .getAndroidApk
+                        } label: {
+                            Label("Need Android APK?", systemImage: "arrow.down.app")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
                 }
             }
         }

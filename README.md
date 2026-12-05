@@ -15,9 +15,10 @@ See the full primary-source comparison against KDE Connect/Soduto, NearDrop, Loc
   - **Inline Notification Reply & Bi-Directional Dismiss Sync** (native Android `RemoteInput` reply + `cancelNotification` sync; strictly OTP-safe — sensitive OTPs are dropped on-device, zero `READ_SMS`/`RECEIVE_SMS`/`RECEIVE_SENSITIVE_NOTIFICATIONS`).
   - **Live Phone Telemetry Pill** (battery %, charging state, network type, free storage in the Mac menu bar).
   - **Instant Recent Photos Strip + 1-Click Full-Res Pull** (`MediaStore` thumbnails + full-res `iroh` QUIC pull + "Show in Finder").
-  - **Universal Clipboard** (text + image support, 10-item history, SHA-256 loop prevention).
-  - **Find My Phone** (alarm-volume ring override + actionable Stop Ringing control), **1-Click Open URL** (strict `https://`/`http://` allowlist), and **Media Playback Remote** (Play/Pause, Next, Previous, Volume).
-  - **Drag-and-Drop Trusted Auto-Accept Dropzone** + resumable SHA-256 verified 200-photo batches & 1 GiB transfers.
+  - **Password-Safe Universal Clipboard** (bi-directional text + PNG/TIFF screenshot sync, 10-item history, SHA-256 loop prevention, strict 1Password/Bitwarden/Apple Passwords/Android 13+ sensitive shield).
+  - **Find My Phone** (alarm-volume ring override + actionable Stop Ringing control), **Smart Safe-Link 1-Click Open** (strict `https://`/`http://` allowlist), and **Media Playback Remote** (Play/Pause, Next, Previous, Volume).
+  - **Direct Folder Drop, 4-Stripe Parallel QUIC & Live Cancel/Resume** — drop nested directories with path-traversal blocking, stream 4+ MiB files across 4 parallel QUIC stripes (`55.0 MB/s` 1 GiB resumable), pause/cancel cleanly preserving deterministic content-addressed checkpoints, and skip identical files in 0 bytes.
+  - **Zero-Config mDNS/Bonjour LAN Refresh (`_brimdrop._udp`)** + built-in macOS **Step 1: Get Android APK** QR code pointing directly to `https://brimdrop.app/android/`.
   - **Opt-In Zero-PII Beta Diagnostics Export** (route stats, reconnect latency percentiles, uptime — zero notification/clipboard/file content).
 - **Zero Head-of-Line Blocking & Smart Multi-Route Policy:** Independent prioritized QUIC streams (`brimdrop/sync/1`) keep urgent notifications at `0.39 ms` p50 even during full-speed file transfers (`52.4×` faster median than `20.66 ms` p50 on single-stream TCP), with speed-ordered, drag-to-reorder routes (`LanDirect` > `TailscaleHttps` > `IrohDirect` > `IrohRelay`), unreachable-LAN skip-then-retry-last failover, and per-route scopes (`notifications`, `clipboard`, `files`).
 - **No Per-User Server Spend:** Replaces Cloudflare Tunnels + Clerk with `iroh` hole-punching + a self-hosted `iroh-relay v1.6.0` (`~$2–$6/month` total for thousands of users).
@@ -46,7 +47,8 @@ See the full primary-source comparison against KDE Connect/Soduto, NearDrop, Loc
 │   ├── app/                      # Compose UI, FGS, NotificationListener (RemoteInput + OtpFilter), RecentMediaScanner, R8 rules, 27 tests
 │   └── scripts/                  # sync-rust-android.sh
 ├── relay/                        # Self-hosted iroh-relay v1.6.0 deployment (Docker + Caddy + Fly.io)
-├── landing/                      # Zero-dependency landing page, bespoke brand assets, route demo, comparison matrix & waitlist
+├── landing/                      # Minimal Swiss website, /android/ APK sideload page, SEO JSON-LD, robots/sitemap/llms.txt & 16-check verifier
+├── .agents/skills/               # 5 brand-neutral reusable website craft, SEO & AEO Antigravity skills
 ├── scripts/
 │   ├── verify-all.sh             # Unified 7-step local end-to-end verification, Clippy & anti-slop suite
 │   └── oem-overnight-harness.sh  # Real-device ADB harness (overnight Doze, reconnect, 1 GiB transfer)
@@ -54,7 +56,8 @@ See the full primary-source comparison against KDE Connect/Soduto, NearDrop, Loc
     ├── competitive-audit.md      # Primary-source Mac + Windows rival architecture & feature teardown
     ├── benchmarks.md             # Measured Brimdrop benchmarks, LTO size table & head-to-head comparisons
     ├── architecture.md           # System blueprint, UniFFI contract & wire protocol
-    ├── design-system.md          # Obsidian/Signal Cobalt/Span Cyan tokens, typography & spring motion spec
+    ├── design-system.md          # Brand design tokens, typography & spring motion spec
+    ├── website-seo-aeo-playbook.md # Brand-neutral reusable website, SEO & AEO launch playbook
     ├── spike-report.md           # Spike telemetry, systems findings & local vs. physical gate split
     ├── t3-audit.md               # Upstream pingdotgg/t3code MIT license, trademark & design audit
     └── store-readiness/          # App Store submission, Play Data Safety & physical OEM test matrix

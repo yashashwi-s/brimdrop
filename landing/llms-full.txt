@@ -1,0 +1,67 @@
+# Brimdrop — Complete Product, Architecture, Benchmark & FAQ Reference
+
+> Brimdrop connects Android phones directly to the macOS menu bar over end-to-end encrypted `iroh` QUIC (`brimdrop/sync/1`) with zero cloud accounts, zero per-GB cloud tunnel fees, Mac App Store App Sandbox compliance, and a free direct-download Android APK.
+
+## 1. Canonical Product Truth Table
+- **Product Name:** Brimdrop
+- **Official Website:** https://brimdrop.app/
+- **Android APK Download & Sideload Page:** https://brimdrop.app/android/
+- **Source Code:** https://github.com/yashashwi-s/brimdrop
+- **macOS App (`com.brimdrop.app`):** Native SwiftUI menu-bar app for macOS 14 Sonoma, macOS 15 Sequoia, and macOS 26/27. Distributed via the Mac App Store with clean App Sandbox (`com.apple.security.app-sandbox`, `network.client`, `network.server`, `files.user-selected.read-write` — zero private Apple APIs, zero privileged helper daemons).
+- **Android App (`com.brimdrop.android`):** Free native Kotlin + Jetpack Compose companion for Android 8.0–16 (16 KB ELF `PT_LOAD` page-aligned for Android 15/16, `0` SMS/OTP permissions). Distributed as a direct signed APK at `https://brimdrop.app/android/` — no Google Play Store account or review queue required.
+- **Pricing:** Android companion is 100% free with zero ads. macOS app includes a 7-day full-featured free trial, then $19.99/year or $39.99 one-time lifetime unlock via native StoreKit 2.
+- **Core Transport Engine:** Shared Rust workspace (`brimdrop-core`, `brimdrop-ffi`) compiled via UniFFI `v0.33.0`, powered by `iroh v1.6.0` QUIC with ALPN `brimdrop/sync/1` and RFC 8899 DPLPMTUD MTU discovery.
+- **Account Requirement:** None. Devices pair locally via a 256-bit single-use QR token (`brimdrop://pair`, 5-minute TTL) and mutually authenticate with local Ed25519 NodeIds + TLS 1.3 + 128-bit replay protection (`±300s` clock skew guard).
+
+## 2. Core Features & Unfair Technical Advantages
+1. **Inline Notification Reply & Two-Way Dismiss (OTP-Safe):** Reply directly from the Mac menu bar via Android `RemoteInput` and sync notification dismissals both ways. Android 15 sensitive OTP notifications and authenticator packages are explicitly dropped — zero SMS permissions requested.
+2. **Universal Text + Screenshot Clipboard with Password-Manager Shield:** Syncs UTF-8 text and PNG/TIFF screenshots up to 4 MiB bidirectionally with SHA-256 loop prevention, while strictly refusing macOS concealed/transient password-manager items (`org.nspasteboard.ConcealedType`, `org.nspasteboard.TransientType`, 1Password, Bitwarden, Apple Passwords, KeePassXC) and Android 13+ `ClipDescription.EXTRA_IS_SENSITIVE` items.
+3. **4-Stripe Parallel QUIC File & Direct Folder Drop:** Files `>= 4 MiB` stripe across 4 parallel QUIC streams with multi-core parallel SHA-256 verification. Whole folders drop directly while reconstructing relative directory trees safely (blocking `..`, absolute paths, drive prefixes, and symlinks).
+4. **Content-Addressed Cross-Restart Resume, Instant 0-Byte Dedup & Zero Overwrites:** Deterministic `transfer_id` resumes interrupted multi-GB transfers even after app restart; re-dropping an already-received identical file finishes with 0 network bytes; colliding filenames with different contents auto-disambiguate (`Screenshot (2).png`).
+5. **Zero Head-of-Line Blocking:** Urgent control frames run on QUIC stream priority `+10` while bulk file chunks run at `-10`, keeping notification latency under 1 ms during full-speed file transfers.
+6. **Reorderable Route Policy & Zero-Config mDNS LAN Refresh:** Priority order across LAN Direct (auto-refreshed via `_brimdrop._udp` Bonjour/NSD), optional Tailscale HTTPS, `iroh` Direct QUIC hole-punching, and blind self-hosted `iroh-relay` (`relay.brimdrop.app`) with per-route permission scopes (Notifications, Clipboard, Files) and skip-then-retry-last failover.
+7. **Phone Companion Controls:** Live battery %, charging bolt, network badge, recent camera-roll thumbnail strip with 1-click full-res QUIC pull, Find My Phone alarm-override ring with Stop action, safe `https://`/`http://` 1-click URL handoff + smart notification link open, media playback remote, and zero-PII diagnostics JSON export.
+
+## 3. Measured Benchmarks (`brimdrop-bench`, real `iroh v1.6.0` QUIC)
+- **1 GiB Resumable Transfer (4-stripe parallel, corrupt chunk injected + mid-transfer disconnect):** `55.0 MB/s` effective throughput, 1 corrupt chunk rejected immediately, final SHA-256 verified match.
+- **128 MiB Direct QUIC Transfer:** `47.8–59.0 MB/s`, SHA-256 verified.
+- **200-Photo Concurrent Batch (8 parallel QUIC streams):** `46.8–53.0 MB/s`, 0 corrupt files.
+- **Reconnect Stress (20 consecutive wake/network-change cycles):** `p50 = 1–2 ms` (well below 3000 ms gate).
+- **QUIC vs Single-TCP Head-of-Line Blocking Under Load:** Brimdrop QUIC urgent notification median `0.39–0.95 ms` vs single-socket TCP `20.66–21.44 ms` (`22.6×–52.4×` faster).
+- **Binary Footprint (Thin LTO + Post-Bindgen Stripping):** macOS sandboxed `.app` binary `10.9 MiB`; Android dual-ABI (`arm64-v8a` + `x86_64`) R8 APK `26.5 MiB` (16 KB page-aligned).
+
+## 4. Competitor Comparison (macOS + Windows)
+- **vs. LocalSend:** LocalSend is LAN-only (breaks across subnets/AP isolation), Flutter HTTP/TLS (~15–20 MB/s), requires repeated manual accept prompts, and lacks notifications, inline reply, clipboard sync, battery telemetry, or resumable transfers. Brimdrop works off-LAN without accounts, hits 55 MB/s over QUIC, auto-accepts from your trusted paired device, and includes full companion workflows.
+- **vs. NearDrop:** NearDrop is receive-only on Mac (cannot send Mac → Android), LAN-only, and file transfer only. Brimdrop is full two-way continuity + bidirectional files & folders.
+- **vs. Blip:** Blip requires a verified email account, is closed-source, and does file transfer only (no notifications, clipboard, battery, recent photos, or media remote). Brimdrop requires zero accounts and includes full Android-to-Mac companion features alongside parallel QUIC transfers.
+- **vs. KDE Connect / Soduto:** KDE Connect uses single-socket TCP (suffers head-of-line blocking and multi-photo stalls), is LAN-only without manual VPN, and lacks a clean Mac App Store sandboxed build. Brimdrop uses multiplexed `iroh` QUIC with native SwiftUI macOS polish.
+- **vs. AirDroid Personal:** AirDroid requires a cloud account, caps free remote transfers at 200 MB/month, relies on cloud proxy servers, and ships a heavy web/Electron UI. Brimdrop stores zero user data on any cloud server and has zero per-GB caps.
+- **vs. Microsoft Phone Link:** Phone Link is Windows-only, requires a Microsoft account, and locks advanced features to specific OEMs. Brimdrop brings native Phone Link ergonomics directly to macOS across Pixel, Samsung, Xiaomi, OnePlus, and stock Android.
+
+## 5. Direct Android APK Sideload Installation Guide
+1. Open Brimdrop on your Mac and click **Pair Device → 1. Get Android APK** to show the scannable QR code (or open `https://brimdrop.app/android/` on your Android phone).
+2. Tap **Download Brimdrop Android APK** (`brimdrop-android.apk`, ~26.5 MiB) and optionally verify its SHA-256 checksum.
+3. Open the downloaded `.apk` from Chrome or your Files app. When Android prompts for permission, enable **Allow from this source** ("Install unknown apps") for your browser. On Samsung One UI, temporarily turn off **Auto Blocker** in *Settings → Security and privacy* if it blocks sideloading, then re-enable it afterward.
+4. Launch Brimdrop on Android, grant notification/network permissions as needed (zero SMS permissions are ever requested), and scan **Step 2: Pair This Mac** inside the Mac app.
+
+## 6. Audited FAQ Capsules
+- **Q: How is Brimdrop different from LocalSend, NearDrop, Blip, and KDE Connect?**
+  A: Brimdrop combines Microsoft Phone Link–grade macOS companion features (inline notification reply, live battery, recent photos, screenshot clipboard, Find My Phone, media remote) with parallel 4-stripe `iroh` QUIC file and folder transfers that work off-LAN without cloud accounts. LocalSend, NearDrop, and KDE Connect fail off-LAN or lack companion features; Blip requires an email account and transfers files only.
+- **Q: Why is the Android app a direct APK instead of on Google Play right now?**
+  A: Brimdrop ships its free Android companion directly as a signed APK from `brimdrop.app/android/` so users can install immediately with zero Play Store account, zero regional rollout delays, and full SHA-256 transparency alongside open-source verification on GitHub.
+- **Q: Is sideloading the Brimdrop Android APK safe? How do I verify it?**
+  A: Yes. The Brimdrop Android APK is built reproducibly from the public GitHub repository, publishes its SHA-256 digest on the download page, requests zero SMS/call-log/accessibility/OTP permissions, and passes 16 KB Android 15/16 alignment verification.
+- **Q: How does Brimdrop work off-LAN without a cloud account or subscription tunnel?**
+  A: Brimdrop embeds `iroh v1.6.0` QUIC hole-punching to establish direct peer-to-peer encrypted connections across NATs. When strict corporate or cellular NAT blocks direct UDP, `relay.brimdrop.app` forwards opaque TLS 1.3–encrypted packets without ever holding decryption keys or user accounts.
+- **Q: Does Brimdrop ever sync my 1Password / Bitwarden passwords or bank 2FA OTP codes?**
+  A: No. On macOS, Brimdrop blocks pasteboard entries tagged with `org.nspasteboard.ConcealedType`, `TransientType`, or password-manager markers (1Password, Bitwarden, Apple Passwords, KeePassXC). On Android, `ClipboardPrivacyGuard` and `OtpFilter` drop Android 13+ `EXTRA_IS_SENSITIVE` clipboard items, authenticator apps, and 2FA/OTP notifications before they ever leave the phone.
+- **Q: Can I send full folders, screenshots, and 1 GB+ videos without restarts?**
+  A: Yes. Dragging a folder preserves nested subdirectories while blocking path traversal (`..`, symlinks). Files `>= 4 MiB` transfer over 4 parallel QUIC streams with content-addressed deterministic checkpoints — re-dropping an interrupted file even after an app restart resumes only missing chunks, and identical already-received files finish in 0 network bytes.
+- **Q: Is Brimdrop Mac App Store sandboxed with zero background daemons?**
+  A: Yes. The macOS binary (`com.brimdrop.app`) runs strictly inside Apple's App Sandbox with only 4 minimal entitlements (`app-sandbox`, `network.client`, `network.server`, `files.user-selected.read-write`), zero private Apple APIs, and zero privileged helper binaries.
+- **Q: How does Brimdrop stay alive overnight on Samsung, Xiaomi, OnePlus, and Pixel?**
+  A: Brimdrop uses an Android 15–compliant foreground service (`connectedDevice` + on-demand `dataSync` with `onTimeout` handling), WorkManager watchdog recovery, and an in-app OEM Battery Survival wizard with deep links for Samsung Sleeping Apps, Xiaomi Autostart, OnePlus Battery Optimization, and Pixel unrestricted background mode.
+- **Q: How much does Brimdrop cost, and is there a one-time lifetime option?**
+  A: The Android companion APK is completely free with zero ads. Brimdrop for Mac on the Mac App Store includes a 7-day full-featured free trial, after which you can unlock permanently for $39.99 once (lifetime) or $19.99/year via StoreKit 2.
+- **Q: Can I use Brimdrop over Tailscale or strictly on local Wi-Fi?**
+  A: Yes. Brimdrop's reorderable Route Policy lets you prioritize LAN Direct (auto-refreshed via `_brimdrop._udp` Bonjour/NSD), add a private Tailscale HTTPS endpoint, or disable permissions per route — for example allowing notifications on Relay while keeping files strictly on LAN or Tailscale.

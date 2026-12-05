@@ -834,7 +834,16 @@ struct MenuBarPopoverView: View {
                             .font(.caption2)
                             .foregroundStyle(transferTint(item.status))
                         Spacer()
-                        if case .interrupted = item.status, bridge.isDemoMode {
+                        if case .inProgress(let pct) = item.status {
+                            ProgressView(value: pct)
+                                .progressViewStyle(.linear)
+                                .frame(width: 64)
+                            Button("Pause") {
+                                _ = bridge.cancelTransfer(transferId: item.id)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        } else if case .interrupted = item.status, bridge.isDemoMode {
                             Button("Resume") {
                                 withAnimation(BrimdropMotion.snappy(reduceMotion: reduceMotion)) {
                                     _ = try? bridge.demoMode.resumeInterruptedTransfer(id: item.id)

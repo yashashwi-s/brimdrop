@@ -1,0 +1,21 @@
+{
+  "name": "Brimdrop",
+  "short_name": "Brimdrop",
+  "description": "Your Android, native in the Mac menu bar. Direct QUIC sync, zero cloud accounts.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B0F17",
+  "theme_color": "#0B0F17",
+  "icons": [
+    {
+      "src": "/assets/brimdrop-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/assets/brimdrop-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

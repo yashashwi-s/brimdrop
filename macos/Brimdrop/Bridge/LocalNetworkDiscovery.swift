@@ -252,4 +252,24 @@ public enum LocalNetworkDiscovery {
         }
         return nil
     }
+
+    /// Bonjour/mDNS service type used for zero-config LAN IP refresh when devices roam Wi-Fi subnets.
+    public static let bonjourServiceType = "_brimdrop._udp"
+
+    /// Validates a Bonjour-discovered LAN host & UDP port and formats it as a canonical socket string.
+    /// Strictly rejects public IPs, loopback, link-local, CGNAT, and zero ports.
+    public static func formatValidatedBonjourLanEndpoint(host: String, port: UInt16) -> String? {
+        guard port > 0 else { return nil }
+        let clean = host.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: "%", maxSplits: 1)
+            .first
+            .map(String.init) ?? ""
+        if isAdvertisableLanIPv4(clean) {
+            return "\(clean):\(port)"
+        }
+        if isAdvertisableLanIPv6(clean) {
+            return "[\(clean)]:\(port)"
+        }
+        return nil
+    }
 }
