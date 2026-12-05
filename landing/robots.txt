@@ -1,4 +1,5 @@
-# Brimdrop is public to search engines and AI answer engines.
+# Brimdrop — Built by Yashashwi Singhania
+# Public to search engines and AI answer engines.
 User-agent: OAI-SearchBot
 Allow: /
 
