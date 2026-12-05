@@ -1,0 +1,566 @@
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::error::{WayspanError, Result};
+use crate::pairing::generate_random_bytes;
+
+/// Default chunk size (256 KiB).
+pub const DEFAULT_CHUNK_SIZE: u32 = 256 * 1024;
+/// High-throughput chunk size (1 MiB) for LAN / large 1 GiB transfers.
+pub const LARGE_CHUNK_SIZE: u32 = 1024 * 1024;
+/// Maximum permitted chunk size (4 MiB) to keep memory bounded per stream.
+pub const MAX_CHUNK_SIZE: u32 = 4 * 1024 * 1024;
+
+pub fn hash_slice_sha256(data: &[u8]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    hasher.finalize().into()
+}
+
+/// Streams a file through SHA-256 in 1 MiB buffers so even 1+ GiB files use constant RAM.
+pub fn hash_file_sha256(path: impl AsRef<Path>) -> Result<([u8; 32], u64)> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1024 * 1024];
+    let mut total_bytes = 0u64;
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        total_bytes += n as u64;
+    }
+    Ok((hasher.finalize().into(), total_bytes))
+}
+
+/// Computes `ceil(file_size / chunk_size)`, returning at least 1 for a 0-byte file
+/// (or 0 if we treat 0-byte as zero chunks — using 0 chunks for empty files makes indexing exact).
+pub fn compute_total_chunks(file_size: u64, chunk_size: u32) -> u32 {
+    if file_size == 0 {
+        return 0;
+    }
+    let cs = chunk_size.max(1) as u64;
+    file_size.div_ceil(cs) as u32
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileManifest {
+    pub transfer_id: String,
+    pub batch_id: Option<String>,
+    pub file_name: String,
+    pub file_size: u64,
+    pub chunk_size: u32,
+    pub total_chunks: u32,
+    pub file_sha256_hex: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchManifest {
+    pub batch_id: String,
+    pub total_files: u32,
+    pub total_bytes: u64,
+    pub files: Vec<FileManifest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChunkFrame {
+    pub transfer_id: String,
+    pub chunk_index: u32,
+    pub offset: u64,
+    pub sha256: [u8; 32],
+    pub data: Vec<u8>,
+}
+
+/// Persistent resume bitmap & integrity statistics stored alongside an in-flight transfer.
+/// For a 1 GiB file with 256 KiB chunks (4,096 chunks), `received_bitmap` is just 512 bytes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransferCheckpoint {
+    pub manifest: FileManifest,
+    pub dest_path: PathBuf,
+    pub part_path: PathBuf,
+    pub received_bitmap: Vec<u8>,
+    pub received_chunks: u32,
+    pub received_bytes: u64,
+    pub rejected_corrupt_chunks: u64,
+    pub completed: bool,
+}
+
+impl TransferCheckpoint {
+    pub fn new(manifest: FileManifest, dest_path: PathBuf, part_path: PathBuf) -> Self {
+        let bitmap_bytes = (manifest.total_chunks as usize).div_ceil(8);
+        Self {
+            manifest,
+            dest_path,
+            part_path,
+            received_bitmap: vec![0u8; bitmap_bytes],
+            received_chunks: 0,
+            received_bytes: 0,
+            rejected_corrupt_chunks: 0,
+            completed: false,
+        }
+    }
+
+    pub fn is_chunk_received(&self, chunk_index: u32) -> bool {
+        if chunk_index >= self.manifest.total_chunks {
+            return false;
+        }
+        let byte_idx = (chunk_index / 8) as usize;
+        let bit_mask = 1u8 << (chunk_index % 8);
+        self.received_bitmap
+            .get(byte_idx)
+            .map(|b| (b & bit_mask) != 0)
+            .unwrap_or(false)
+    }
+
+    pub fn mark_chunk_received(&mut self, chunk_index: u32, chunk_len: u64) -> bool {
+        if chunk_index >= self.manifest.total_chunks {
+            return false;
+        }
+        let byte_idx = (chunk_index / 8) as usize;
+        let bit_mask = 1u8 << (chunk_index % 8);
+        if let Some(slot) = self.received_bitmap.get_mut(byte_idx) {
+            if (*slot & bit_mask) != 0 {
+                return false;
+            }
+            *slot |= bit_mask;
+            self.received_chunks = self.received_chunks.saturating_add(1);
+            self.received_bytes = self.received_bytes.saturating_add(chunk_len);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn missing_chunks(&self) -> Vec<u32> {
+        let mut missing = Vec::new();
+        for idx in 0..self.manifest.total_chunks {
+            if !self.is_chunk_received(idx) {
+                missing.push(idx);
+            }
+        }
+        missing
+    }
+
+    pub fn save_to(&self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let json = serde_json::to_string_pretty(self)
+            .map_err(|e| WayspanError::Storage(format!("serialize checkpoint: {e}")))?;
+        let tmp = path.with_extension("checkpoint.tmp");
+        fs::write(&tmp, json)?;
+        fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    pub fn load_from(path: &Path) -> Result<Self> {
+        let raw = fs::read_to_string(path)?;
+        serde_json::from_str(&raw)
+            .map_err(|e| WayspanError::Storage(format!("parse checkpoint: {e}")))
+    }
+}
+
+/// Sanitizes an untrusted remote filename so path traversal (`../`, slashes) is impossible.
+pub fn sanitize_file_name(raw: &str) -> String {
+    let base = Path::new(raw)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file.bin");
+    let cleaned: String = base
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | '\0' => '_',
+            _ => c,
+        })
+        .collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        "file.bin".to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// Streaming sender that computes manifests and reads chunks on demand in O(chunk_size) RAM.
+#[derive(Debug, Clone)]
+pub struct FileSender {
+    pub path: PathBuf,
+    pub manifest: FileManifest,
+}
+
+impl FileSender {
+    pub fn prepare(
+        path: impl AsRef<Path>,
+        chunk_size: u32,
+        batch_id: Option<String>,
+    ) -> Result<Self> {
+        let path = path.as_ref().to_path_buf();
+        let clamped_chunk = chunk_size.clamp(4096, MAX_CHUNK_SIZE);
+        let (digest, file_size) = hash_file_sha256(&path)?;
+        let total_chunks = compute_total_chunks(file_size, clamped_chunk);
+        let id_bytes = generate_random_bytes::<16>()?;
+        let transfer_id = hex::encode(id_bytes);
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(sanitize_file_name)
+            .unwrap_or_else(|| "file.bin".to_string());
+
+        let manifest = FileManifest {
+            transfer_id,
+            batch_id,
+            file_name,
+            file_size,
+            chunk_size: clamped_chunk,
+            total_chunks,
+            file_sha256_hex: hex::encode(digest),
+        };
+        Ok(Self { path, manifest })
+    }
+
+    /// Reads and hashes a specific chunk from an already-open file handle (avoids per-chunk `open()` syscalls).
+    pub fn read_chunk_from(&self, file: &mut File, chunk_index: u32) -> Result<ChunkFrame> {
+        if chunk_index >= self.manifest.total_chunks {
+            return Err(WayspanError::InvalidChunkIndex {
+                chunk_index,
+                total_chunks: self.manifest.total_chunks,
+            });
+        }
+        let offset = (chunk_index as u64) * (self.manifest.chunk_size as u64);
+        let remaining = self.manifest.file_size.saturating_sub(offset);
+        let len = remaining.min(self.manifest.chunk_size as u64) as usize;
+
+        file.seek(SeekFrom::Start(offset))?;
+        let mut data = vec![0u8; len];
+        file.read_exact(&mut data)?;
+        let sha256 = hash_slice_sha256(&data);
+
+        Ok(ChunkFrame {
+            transfer_id: self.manifest.transfer_id.clone(),
+            chunk_index,
+            offset,
+            sha256,
+            data,
+        })
+    }
+
+    /// Reads and hashes a specific chunk from disk.
+    pub fn read_chunk(&self, chunk_index: u32) -> Result<ChunkFrame> {
+        let mut file = File::open(&self.path)?;
+        self.read_chunk_from(&mut file, chunk_index)
+    }
+}
+
+/// Prepares a multi-file batch manifest (e.g. 200-photo batch transfer).
+pub fn prepare_batch(paths: &[PathBuf], chunk_size: u32) -> Result<(BatchManifest, Vec<FileSender>)> {
+    let batch_id = hex::encode(generate_random_bytes::<12>()?);
+    let mut senders = Vec::with_capacity(paths.len());
+    let mut manifests = Vec::with_capacity(paths.len());
+    let mut total_bytes = 0u64;
+
+    for path in paths {
+        let sender = FileSender::prepare(path, chunk_size, Some(batch_id.clone()))?;
+        total_bytes = total_bytes.saturating_add(sender.manifest.file_size);
+        manifests.push(sender.manifest.clone());
+        senders.push(sender);
+    }
+
+    let batch = BatchManifest {
+        batch_id,
+        total_files: manifests.len() as u32,
+        total_bytes,
+        files: manifests,
+    };
+    Ok((batch, senders))
+}
+
+/// Resumable, hash-verifying file receiver with atomic checkpoint persistence.
+pub struct FileReceiver {
+    checkpoint_path: PathBuf,
+    checkpoint: TransferCheckpoint,
+    part_file: File,
+    chunks_since_checkpoint_flush: u32,
+}
+
+impl FileReceiver {
+    /// Opens an existing matching checkpoint to resume, or starts a fresh `.wayspan.part` file.
+    pub fn open_or_resume(
+        manifest: FileManifest,
+        dest_dir: impl AsRef<Path>,
+        checkpoint_dir: impl AsRef<Path>,
+    ) -> Result<Self> {
+        let dest_dir = dest_dir.as_ref();
+        let checkpoint_dir = checkpoint_dir.as_ref();
+        fs::create_dir_all(dest_dir)?;
+        fs::create_dir_all(checkpoint_dir)?;
+
+        let safe_name = sanitize_file_name(&manifest.file_name);
+        let dest_path = dest_dir.join(&safe_name);
+        let part_path = dest_dir.join(format!("{}.{}.wayspan.part", safe_name, manifest.transfer_id));
+        let checkpoint_path = checkpoint_dir.join(format!("{}.checkpoint.json", manifest.transfer_id));
+
+        let checkpoint = if checkpoint_path.exists() {
+            match TransferCheckpoint::load_from(&checkpoint_path) {
+                Ok(existing)
+                    if existing.manifest.transfer_id == manifest.transfer_id
+                        && existing.manifest.file_sha256_hex == manifest.file_sha256_hex
+                        && existing.manifest.file_size == manifest.file_size
+                        && existing.manifest.chunk_size == manifest.chunk_size
+                        && existing.part_path.exists() =>
+                {
+                    existing
+                }
+                _ => TransferCheckpoint::new(manifest, dest_path, part_path),
+            }
+        } else {
+            TransferCheckpoint::new(manifest, dest_path, part_path)
+        };
+
+        let part_file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&checkpoint.part_path)?;
+        part_file.set_len(checkpoint.manifest.file_size)?;
+
+        checkpoint.save_to(&checkpoint_path)?;
+
+        Ok(Self {
+            checkpoint_path,
+            checkpoint,
+            part_file,
+            chunks_since_checkpoint_flush: 0,
+        })
+    }
+
+    pub fn checkpoint(&self) -> &TransferCheckpoint {
+        &self.checkpoint
+    }
+
+    pub fn missing_chunks(&self) -> Vec<u32> {
+        self.checkpoint.missing_chunks()
+    }
+
+    /// Validates per-chunk SHA-256 hash BEFORE writing bytes to disk.
+    /// Rejects tampered/corrupted chunks immediately without mutating `.part` file.
+    /// Returns `Ok(true)` if newly written, `Ok(false)` if chunk was already received.
+    pub fn write_chunk(&mut self, chunk: &ChunkFrame) -> Result<bool> {
+        if chunk.transfer_id != self.checkpoint.manifest.transfer_id {
+            return Err(WayspanError::TransferNotFound(chunk.transfer_id.clone()));
+        }
+        if chunk.chunk_index >= self.checkpoint.manifest.total_chunks {
+            return Err(WayspanError::InvalidChunkIndex {
+                chunk_index: chunk.chunk_index,
+                total_chunks: self.checkpoint.manifest.total_chunks,
+            });
+        }
+
+        let expected_offset =
+            (chunk.chunk_index as u64) * (self.checkpoint.manifest.chunk_size as u64);
+        let expected_len = self
+            .checkpoint
+            .manifest
+            .file_size
+            .saturating_sub(expected_offset)
+            .min(self.checkpoint.manifest.chunk_size as u64) as usize;
+        if chunk.offset != expected_offset || chunk.data.len() != expected_len {
+            return Err(WayspanError::Protocol(format!(
+                "chunk {} bounds mismatch (offset={} expected={}, len={} expected={})",
+                chunk.chunk_index,
+                chunk.offset,
+                expected_offset,
+                chunk.data.len(),
+                expected_len
+            )));
+        }
+
+        // Per-chunk SHA-256 verification BEFORE touching disk!
+        let actual_hash = hash_slice_sha256(&chunk.data);
+        if actual_hash != chunk.sha256 {
+            self.checkpoint.rejected_corrupt_chunks =
+                self.checkpoint.rejected_corrupt_chunks.saturating_add(1);
+            self.checkpoint.save_to(&self.checkpoint_path)?;
+            return Err(WayspanError::ChunkHashMismatch {
+                chunk_index: chunk.chunk_index,
+                expected: hex::encode(chunk.sha256),
+                actual: hex::encode(actual_hash),
+            });
+        }
+
+        if self.checkpoint.is_chunk_received(chunk.chunk_index) {
+            return Ok(false);
+        }
+
+        self.part_file.seek(SeekFrom::Start(expected_offset))?;
+        self.part_file.write_all(&chunk.data)?;
+        self.checkpoint
+            .mark_chunk_received(chunk.chunk_index, chunk.data.len() as u64);
+
+        self.chunks_since_checkpoint_flush += 1;
+        if self.chunks_since_checkpoint_flush >= 64
+            || self.checkpoint.received_chunks == self.checkpoint.manifest.total_chunks
+        {
+            self.flush_checkpoint()?;
+        }
+
+        Ok(true)
+    }
+
+    pub fn flush_checkpoint(&mut self) -> Result<()> {
+        self.part_file.flush()?;
+        self.checkpoint.save_to(&self.checkpoint_path)?;
+        self.chunks_since_checkpoint_flush = 0;
+        Ok(())
+    }
+
+    /// Verifies completeness and full-file SHA-256 before atomically promoting `.part` to final destination.
+    pub fn finalize(&mut self) -> Result<PathBuf> {
+        let missing = self.checkpoint.missing_chunks();
+        if !missing.is_empty() {
+            return Err(WayspanError::TransferIncomplete {
+                missing: missing.len(),
+            });
+        }
+        self.part_file.flush()?;
+
+        // Stream the already-open part_file from offset 0 through SHA-256 (avoids extra open/fsync stalls).
+        self.part_file.seek(SeekFrom::Start(0))?;
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; 1024 * 1024];
+        let mut actual_size = 0u64;
+        loop {
+            let n = self.part_file.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            actual_size += n as u64;
+        }
+        let actual_digest: [u8; 32] = hasher.finalize().into();
+        let actual_hex = hex::encode(actual_digest);
+        if actual_size != self.checkpoint.manifest.file_size
+            || actual_hex != self.checkpoint.manifest.file_sha256_hex
+        {
+            return Err(WayspanError::FileHashMismatch {
+                expected: self.checkpoint.manifest.file_sha256_hex.clone(),
+                actual: actual_hex,
+            });
+        }
+
+        fs::rename(&self.checkpoint.part_path, &self.checkpoint.dest_path)?;
+        self.checkpoint.completed = true;
+        self.checkpoint.save_to(&self.checkpoint_path)?;
+        Ok(self.checkpoint.dest_path.clone())
+    }
+}
+
+/// Summary accounting returned after completing a multi-file batch transfer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchTransferSummary {
+    pub batch_id: String,
+    pub files_completed: u32,
+    pub total_bytes: u64,
+    pub corrupt_files: u32,
+    pub rejected_corrupt_chunks: u64,
+    pub elapsed_ms: u64,
+    pub throughput_mbps: f64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn chunked_transfer_rejects_corrupt_chunk_and_resumes_cleanly_with_sha256() {
+        let src_dir = tempdir().unwrap();
+        let dst_dir = tempdir().unwrap();
+        let ckpt_dir = tempdir().unwrap();
+
+        // Create a deterministic 2.5 MiB test file (10 chunks at 256 KiB)
+        let src_path = src_dir.path().join("vacation_video.mp4");
+        let payload: Vec<u8> = (0..(2_500_000usize))
+            .map(|i| ((i * 31 + 17) & 0xff) as u8)
+            .collect();
+        fs::write(&src_path, &payload).unwrap();
+
+        let sender = FileSender::prepare(&src_path, DEFAULT_CHUNK_SIZE, None).unwrap();
+        assert_eq!(sender.manifest.total_chunks, 10);
+
+        // Phase 1: Receive chunks 0..5, then inject a corrupted chunk 5, then drop receiver (simulate disconnect!)
+        {
+            let mut receiver =
+                FileReceiver::open_or_resume(sender.manifest.clone(), dst_dir.path(), ckpt_dir.path())
+                    .unwrap();
+            for idx in 0..5 {
+                let chunk = sender.read_chunk(idx).unwrap();
+                assert!(receiver.write_chunk(&chunk).unwrap());
+            }
+
+            // Tamper with chunk 5 payload without updating its sha256 -> MUST reject immediately
+            let mut tampered = sender.read_chunk(5).unwrap();
+            tampered.data[128] ^= 0xff;
+            let err = receiver.write_chunk(&tampered).expect_err("corrupt chunk must fail");
+            assert!(matches!(err, WayspanError::ChunkHashMismatch { chunk_index: 5, .. }));
+            assert_eq!(receiver.checkpoint().rejected_corrupt_chunks, 1);
+            assert!(!receiver.checkpoint().is_chunk_received(5));
+
+            receiver.flush_checkpoint().unwrap();
+        }
+
+        // Phase 2: Re-open receiver from persisted checkpoint -> only chunks 5..10 should be missing!
+        let mut resumed =
+            FileReceiver::open_or_resume(sender.manifest.clone(), dst_dir.path(), ckpt_dir.path())
+                .unwrap();
+        let missing = resumed.missing_chunks();
+        assert_eq!(missing, vec![5, 6, 7, 8, 9]);
+        assert_eq!(resumed.checkpoint().rejected_corrupt_chunks, 1);
+
+        // Re-sending an already received chunk is idempotent (Ok(false))
+        let dup = sender.read_chunk(0).unwrap();
+        assert!(!resumed.write_chunk(&dup).unwrap());
+
+        // Send only missing chunks
+        for idx in missing {
+            let chunk = sender.read_chunk(idx).unwrap();
+            assert!(resumed.write_chunk(&chunk).unwrap());
+        }
+
+        // Finalize verifies full-file SHA-256 and promotes atomically
+        let final_path = resumed.finalize().unwrap();
+        assert_eq!(fs::read(&final_path).unwrap(), payload);
+        let (final_hash, _) = hash_file_sha256(&final_path).unwrap();
+        assert_eq!(hex::encode(final_hash), sender.manifest.file_sha256_hex);
+    }
+
+    #[test]
+    fn bitmap_supports_1gib_checkpoint_compactly() {
+        let manifest = FileManifest {
+            transfer_id: "big-1gb".into(),
+            batch_id: None,
+            file_name: "archive.tar".into(),
+            file_size: 1024 * 1024 * 1024, // 1 GiB
+            chunk_size: DEFAULT_CHUNK_SIZE, // 256 KiB -> 4096 chunks
+            total_chunks: compute_total_chunks(1024 * 1024 * 1024, DEFAULT_CHUNK_SIZE),
+            file_sha256_hex: "00".repeat(32),
+        };
+        assert_eq!(manifest.total_chunks, 4096);
+        let mut ckpt = TransferCheckpoint::new(
+            manifest,
+            PathBuf::from("/tmp/archive.tar"),
+            PathBuf::from("/tmp/archive.tar.part"),
+        );
+        assert_eq!(ckpt.received_bitmap.len(), 512);
+        ckpt.mark_chunk_received(0, DEFAULT_CHUNK_SIZE as u64);
+        ckpt.mark_chunk_received(4095, DEFAULT_CHUNK_SIZE as u64);
+        assert!(ckpt.is_chunk_received(0));
+        assert!(!ckpt.is_chunk_received(1));
+        assert!(ckpt.is_chunk_received(4095));
+        assert_eq!(ckpt.missing_chunks().len(), 4094);
+    }
+}

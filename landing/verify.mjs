@@ -1,0 +1,659 @@
+#!/usr/bin/env node
+/**
+ * Local zero-dependency Node verification suite for Wayspan landing page & waitlist package.
+ * Run: node landing/verify.mjs
+ */
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const require = createRequire(import.meta.url);
+
+const paths = {
+  html: path.join(__dirname, "index.html"),
+  css: path.join(__dirname, "styles.css"),
+  js: path.join(__dirname, "app.js"),
+  readme: path.join(__dirname, "README.md"),
+};
+
+function createMemoryStorage() {
+  const store = new Map();
+  return {
+    getItem(key) {
+      return store.has(key) ? store.get(key) : null;
+    },
+    setItem(key, value) {
+      store.set(String(key), String(value));
+    },
+    removeItem(key) {
+      store.delete(key);
+    },
+    size() {
+      return store.size;
+    },
+  };
+}
+
+/**
+ * Minimal RFC 4180 CSV parser for round-trip verification.
+ */
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\r" && text[i + 1] === "\n") {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+      i += 1;
+    } else if (ch === "\n") {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else {
+      cell += ch;
+    }
+  }
+
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+
+  return rows;
+}
+
+const results = [];
+
+async function runCheck(name, fn) {
+  try {
+    await fn();
+    results.push({ name, passed: true });
+    console.log(`PASS  ${name}`);
+  } catch (err) {
+    results.push({ name, passed: false, error: err });
+    console.error(`FAIL  ${name}`);
+    console.error(`      ${err && err.message ? err.message : String(err)}`);
+  }
+}
+
+await runCheck("1. Required files exist in landing/", () => {
+  for (const [label, filePath] of Object.entries(paths)) {
+    assert.ok(fs.existsSync(filePath), `Missing ${label} at ${filePath}`);
+    assert.ok(fs.statSync(filePath).size > 0, `Empty ${label} at ${filePath}`);
+  }
+});
+
+await runCheck("2. HTML structure, semantics, accessibility & zero CDN deps", () => {
+  const html = fs.readFileSync(paths.html, "utf8");
+
+  assert.match(html, /^<!DOCTYPE html>/i, "Missing <!DOCTYPE html>");
+  assert.match(html, /<html\s+lang="en">/i, "Missing <html lang=\"en\">");
+  assert.match(html, /<meta\s+name="viewport"/i, "Missing responsive viewport meta");
+  assert.match(html, /<title>Wayspan\b[^<]*<\/title>/i, "Missing Wayspan <title>");
+  assert.match(html, /<a\s+class="skip-link"\s+href="#main">/i, "Missing skip link");
+  assert.match(html, /<header\b/i, "Missing <header> landmark");
+  assert.match(html, /<nav\b[^>]*aria-label="Primary"/i, "Missing primary <nav> landmark");
+  assert.match(html, /<main\s+id="main">/i, "Missing <main id=\"main\"> landmark");
+  assert.match(html, /<footer\b/i, "Missing <footer> landmark");
+
+  const h1Matches = html.match(/<h1\b/gi) || [];
+  assert.equal(h1Matches.length, 1, `Expected exactly 1 <h1>, found ${h1Matches.length}`);
+
+  // Zero external CDN scripts/stylesheets
+  assert.doesNotMatch(
+    html,
+    /<(?:script|link)\b[^>]*(?:src|href)=["']https?:\/\//i,
+    "Found external HTTP/HTTPS CDN dependency in index.html"
+  );
+
+  // Local relative assets referenced exist
+  assert.match(html, /<link\s+rel="stylesheet"\s+href="styles\.css">/i);
+  assert.match(html, /<script\s+src="app\.js"\s+defer><\/script>/i);
+
+  // Unique IDs across the document
+  const idRegex = /\bid="([^"]+)"/g;
+  const seenIds = new Set();
+  for (const match of html.matchAll(idRegex)) {
+    const id = match[1];
+    assert.ok(!seenIds.has(id), `Duplicate HTML id="${id}"`);
+    seenIds.add(id);
+  }
+
+  // Required interactive controls & waitlist form fields
+  for (const requiredId of [
+    "theme-toggle",
+    "route-demo",
+    "route-list",
+    "demo-active-name",
+    "demo-attempt-order",
+    "demo-decision-result",
+    "waitlist-form",
+    "waitlist-email",
+    "waitlist-oem",
+    "waitlist-macos",
+    "waitlist-usecases-fieldset",
+    "waitlist-company-website",
+    "waitlist-submit",
+    "export-json-btn",
+    "export-csv-btn",
+  ]) {
+    assert.ok(seenIds.has(requiredId), `Missing expected id="${requiredId}"`);
+  }
+
+  // Android OEM selector options
+  for (const oem of ["Pixel", "Samsung", "Xiaomi", "OnePlus/Realme", "Other"]) {
+    assert.ok(
+      html.includes(`>${oem}</option>`),
+      `Missing Android OEM option "${oem}"`
+    );
+  }
+
+  // macOS version selector options
+  for (const ver of ["14 Sonoma", "15 Sequoia", "26/27"]) {
+    assert.ok(
+      html.includes(`>${ver}</option>`),
+      `Missing macOS version option "${ver}"`
+    );
+  }
+
+  // Honeypot attributes
+  assert.match(
+    html,
+    /<input[^>]*id="waitlist-company-website"[^>]*tabindex="-1"[^>]*autocomplete="off"/i,
+    "Honeypot input missing tabindex=\"-1\" or autocomplete=\"off\""
+  );
+
+  // Core positioning copy checks
+  assert.match(html, /Direct QUIC sync, zero (?:cloud|monthly server) tax/i);
+  assert.match(html, /No OTP scraping|never forwards OTPs/i);
+  assert.match(html, /200-photo|200\s+photos|recent photos/i);
+  assert.match(html, /1(?:&nbsp;|\s)GB/i);
+  assert.match(html, /id="compare-title"/i, "Missing competitor comparison matrix");
+  assert.doesNotMatch(html, /\b(andmac|t3code|t3\s+code|cloudflared)\b/i, "Forbidden legacy/trademark string in HTML");
+
+  // Balanced structural container tags
+  for (const tag of [
+    "header",
+    "nav",
+    "main",
+    "footer",
+    "section",
+    "article",
+    "form",
+    "fieldset",
+    "select",
+    "table",
+    "ol",
+    "ul",
+  ]) {
+    const opens = (html.match(new RegExp(`<${tag}\\b`, "gi")) || []).length;
+    const closes = (html.match(new RegExp(`</${tag}>`, "gi")) || []).length;
+    assert.equal(opens, closes, `Mismatched <${tag}> tags: ${opens} open vs ${closes} close`);
+  }
+});
+
+await runCheck("3. CSS syntax, theme tokens, accessibility & zero CDN imports", () => {
+  const css = fs.readFileSync(paths.css, "utf8");
+
+  assert.doesNotMatch(
+    css,
+    /@import\s+url\(["']?https?:\/\//i,
+    "Found external CDN @import in styles.css"
+  );
+
+  // Verify comments are properly closed
+  let openComments = 0;
+  for (let i = 0; i < css.length - 1; i += 1) {
+    if (css[i] === "/" && css[i + 1] === "*") {
+      openComments += 1;
+      i += 1;
+    } else if (css[i] === "*" && css[i + 1] === "/") {
+      openComments -= 1;
+      assert.ok(openComments >= 0, "Unexpected closing CSS comment */");
+      i += 1;
+    }
+  }
+  assert.equal(openComments, 0, "Unclosed CSS comment /*");
+
+  // Strip comments and string literals before checking brace/paren balance
+  const stripped = css
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, "");
+
+  let braceDepth = 0;
+  let parenDepth = 0;
+  for (const ch of stripped) {
+    if (ch === "{") braceDepth += 1;
+    else if (ch === "}") braceDepth -= 1;
+    else if (ch === "(") parenDepth += 1;
+    else if (ch === ")") parenDepth -= 1;
+    assert.ok(braceDepth >= 0, "Unbalanced closing } in styles.css");
+    assert.ok(parenDepth >= 0, "Unbalanced closing ) in styles.css");
+  }
+  assert.equal(braceDepth, 0, `Unclosed { in styles.css (depth=${braceDepth})`);
+  assert.equal(parenDepth, 0, `Unclosed ( in styles.css (depth=${parenDepth})`);
+
+  assert.match(css, /@media\s*\(prefers-color-scheme:\s*dark\)/);
+  assert.match(css, /:root\[data-theme="dark"\]/);
+  assert.match(css, /:root\[data-theme="light"\]/);
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  assert.match(css, /:focus-visible/);
+  assert.match(css, /\.hp-field\s*\{/);
+});
+
+await runCheck("4. JS syntax check (`node --check landing/app.js`) & endpoint hook", () => {
+  execFileSync(process.execPath, ["--check", paths.js], { stdio: "pipe" });
+  const jsSource = fs.readFileSync(paths.js, "utf8");
+  assert.match(
+    jsSource,
+    /window\.WAYSPAN_WAITLIST_ENDPOINT/,
+    "app.js must support configurable window.WAYSPAN_WAITLIST_ENDPOINT"
+  );
+});
+
+const app = require(paths.js);
+
+await runCheck("5. Interactive Route Priority & Scope Demo policy logic", () => {
+  const defaults = app.createDefaultRoutes();
+  assert.deepEqual(
+    defaults.map((r) => r.id),
+    ["lan", "tailscale", "iroh-direct", "iroh-relay"]
+  );
+
+  // Default resolution picks LAN Direct
+  const normalRes = app.resolveRouteState(defaults);
+  assert.equal(normalRes.activeRoute.id, "lan");
+  assert.equal(normalRes.mode, "primary");
+
+  // Reordering moves Tailscale to priority #1
+  const reordered = app.reorderRoutes(defaults, 1, 0);
+  assert.deepEqual(
+    reordered.map((r) => r.id),
+    ["tailscale", "lan", "iroh-direct", "iroh-relay"]
+  );
+  assert.equal(app.resolveRouteState(reordered).activeRoute.id, "tailscale");
+
+  // Out-of-bounds reorder is a safe no-op
+  const unchanged = app.reorderRoutes(defaults, -1, 99);
+  assert.deepEqual(
+    unchanged.map((r) => r.id),
+    ["lan", "tailscale", "iroh-direct", "iroh-relay"]
+  );
+
+  // Unreachable LAN marks LAN Skipped (retry last) and falls back to Tailscale HTTPS
+  const lanDown = app.applyNetworkScenario(defaults, "lan-down");
+  const lanDownRes = app.resolveRouteState(lanDown);
+  assert.equal(lanDownRes.activeRoute.id, "tailscale");
+  assert.equal(lanDownRes.mode, "fallback-after-lan-skip");
+  assert.deepEqual(lanDownRes.skippedLanIds, ["lan"]);
+  assert.equal(
+    lanDownRes.effectiveOrder[lanDownRes.effectiveOrder.length - 1].id,
+    "lan",
+    "Skipped LAN must be moved to the end (retry last)"
+  );
+
+  // Strict NAT falls back to Self-Hosted Relay where notifications=true, clipboard=false, files=false
+  const strictNat = app.applyNetworkScenario(defaults, "strict-nat");
+  const strictRes = app.resolveRouteState(strictNat);
+  assert.equal(strictRes.activeRoute.id, "iroh-relay");
+  assert.equal(app.evaluateActionOnRoute(strictRes, "notifications").allowed, true);
+  assert.equal(app.evaluateActionOnRoute(strictRes, "clipboard").allowed, false);
+  assert.equal(app.evaluateActionOnRoute(strictRes, "files").allowed, false);
+
+  // Enabling files scope on Self-Hosted Relay permits file transfer
+  const relayFilesOn = app.toggleRoutePermission(strictNat, "iroh-relay", "files");
+  const relayFilesRes = app.resolveRouteState(relayFilesOn);
+  assert.equal(app.evaluateActionOnRoute(relayFilesRes, "files").allowed, true);
+
+  // Retry-LAN-last recovers via LAN only after every other route is unreachable
+  const retryLan = app.applyNetworkScenario(defaults, "retry-lan-last");
+  const retryRes = app.resolveRouteState(retryLan);
+  assert.equal(retryRes.lanRetriedLast, true);
+  assert.equal(retryRes.mode, "lan-retried-last");
+  assert.equal(retryRes.activeRoute.id, "lan");
+
+  // All routes completely unreachable -> offline after LAN retry
+  const allOffline = app.setRouteReachability(retryLan, "lan", false);
+  const offlineRes = app.resolveRouteState(allOffline);
+  assert.equal(offlineRes.activeRoute, null);
+  assert.equal(offlineRes.mode, "offline-after-lan-retry");
+  assert.equal(app.evaluateActionOnRoute(offlineRes, "notifications").code, "no-active-route");
+});
+
+await runCheck("6. Waitlist form validation logic (strict client-side checks)", () => {
+  const valid = app.validateWaitlistInput({
+    email: "  Alex.Test+wayspan@Example.COM ",
+    androidOem: "pixel",
+    macosVersion: "macos-15-sequoia",
+    useCases: ["notifications", "file-transfers", "notifications"],
+    companyWebsite: "",
+  });
+  assert.equal(valid.valid, true);
+  assert.equal(valid.isSpam, false);
+  assert.equal(valid.normalized.email, "alex.test+wayspan@example.com");
+  assert.deepEqual(valid.normalized.useCases, ["notifications", "file-transfers"]);
+
+  // Invalid email cases
+  for (const badEmail of [
+    "",
+    "not-an-email",
+    "a@b",
+    "a@b.",
+    "user name@example.com",
+    ".leadingdot@example.com",
+    "double..dot@example.com",
+    "user@-badhost.com",
+    "user@example.123",
+  ]) {
+    const res = app.validateWaitlistInput({
+      email: badEmail,
+      androidOem: "samsung",
+      macosVersion: "macos-14-sonoma",
+      useCases: ["clipboard"],
+    });
+    assert.equal(res.valid, false, `Expected "${badEmail}" to fail email validation`);
+    assert.ok(res.errors.email, `Expected email error for "${badEmail}"`);
+  }
+
+  // Invalid OEM, macOS version, and missing use cases
+  const badSelections = app.validateWaitlistInput({
+    email: "dev@example.com",
+    androidOem: "unknown-oem",
+    macosVersion: "macos-12-monterey",
+    useCases: [],
+  });
+  assert.equal(badSelections.valid, false);
+  assert.ok(badSelections.errors.androidOem);
+  assert.ok(badSelections.errors.macosVersion);
+  assert.ok(badSelections.errors.useCases);
+
+  // Unknown use case rejected
+  const badUseCase = app.validateWaitlistInput({
+    email: "dev@example.com",
+    androidOem: "xiaomi",
+    macosVersion: "macos-26-27",
+    useCases: ["not-a-real-case"],
+  });
+  assert.equal(badUseCase.valid, false);
+  assert.ok(badUseCase.errors.useCases);
+});
+
+await runCheck("7. Waitlist payload building excludes honeypot and formats schema", () => {
+  const checked = app.validateWaitlistInput({
+    email: "Tester@Domain.org",
+    androidOem: "oneplus-realme",
+    macosVersion: "macos-26-27",
+    useCases: ["tailscale-lan", "replace-cloud"],
+    companyWebsite: "",
+  });
+  assert.equal(checked.valid, true);
+
+  const payload = app.buildWaitlistPayload(checked.normalized, {
+    submittedAt: "2026-12-05T10:00:00.000Z",
+    source: "wayspan-landing",
+  });
+
+  assert.deepEqual(payload, {
+    schemaVersion: 1,
+    email: "tester@domain.org",
+    androidOem: "oneplus-realme",
+    androidOemLabel: "OnePlus/Realme",
+    macosVersion: "macos-26-27",
+    macosVersionLabel: "26/27",
+    useCases: ["tailscale-lan", "replace-cloud"],
+    source: "wayspan-landing",
+    submittedAt: "2026-12-05T10:00:00.000Z",
+  });
+  assert.equal("companyWebsite" in payload, false);
+  assert.equal("company_website" in payload, false);
+});
+
+await runCheck("8. Honeypot spam rejection blocks fetch and localStorage queue", async () => {
+  const storage = createMemoryStorage();
+  let fetchCalled = false;
+
+  const spamResult = await app.processWaitlistSubmission(
+    {
+      email: "bot@spammer.example",
+      androidOem: "pixel",
+      macosVersion: "macos-15-sequoia",
+      useCases: ["notifications"],
+      companyWebsite: "https://spam-site.invalid",
+    },
+    {
+      endpoint: "https://formspree.io/f/test123",
+      storage,
+      fetchImpl: async () => {
+        fetchCalled = true;
+        return { ok: true, status: 200 };
+      },
+    }
+  );
+
+  assert.equal(spamResult.ok, false);
+  assert.equal(spamResult.status, "spam-rejected");
+  assert.equal(fetchCalled, false, "Honeypot submission must never call remote endpoint");
+  assert.equal(app.readWaitlistQueue(storage).length, 0, "Honeypot must never queue locally");
+
+  // Also test snake_case field alias `company_website`
+  const snakeSpam = app.validateWaitlistInput({
+    email: "bot2@spammer.example",
+    androidOem: "samsung",
+    macosVersion: "macos-14-sonoma",
+    useCases: ["clipboard"],
+    company_website: "filled-by-bot",
+  });
+  assert.equal(snakeSpam.isSpam, true);
+  assert.equal(snakeSpam.valid, false);
+});
+
+await runCheck("9. Configurable endpoint dispatch, fallback queue & deduplication", async () => {
+  const storage = createMemoryStorage();
+
+  // Endpoint URL sanitization rejects non-HTTP(S) schemes
+  assert.equal(app.normalizeEndpointUrl("javascript:alert(1)"), null);
+  assert.equal(app.normalizeEndpointUrl(""), null);
+  assert.equal(
+    app.normalizeEndpointUrl("https://formspree.io/f/abc123"),
+    "https://formspree.io/f/abc123"
+  );
+
+  // (a) No endpoint configured -> local-queue
+  const localRes = await app.processWaitlistSubmission(
+    {
+      email: "first@example.com",
+      androidOem: "pixel",
+      macosVersion: "macos-15-sequoia",
+      useCases: ["notifications", "clipboard"],
+    },
+    {
+      endpoint: "",
+      storage,
+      submittedAt: "2026-12-05T10:01:00.000Z",
+    }
+  );
+  assert.equal(localRes.ok, true);
+  assert.equal(localRes.status, "local-queue");
+  assert.equal(localRes.queue.length, 1);
+
+  // (b) Configured endpoint returning HTTP 200 -> remote-sent
+  let capturedReq = null;
+  const remoteRes = await app.processWaitlistSubmission(
+    {
+      email: "second@example.com",
+      androidOem: "samsung",
+      macosVersion: "macos-14-sonoma",
+      useCases: ["file-transfers"],
+    },
+    {
+      endpoint: "https://formspree.io/f/mock-endpoint",
+      storage,
+      submittedAt: "2026-12-05T10:02:00.000Z",
+      fetchImpl: async (url, init) => {
+        capturedReq = { url, init, body: JSON.parse(init.body) };
+        return { ok: true, status: 200 };
+      },
+    }
+  );
+  assert.equal(remoteRes.ok, true);
+  assert.equal(remoteRes.status, "remote-sent");
+  assert.equal(capturedReq.url, "https://formspree.io/f/mock-endpoint");
+  assert.equal(capturedReq.init.method, "POST");
+  assert.equal(capturedReq.body.email, "second@example.com");
+  assert.equal(remoteRes.queue.length, 2);
+
+  // (c) Configured endpoint network failure -> graceful local-fallback
+  const fallbackRes = await app.processWaitlistSubmission(
+    {
+      email: "third@example.com",
+      androidOem: "xiaomi",
+      macosVersion: "macos-26-27",
+      useCases: ["tailscale-lan"],
+    },
+    {
+      endpoint: "https://formspree.io/f/offline-endpoint",
+      storage,
+      submittedAt: "2026-12-05T10:03:00.000Z",
+      fetchImpl: async () => {
+        throw new Error("Simulated offline error");
+      },
+    }
+  );
+  assert.equal(fallbackRes.ok, true);
+  assert.equal(fallbackRes.status, "local-fallback");
+  assert.equal(fallbackRes.payload.delivery, "local-fallback");
+  assert.equal(fallbackRes.queue.length, 3);
+
+  // (d) Deduplication on case-insensitive repeat email
+  const dedupRes = await app.processWaitlistSubmission(
+    {
+      email: "FIRST@EXAMPLE.COM",
+      androidOem: "other",
+      macosVersion: "macos-26-27",
+      useCases: ["replace-cloud"],
+    },
+    {
+      endpoint: "",
+      storage,
+      submittedAt: "2026-12-05T10:04:00.000Z",
+    }
+  );
+  assert.equal(dedupRes.ok, true);
+  assert.equal(dedupRes.updatedExisting, true);
+  assert.equal(dedupRes.queue.length, 3);
+  assert.equal(dedupRes.queue[0].androidOem, "other");
+});
+
+await runCheck("10. JSON & CSV export (RFC 4180 escaping & formula neutralization)", () => {
+  const sampleEntries = [
+    {
+      submittedAt: "2026-12-05T10:01:00.000Z",
+      email: "alice@example.com",
+      androidOem: "pixel",
+      macosVersion: "macos-15-sequoia",
+      useCases: ["notifications", "file-transfers"],
+      delivery: "local-queue",
+      source: "wayspan-landing",
+    },
+    {
+      submittedAt: "2026-12-05T10:02:00.000Z",
+      email: "bob@example.com",
+      androidOem: "samsung",
+      macosVersion: "macos-14-sonoma",
+      useCases: ["clipboard"],
+      delivery: "local-fallback",
+      source: 'campaign,"mac,android"\nline2',
+    },
+    {
+      submittedAt: "2026-12-05T10:03:00.000Z",
+      email: "carol@example.com",
+      androidOem: "xiaomi",
+      macosVersion: "macos-26-27",
+      useCases: ["tailscale-lan"],
+      delivery: "remote-sent",
+      source: "=HYPERLINK(\"http://evil.invalid\")",
+    },
+  ];
+
+  // JSON round-trip
+  const jsonText = app.exportWaitlistToJson(sampleEntries);
+  const parsedJson = JSON.parse(jsonText);
+  assert.deepEqual(parsedJson, sampleEntries);
+
+  // CSV round-trip & escaping checks
+  const csvText = app.exportWaitlistToCsv(sampleEntries);
+  assert.ok(csvText.endsWith("\r\n"), "CSV must end with CRLF");
+  const rows = parseCsv(csvText);
+  assert.equal(rows.length, 4, `Expected header + 3 rows, got ${rows.length}`);
+  assert.deepEqual(rows[0], [...app.CSV_COLUMNS]);
+  assert.deepEqual(rows[1], [
+    "2026-12-05T10:01:00.000Z",
+    "alice@example.com",
+    "pixel",
+    "macos-15-sequoia",
+    "notifications; file-transfers",
+    "local-queue",
+    "wayspan-landing",
+  ]);
+  assert.equal(rows[2][6], 'campaign,"mac,android"\nline2');
+  assert.equal(
+    rows[3][6],
+    '\'=HYPERLINK("http://evil.invalid")',
+    "Leading = must be neutralized against spreadsheet CSV formula injection"
+  );
+
+  // Theme resolver sanity check
+  assert.equal(app.resolveTheme("dark", false), "dark");
+  assert.equal(app.resolveTheme("light", true), "light");
+  assert.equal(app.resolveTheme(null, true), "dark");
+  assert.equal(app.resolveTheme(null, false), "light");
+});
+
+await runCheck("11. README covers Day 1-2 protocol, OEM goals, privacy & static deploy", () => {
+  const readme = fs.readFileSync(paths.readme, "utf8");
+  assert.match(readme, /Conversion Benchmarks/i);
+  assert.match(readme, /OEM/i);
+  assert.match(readme, /Pixel/);
+  assert.match(readme, /Samsung/);
+  assert.match(readme, /Xiaomi/);
+  assert.match(readme, /OnePlus/);
+  assert.match(readme, /Privacy/i);
+  assert.match(readme, /window\.WAYSPAN_WAITLIST_ENDPOINT/);
+  assert.match(readme, /wrangler pages deploy/i);
+  assert.match(readme, /GitHub Pages/i);
+});
+
+const failed = results.filter((r) => !r.passed);
+console.log(`\nSummary: ${results.length - failed.length}/${results.length} checks passed.`);
+if (failed.length > 0) {
+  process.exitCode = 1;
+}

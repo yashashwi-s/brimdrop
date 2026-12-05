@@ -1,0 +1,30 @@
+# OS / Editor
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# Rust
+core/target/
+core/dist/
+
+# macOS / Xcode
+macos/build/
+macos/DerivedData/
+macos/*.xcarchive/
+macos/Wayspan.xcodeproj/xcuserdata/
+macos/Wayspan/Bridge/Generated/
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/app/src/main/jniLibs/
+android/app/src/main/java/uniffi/
+*.jks
+*.keystore
+
+# Bench / temp artifacts
+*.log
+/tmp/

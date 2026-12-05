@@ -1,0 +1,27 @@
+# Hardened Caddy v2 TLS reverse proxy for Wayspan iroh-relay
+# Automatic Let's Encrypt ACME TLS + zero HTTP access logging.
+
+{
+	email {$ACME_EMAIL:ops@wayspan.app}
+	admin off
+}
+
+{$RELAY_DOMAIN:relay.wayspan.app} {
+	# Zero IP / path access logging for user privacy.
+	log {
+		output discard
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+
+	# Proxy /relay (WebSocket upgrade), /ping, /generate_204, and /healthz to
+	# iroh-relay over the internal Docker bridge network with immediate flushing.
+	reverse_proxy iroh-relay:3340 {
+		flush_interval -1
+		header_up Host {host}
+	}
+}

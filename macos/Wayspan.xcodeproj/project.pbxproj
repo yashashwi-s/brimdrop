@@ -1,0 +1,598 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		14BCC175FABD89F20A2EBC4E /* StoreManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8F855004EB67334FCC93D66 /* StoreManager.swift */; };
+		20190C68F3721C3BC2924608 /* WayspanApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC18F8569F06CD6223649782 /* WayspanApp.swift */; };
+		459940BC2CD1A24DE9634088 /* QRCodeGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE540741B40CAC7E76DF203C /* QRCodeGenerator.swift */; };
+		5F03C597E517525F5B7EA4A8 /* DemoModeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82C80EFC555E097FF9D673B2 /* DemoModeService.swift */; };
+		5FE16D09A328E42B673BBC12 /* wayspan_ffi.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBDBA2E6BB1016ACFCDE2A65 /* wayspan_ffi.swift */; };
+		7736D6038851DCD76070B196 /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61096490E65CA4CB713FD50F /* DevicesView.swift */; };
+		813918789B33EB93AB13D9B9 /* MenuBarPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 114115FD47996917A881F324 /* MenuBarPopoverView.swift */; };
+		81D23536830FE68C9BC1FA9B /* AppModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C3FD5BB55DD90FE6682C608 /* AppModels.swift */; };
+		825E654EA8A4B389089A4674 /* QRCodeGeneratorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6F1AEA638F63FE82E83C2A3 /* QRCodeGeneratorTests.swift */; };
+		917D317AB10FEF4A2BCAD396 /* PaywallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCF9ECA61E8906670CEB089C /* PaywallView.swift */; };
+		9949F70610D291461EDBA697 /* ClipboardWatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79A3B26FB87D7B30B28D5124 /* ClipboardWatcherTests.swift */; };
+		9D2F2CD6D5B3B428748F259E /* CoreBridgeIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A645E650913E14DBE17264F /* CoreBridgeIntegrationTests.swift */; };
+		A3F80C453D128B236BF48D95 /* CoreBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40A6FA0E310F60908E25F07A /* CoreBridge.swift */; };
+		B4B2C77B55BB4F315E2417B8 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F04984C025408DDAD9E018FB /* SettingsView.swift */; };
+		B709005C941D819F5FBADEBB /* LocalNetworkDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E3D19F3C4FCFF65C91C9B96 /* LocalNetworkDiscovery.swift */; };
+		BE82FBD45912017E9646F71F /* ClipboardWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17B38F8A7FA9014F3A2C182C /* ClipboardWatcher.swift */; };
+		C3857046EEBC2E8136517DCD /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CD1FE833342044162128F4C4 /* Assets.xcassets */; };
+		C7AE51A1ED8F5A90B894DD66 /* DemoModeServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A78425A82257BA8748275CF3 /* DemoModeServiceTests.swift */; };
+		DEF143207DFBC65B9A1618E2 /* StoreManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6BDEE26529C4914913346E9 /* StoreManagerTests.swift */; };
+		E0EF858232717EC3D972FB1E /* RoutesSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7850D43F65773108721670D2 /* RoutesSettingsView.swift */; };
+		FF7F525524932D6EA3F36798 /* PairingSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 763519C8CA2985CA11600FB2 /* PairingSheetView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		9BE8A430CBC23944A3B407DB /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B91DFBE4D778D62DA209A78C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 8F38F3CAB53E90F133810F50;
+			remoteInfo = Wayspan;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		114115FD47996917A881F324 /* MenuBarPopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarPopoverView.swift; sourceTree = "<group>"; };
+		17B38F8A7FA9014F3A2C182C /* ClipboardWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardWatcher.swift; sourceTree = "<group>"; };
+		1C3FD5BB55DD90FE6682C608 /* AppModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModels.swift; sourceTree = "<group>"; };
+		3C52A2369631FB55D58A827B /* Wayspan.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Wayspan.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		3E3D19F3C4FCFF65C91C9B96 /* LocalNetworkDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalNetworkDiscovery.swift; sourceTree = "<group>"; };
+		40A6FA0E310F60908E25F07A /* CoreBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreBridge.swift; sourceTree = "<group>"; };
+		61096490E65CA4CB713FD50F /* DevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesView.swift; sourceTree = "<group>"; };
+		69052B568D993CD70CAB7352 /* WayspanTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = WayspanTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		763519C8CA2985CA11600FB2 /* PairingSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingSheetView.swift; sourceTree = "<group>"; };
+		7850D43F65773108721670D2 /* RoutesSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutesSettingsView.swift; sourceTree = "<group>"; };
+		79A3B26FB87D7B30B28D5124 /* ClipboardWatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardWatcherTests.swift; sourceTree = "<group>"; };
+		82C80EFC555E097FF9D673B2 /* DemoModeService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoModeService.swift; sourceTree = "<group>"; };
+		8A645E650913E14DBE17264F /* CoreBridgeIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreBridgeIntegrationTests.swift; sourceTree = "<group>"; };
+		A78425A82257BA8748275CF3 /* DemoModeServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoModeServiceTests.swift; sourceTree = "<group>"; };
+		AC18F8569F06CD6223649782 /* WayspanApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WayspanApp.swift; sourceTree = "<group>"; };
+		B6F1AEA638F63FE82E83C2A3 /* QRCodeGeneratorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCodeGeneratorTests.swift; sourceTree = "<group>"; };
+		CBDBA2E6BB1016ACFCDE2A65 /* wayspan_ffi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = wayspan_ffi.swift; sourceTree = "<group>"; };
+		CCF9ECA61E8906670CEB089C /* PaywallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaywallView.swift; sourceTree = "<group>"; };
+		CD1FE833342044162128F4C4 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		CE540741B40CAC7E76DF203C /* QRCodeGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCodeGenerator.swift; sourceTree = "<group>"; };
+		D6BDEE26529C4914913346E9 /* StoreManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreManagerTests.swift; sourceTree = "<group>"; };
+		E8F855004EB67334FCC93D66 /* StoreManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreManager.swift; sourceTree = "<group>"; };
+		F04984C025408DDAD9E018FB /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		09AE256443B7F301E1545AE1 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				61096490E65CA4CB713FD50F /* DevicesView.swift */,
+				114115FD47996917A881F324 /* MenuBarPopoverView.swift */,
+				763519C8CA2985CA11600FB2 /* PairingSheetView.swift */,
+				CCF9ECA61E8906670CEB089C /* PaywallView.swift */,
+				7850D43F65773108721670D2 /* RoutesSettingsView.swift */,
+				F04984C025408DDAD9E018FB /* SettingsView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		55F000297404C1E4AA6DA70C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				3C52A2369631FB55D58A827B /* Wayspan.app */,
+				69052B568D993CD70CAB7352 /* WayspanTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		7BBDAC4DD692DC3E00EAC0B4 /* Bridge */ = {
+			isa = PBXGroup;
+			children = (
+				40A6FA0E310F60908E25F07A /* CoreBridge.swift */,
+				3E3D19F3C4FCFF65C91C9B96 /* LocalNetworkDiscovery.swift */,
+				E742CC94F2D3180CE9D104CD /* Generated */,
+			);
+			path = Bridge;
+			sourceTree = "<group>";
+		};
+		8358A464D041B7D8A3D18C74 /* Wayspan */ = {
+			isa = PBXGroup;
+			children = (
+				AC18F8569F06CD6223649782 /* WayspanApp.swift */,
+				7BBDAC4DD692DC3E00EAC0B4 /* Bridge */,
+				EFD76CCBD8E8D0141B6E9722 /* Models */,
+				9F834E63692C72BE3C71C5EE /* Resources */,
+				B3DA551681BA822AF7323447 /* Services */,
+				09AE256443B7F301E1545AE1 /* Views */,
+			);
+			path = Wayspan;
+			sourceTree = "<group>";
+		};
+		9F834E63692C72BE3C71C5EE /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				CD1FE833342044162128F4C4 /* Assets.xcassets */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		B3DA551681BA822AF7323447 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				17B38F8A7FA9014F3A2C182C /* ClipboardWatcher.swift */,
+				82C80EFC555E097FF9D673B2 /* DemoModeService.swift */,
+				CE540741B40CAC7E76DF203C /* QRCodeGenerator.swift */,
+				E8F855004EB67334FCC93D66 /* StoreManager.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		E742CC94F2D3180CE9D104CD /* Generated */ = {
+			isa = PBXGroup;
+			children = (
+				CBDBA2E6BB1016ACFCDE2A65 /* wayspan_ffi.swift */,
+			);
+			path = Generated;
+			sourceTree = "<group>";
+		};
+		EFD76CCBD8E8D0141B6E9722 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				1C3FD5BB55DD90FE6682C608 /* AppModels.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		FB1C44F73C0905A27E96B9A3 /* WayspanTests */ = {
+			isa = PBXGroup;
+			children = (
+				79A3B26FB87D7B30B28D5124 /* ClipboardWatcherTests.swift */,
+				8A645E650913E14DBE17264F /* CoreBridgeIntegrationTests.swift */,
+				A78425A82257BA8748275CF3 /* DemoModeServiceTests.swift */,
+				B6F1AEA638F63FE82E83C2A3 /* QRCodeGeneratorTests.swift */,
+				D6BDEE26529C4914913346E9 /* StoreManagerTests.swift */,
+			);
+			path = WayspanTests;
+			sourceTree = "<group>";
+		};
+		FBF82ABECA1514C034D0253C = {
+			isa = PBXGroup;
+			children = (
+				8358A464D041B7D8A3D18C74 /* Wayspan */,
+				FB1C44F73C0905A27E96B9A3 /* WayspanTests */,
+				55F000297404C1E4AA6DA70C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		8F38F3CAB53E90F133810F50 /* Wayspan */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 81FFFAA2EE70CF4F67F4ED48 /* Build configuration list for PBXNativeTarget "Wayspan" */;
+			buildPhases = (
+				707526AE0D36CCD2846B3FD6 /* Sources */,
+				FBD7D041455F2FBF15B896C5 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Wayspan;
+			packageProductDependencies = (
+			);
+			productName = Wayspan;
+			productReference = 3C52A2369631FB55D58A827B /* Wayspan.app */;
+			productType = "com.apple.product-type.application";
+		};
+		9A9B42EAEAE3BD55F90AB701 /* WayspanTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 68898C2E138716642385DF44 /* Build configuration list for PBXNativeTarget "WayspanTests" */;
+			buildPhases = (
+				9A90EB4AF72F29FA81CD3B20 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				6640AEDCDBE578A4B37D426C /* PBXTargetDependency */,
+			);
+			name = WayspanTests;
+			packageProductDependencies = (
+			);
+			productName = WayspanTests;
+			productReference = 69052B568D993CD70CAB7352 /* WayspanTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B91DFBE4D778D62DA209A78C /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					8F38F3CAB53E90F133810F50 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+					9A9B42EAEAE3BD55F90AB701 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+				};
+			};
+			buildConfigurationList = A2DAA1AC951C65175F46592B /* Build configuration list for PBXProject "Wayspan" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = FBF82ABECA1514C034D0253C;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 55F000297404C1E4AA6DA70C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				8F38F3CAB53E90F133810F50 /* Wayspan */,
+				9A9B42EAEAE3BD55F90AB701 /* WayspanTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		FBD7D041455F2FBF15B896C5 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C3857046EEBC2E8136517DCD /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		707526AE0D36CCD2846B3FD6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				81D23536830FE68C9BC1FA9B /* AppModels.swift in Sources */,
+				BE82FBD45912017E9646F71F /* ClipboardWatcher.swift in Sources */,
+				A3F80C453D128B236BF48D95 /* CoreBridge.swift in Sources */,
+				5F03C597E517525F5B7EA4A8 /* DemoModeService.swift in Sources */,
+				7736D6038851DCD76070B196 /* DevicesView.swift in Sources */,
+				B709005C941D819F5FBADEBB /* LocalNetworkDiscovery.swift in Sources */,
+				813918789B33EB93AB13D9B9 /* MenuBarPopoverView.swift in Sources */,
+				FF7F525524932D6EA3F36798 /* PairingSheetView.swift in Sources */,
+				917D317AB10FEF4A2BCAD396 /* PaywallView.swift in Sources */,
+				459940BC2CD1A24DE9634088 /* QRCodeGenerator.swift in Sources */,
+				E0EF858232717EC3D972FB1E /* RoutesSettingsView.swift in Sources */,
+				B4B2C77B55BB4F315E2417B8 /* SettingsView.swift in Sources */,
+				14BCC175FABD89F20A2EBC4E /* StoreManager.swift in Sources */,
+				20190C68F3721C3BC2924608 /* WayspanApp.swift in Sources */,
+				5FE16D09A328E42B673BBC12 /* wayspan_ffi.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9A90EB4AF72F29FA81CD3B20 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9949F70610D291461EDBA697 /* ClipboardWatcherTests.swift in Sources */,
+				9D2F2CD6D5B3B428748F259E /* CoreBridgeIntegrationTests.swift in Sources */,
+				C7AE51A1ED8F5A90B894DD66 /* DemoModeServiceTests.swift in Sources */,
+				825E654EA8A4B389089A4674 /* QRCodeGeneratorTests.swift in Sources */,
+				DEF143207DFBC65B9A1618E2 /* StoreManagerTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		6640AEDCDBE578A4B37D426C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 8F38F3CAB53E90F133810F50 /* Wayspan */;
+			targetProxy = 9BE8A430CBC23944A3B407DB /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		3FDA878DE0BE04E88B205E5B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		4462F3DB0C794EE92FA87707 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		86FDB089ADE13588FEC0C6C9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Wayspan/Resources/Wayspan.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_INCOMING_NETWORK_CONNECTIONS = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				ENABLE_USER_SELECTED_FILES = readwrite;
+				HEADER_SEARCH_PATHS = "$(inherited) $(SRCROOT)/Wayspan/Bridge/Generated";
+				INFOPLIST_FILE = Wayspan/Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(inherited) $(SRCROOT)/Wayspan/Bridge/Generated";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lwayspan_ffi",
+					"-liconv",
+					"-lresolv",
+					"-framework",
+					SystemConfiguration,
+					"-framework",
+					Security,
+					"-framework",
+					CoreFoundation,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.wayspan.app;
+				PRODUCT_NAME = Wayspan;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/Wayspan/Bridge/Generated";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+		A7CD568073FEC3BC83D767D1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Wayspan/Resources/Wayspan.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_INCOMING_NETWORK_CONNECTIONS = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				ENABLE_USER_SELECTED_FILES = readwrite;
+				HEADER_SEARCH_PATHS = "$(inherited) $(SRCROOT)/Wayspan/Bridge/Generated";
+				INFOPLIST_FILE = Wayspan/Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(inherited) $(SRCROOT)/Wayspan/Bridge/Generated";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lwayspan_ffi",
+					"-liconv",
+					"-lresolv",
+					"-framework",
+					SystemConfiguration,
+					"-framework",
+					Security,
+					"-framework",
+					CoreFoundation,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.wayspan.app;
+				PRODUCT_NAME = Wayspan;
+				SDKROOT = macosx;
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/Wayspan/Bridge/Generated";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		DE216E571DCDE0B1347994D9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = "$(inherited) $(SRCROOT)/Wayspan/Bridge/Generated";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.wayspan.app.tests;
+				SDKROOT = macosx;
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/Wayspan/Bridge/Generated";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Wayspan.app/Contents/MacOS/Wayspan";
+			};
+			name = Debug;
+		};
+		E4DE5E4D5399BCD4FC45BEAC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = "$(inherited) $(SRCROOT)/Wayspan/Bridge/Generated";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.wayspan.app.tests;
+				SDKROOT = macosx;
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/Wayspan/Bridge/Generated";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Wayspan.app/Contents/MacOS/Wayspan";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		68898C2E138716642385DF44 /* Build configuration list for PBXNativeTarget "WayspanTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DE216E571DCDE0B1347994D9 /* Debug */,
+				E4DE5E4D5399BCD4FC45BEAC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		81FFFAA2EE70CF4F67F4ED48 /* Build configuration list for PBXNativeTarget "Wayspan" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A7CD568073FEC3BC83D767D1 /* Debug */,
+				86FDB089ADE13588FEC0C6C9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A2DAA1AC951C65175F46592B /* Build configuration list for PBXProject "Wayspan" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4462F3DB0C794EE92FA87707 /* Debug */,
+				3FDA878DE0BE04E88B205E5B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B91DFBE4D778D62DA209A78C /* Project object */;
+}

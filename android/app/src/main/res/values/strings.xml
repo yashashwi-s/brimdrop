@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Wayspan</string>
+    <string name="notification_listener_label">Wayspan Notification Mirroring (Non-OTP)</string>
+    <string name="fgs_channel_name">Wayspan Companion Sync</string>
+    <string name="fgs_channel_description">Maintains the end-to-end encrypted peer-to-peer link with your paired Mac.</string>
+    <string name="transfer_channel_name">Wayspan File Transfers</string>
+    <string name="transfer_channel_description">Shows progress for active SHA-256 verified file and photo transfers.</string>
+</resources>

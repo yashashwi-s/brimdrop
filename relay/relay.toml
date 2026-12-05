@@ -1,0 +1,91 @@
+# =============================================================================
+# Wayspan Self-Hosted iroh-relay Configuration (Native TLS + QUIC Address Discovery)
+# =============================================================================
+# Verified against iroh-relay v1.6.0 (`src/main.rs` Config / TlsConfig / Limits /
+# AccessConfig structs).
+#
+# Use this file when iroh-relay terminates TLS directly on TCP 443 and serves
+# QUIC Address Discovery (QAD) on UDP 7842.
+#
+# When terminating TLS upstream in Caddy (`docker-compose.yml`) or Fly Proxy
+# (`fly.toml`), use `relay-proxy.toml` instead (because iroh-relay requires
+# `[tls]` whenever `enable_quic_addr_discovery = true`).
+#
+# Note on STUN vs QAD:
+#   Legacy UDP STUN (port 3478) was replaced in modern iroh (0.34+ / 1.x) by
+#   QUIC Address Discovery (QAD) on UDP port 7842 (`enable_quic_addr_discovery`).
+#
+# Zero payload logging:
+#   Run with `RUST_LOG=warn`. Even if logs are raised, iroh-relay only relays
+#   end-to-end encrypted QUIC frames between Ed25519 EndpointIds and has no
+#   access to plaintext notifications, clipboard data, or files.
+
+enable_relay = true
+
+# Plain HTTP listener; when [tls] is active, iroh-relay serves only the
+# `/generate_204` captive-portal check on this socket.
+http_bind_addr = "[::]:80"
+
+# Enable QUIC Address Discovery (QAD) on UDP 7842 for NAT holepunching
+# (iroh 1.x replacement for legacy STUN). Requires `[tls]` below.
+enable_quic_addr_discovery = true
+
+# Expose Prometheus metrics on loopback ONLY so metrics are never reachable
+# from the public internet. Scrape via SSH tunnel or localhost agent.
+enable_metrics = true
+metrics_bind_addr = "127.0.0.1:9090"
+
+# Bound the public-key cache to 65,536 entries (~3.5 MiB RAM instead of the
+# default 1,048,576 entries / ~56 MiB) so the relay fits on a 256-512 MiB host.
+key_cache_capacity = 65536
+
+# TCP listen queue length (capped by host net.core.somaxconn).
+listen_backlog = 1024
+
+# Canonical public HTTPS URLs used by clients to reach this relay.
+# Enables relay protocol v3 URL-bound handshake signatures.
+relay_urls = ["https://relay.wayspan.app/"]
+
+# Require iroh-relay-v3 (added in iroh-relay 1.6.0) to prevent malicious relays
+# from replaying client handshake signatures to this relay.
+min_protocol_version = "iroh-relay-v3"
+
+# Access control policy:
+#   Default is "everyone" (clients are still E2E encrypted and rate-limited).
+#   For private/paid fleet gating without an auth server, comment out
+#   `access = "everyone"` and uncomment `access.shared_token` below (or inject a
+#   runtime secret via the `IROH_RELAY_ACCESS_TOKEN` environment variable).
+access = "everyone"
+# access.shared_token = ["replace-with-32-byte-random-token"]
+# access.allowlist = ["<hex-ed25519-endpoint-id>"]
+# [access.http]
+# url = "https://auth.wayspan.app/relay-access"
+# bearer_token = "replace-or-set-IROH_RELAY_HTTP_BEARER_TOKEN"
+
+[tls]
+https_bind_addr = "[::]:443"
+quic_bind_addr = "[::]:7842"
+cert_mode = "LetsEncrypt"
+hostname = "relay.wayspan.app"
+contact = "ops@wayspan.app"
+cert_dir = "/var/lib/iroh-relay/certs"
+prod_tls = true
+
+# Alternative: load externally managed PEM certs (e.g. Certbot or shared Caddy
+# volume) and auto-reload every 24h without restarting iroh-relay:
+# cert_mode = "Reloading"
+# manual_cert_path = "/certs/fullchain.pem"
+# manual_key_path = "/certs/privkey.pem"
+
+[limits]
+# Global connection-acceptance token bucket to blunt handshake floods.
+accept_conn_limit = 50.0
+accept_conn_burst = 100
+
+[limits.client.rx]
+# Per-client inbound relay bandwidth cap (token bucket):
+#   5 MiB/s steady rate with a 10 MiB burst keeps fallback relay responsive for
+#   notifications, clipboard, and holepunching while preventing bulk relay abuse
+#   (direct LAN / iroh QUIC P2P transfers bypass the relay with zero cap).
+bytes_per_second = 5_242_880
+max_burst_bytes = 10_485_760

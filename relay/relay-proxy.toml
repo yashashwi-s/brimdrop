@@ -1,0 +1,45 @@
+# =============================================================================
+# Wayspan Self-Hosted iroh-relay Configuration (Behind Caddy / Fly TLS Proxy)
+# =============================================================================
+# Verified against iroh-relay v1.6.0 (`src/main.rs` Config / Limits / AccessConfig).
+#
+# Use this file when TLS is terminated by an upstream reverse proxy (Caddy in
+# `docker-compose.yml` or Fly Proxy in `fly.toml`).
+#
+# Note: `enable_quic_addr_discovery` MUST be `false` when `[tls]` is omitted,
+# because iroh-relay enforces a TLS config to bind its UDP 7842 QUIC socket.
+# Clients still perform direct QUIC holepunching via peer-observed addresses
+# and fallback cleanly over HTTPS WebSocket `/relay`. If you want UDP 7842 QAD
+# on the same VPS, run the `native-tls-qad` profile with `relay.toml`.
+
+enable_relay = true
+
+# Bind only inside the private container network (never publish 3340 publicly).
+http_bind_addr = "0.0.0.0:3340"
+
+enable_quic_addr_discovery = false
+
+# Localhost-only Prometheus metrics endpoint (scrape via localhost / SSH tunnel).
+enable_metrics = true
+metrics_bind_addr = "127.0.0.1:9090"
+
+# Low-memory key cache (~3.5 MiB for 65,536 entries).
+key_cache_capacity = 65536
+listen_backlog = 1024
+
+# Explicit public HTTPS URL required to enable iroh-relay-v3 URL-bound
+# handshake signatures when TLS terminates at Caddy / Fly Proxy.
+relay_urls = ["https://relay.wayspan.app/"]
+min_protocol_version = "iroh-relay-v3"
+
+# Override with `access.shared_token` or `IROH_RELAY_ACCESS_TOKEN` if gating access.
+access = "everyone"
+
+[limits]
+accept_conn_limit = 50.0
+accept_conn_burst = 100
+
+[limits.client.rx]
+# 5 MiB/s steady per-client relay cap + 10 MiB burst (direct P2P is uncapped).
+bytes_per_second = 5_242_880
+max_burst_bytes = 10_485_760

@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Wayspan — Your Android, Native in the Mac Menu Bar</title>
+  <meta name="description" content="Wayspan puts your Android phone in the Mac menu bar. Inline notification reply, live battery, recent photos, universal clipboard, and 1 GB hash-verified transfers over direct QUIC. No cloud account, zero cloud tax.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a6cff'/%3E%3Cpath d='M7 20c3-8 6-8 9 0s6 8 9 0' stroke='%23ffffff' stroke-width='2.6' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='7' cy='20' r='2' fill='%23ffffff'/%3E%3Ccircle cx='25' cy='20' r='2' fill='%23ffffff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body id="top">
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="Wayspan home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 32 32" fill="none">
+            <rect width="32" height="32" rx="8" fill="currentColor" fill-opacity="0.12"/>
+            <rect x="0.75" y="0.75" width="30.5" height="30.5" rx="7.25" stroke="currentColor" stroke-opacity="0.3" stroke-width="1.5"/>
+            <path d="M7 20c3-8 6-8 9 0s6 8 9 0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+            <circle cx="7" cy="20" r="2" fill="currentColor"/>
+            <circle cx="25" cy="20" r="2" fill="currentColor"/>
+          </svg>
+        </span>
+        <span class="brand-name">Wayspan</span>
+      </a>
+
+      <nav class="primary-nav" aria-label="Primary">
+        <a href="#features">Features</a>
+        <a href="#route-demo">Route Demo</a>
+        <a href="#compare">Compare</a>
+        <a href="#privacy">Privacy</a>
+        <a href="#pricing">Pricing</a>
+      </nav>
+
+      <div class="header-actions">
+        <button
+          id="theme-toggle"
+          class="icon-btn"
+          type="button"
+          aria-label="Toggle color theme"
+          aria-pressed="false"
+          title="Switch light or dark theme"
+        >
+          <span class="theme-icon theme-icon-sun" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+            </svg>
+          </span>
+          <span class="theme-icon theme-icon-moon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/>
+            </svg>
+          </span>
+          <span class="theme-label" id="theme-label">Theme</span>
+        </button>
+        <a class="btn btn-primary btn-sm" href="#waitlist">Join Waitlist</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Hero -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow">
+            <span class="status-dot" aria-hidden="true"></span>
+            Native SwiftUI on Mac &bull; Free native Kotlin on Android &bull; Rust QUIC core
+          </p>
+          <h1 id="hero-title">Your Android, native in the Mac menu bar.</h1>
+          <p class="hero-subtitle">
+            Direct QUIC sync, zero cloud tax. Reply to messages, check battery, grab your latest photos, ring a lost
+            phone, and move 1&nbsp;GB files from one tidy menu-bar popover. Pair once with a QR code. No account.
+          </p>
+          <div class="hero-cta">
+            <a class="btn btn-primary btn-lg" href="#waitlist">Join Early Access Waitlist</a>
+            <a class="btn btn-secondary btn-lg" href="#compare">See How It Compares</a>
+          </div>
+          <ul class="trust-pills" aria-label="Key architectural highlights">
+            <li>QR pair once</li>
+            <li>End-to-end encrypted P2P</li>
+            <li>No cloud account</li>
+            <li>No OTP scraping</li>
+            <li>Mac App Store sandboxed</li>
+          </ul>
+          <p class="hero-try-hint">
+            <strong>The popover is live.</strong> Reply, dismiss, pull a photo, ring the phone, or drop a file on it.
+            Everything runs in your browser. Nothing is uploaded.
+          </p>
+        </div>
+
+        <div class="hero-visual" aria-labelledby="popover-title">
+          <div class="menubar-chrome" aria-hidden="true">
+            <div class="menubar-left">
+              <span class="menubar-apple">Finder</span>
+              <span>File</span>
+              <span>Edit</span>
+              <span>View</span>
+            </div>
+            <div class="menubar-right">
+              <span class="menubar-active-pill">
+                <span class="mini-dot"></span>
+                Wayspan
+              </span>
+              <span>Wi-Fi</span>
+              <span>10:09</span>
+            </div>
+          </div>
+
+          <div class="popover-card" id="hero-popover">
+            <h2 class="sr-only" id="popover-title">Interactive Wayspan menu-bar popover preview</h2>
+            <div class="popover-header">
+              <div>
+                <div class="popover-device-row">
+                  <span class="popover-device">Pixel 9 Pro</span>
+                  <span class="badge badge-success" id="hero-connection-badge">Connected</span>
+                </div>
+                <p class="popover-meta">
+                  via <code id="hero-active-route-label">LAN Direct</code> &bull; <code>wayspan/sync/1</code>
+                </p>
+              </div>
+              <span class="battery-pill" id="hero-battery-pill" title="Live phone battery telemetry">
+                <svg width="20" height="12" viewBox="0 0 20 12" fill="none" aria-hidden="true">
+                  <rect x="0.75" y="0.75" width="16.5" height="10.5" rx="2.25" stroke="currentColor" stroke-width="1.5"/>
+                  <rect x="18" y="3.5" width="1.5" height="5" rx="0.75" fill="currentColor"/>
+                  <rect class="battery-level" x="2.5" y="2.5" width="10.6" height="7" rx="1" fill="currentColor"/>
+                </svg>
+                <span id="hero-battery-text">82% &bull; Charging</span>
+              </span>
+            </div>
+
+            <div class="popover-section">
+              <div class="popover-section-label">Route priority</div>
+              <ol class="mini-route-chain" id="hero-route-chain">
+                <li class="is-active"><span>1. LAN Direct</span><span>Active</span></li>
+                <li><span>2. Tailscale HTTPS</span><span>Standby</span></li>
+                <li><span>3. iroh Direct QUIC</span><span>Standby</span></li>
+                <li><span>4. Self-Hosted Relay</span><span>Notif only</span></li>
+              </ol>
+            </div>
+
+            <div class="popover-section">
+              <div class="popover-section-label">Notifications</div>
+              <article class="notif-card" id="hero-notif-card" aria-label="Messages notification from Maya">
+                <div class="notif-head">
+                  <span class="notif-app">Messages &bull; Maya</span>
+                  <span class="mini-tag">now</span>
+                </div>
+                <p class="notif-body">Landed at Gate B12. Ready in 10 min?</p>
+                <form class="reply-row" id="hero-reply-form" novalidate>
+                  <label class="sr-only" for="hero-reply-input">Reply to Maya</label>
+                  <input id="hero-reply-input" type="text" maxlength="160" placeholder="Reply from your Mac…" autocomplete="off">
+                  <button class="btn btn-primary btn-xs" type="submit">Reply</button>
+                  <button class="btn btn-ghost btn-xs" type="button" id="hero-dismiss-btn">Dismiss</button>
+                </form>
+              </article>
+              <div class="notif-dismissed" id="hero-notif-dismissed" hidden>
+                <span>Dismissed on your Mac and your Pixel.</span>
+                <button class="btn btn-ghost btn-xs" type="button" id="hero-notif-restore">Restore</button>
+              </div>
+              <p class="mini-panel-body otp-note">Sensitive one-time codes are dropped. Wayspan never forwards OTPs.</p>
+            </div>
+
+            <div class="popover-section">
+              <div class="popover-section-label">Recent photos</div>
+              <ul class="photo-strip" id="hero-photo-strip" aria-label="Recent photos on your phone">
+                <li><button type="button" class="photo-thumb thumb-1" data-photo-name="PXL_2041.jpg" data-photo-size="3460000" aria-label="Pull PXL_2041.jpg (3.5 MB) to Mac"></button></li>
+                <li><button type="button" class="photo-thumb thumb-2" data-photo-name="PXL_2040.jpg" data-photo-size="2910000" aria-label="Pull PXL_2040.jpg (2.9 MB) to Mac"></button></li>
+                <li><button type="button" class="photo-thumb thumb-3" data-photo-name="PXL_2039.jpg" data-photo-size="4120000" aria-label="Pull PXL_2039.jpg (4.1 MB) to Mac"></button></li>
+                <li><button type="button" class="photo-thumb thumb-4" data-photo-name="PXL_2038.mp4" data-photo-size="48200000" aria-label="Pull PXL_2038.mp4 (48.2 MB) to Mac"></button></li>
+                <li><button type="button" class="photo-thumb thumb-5" data-photo-name="PXL_2037.jpg" data-photo-size="3010000" aria-label="Pull PXL_2037.jpg (3.0 MB) to Mac"></button></li>
+              </ul>
+            </div>
+
+            <div class="popover-section">
+              <div class="popover-section-label">Quick actions</div>
+              <div class="quick-actions" role="group" aria-label="Phone quick actions">
+                <button type="button" class="btn btn-secondary btn-xs" id="hero-ring-btn" aria-pressed="false">Ring phone</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-media-action="previous" aria-label="Previous track">&#9198;</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-media-action="play-pause" aria-label="Play or pause">&#9199;</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-media-action="next" aria-label="Next track">&#9197;</button>
+              </div>
+              <form class="url-row" id="hero-url-form" novalidate>
+                <label class="sr-only" for="hero-url-input">Open a link on your phone</label>
+                <input id="hero-url-input" type="text" inputmode="url" value="https://maps.example.com/gate-b12" autocomplete="off">
+                <button class="btn btn-secondary btn-xs" type="submit">Open on phone</button>
+              </form>
+            </div>
+
+            <div class="dropzone" id="hero-dropzone">
+              <div>
+                <strong>Drop files here to send</strong>
+                <span class="dropzone-sub">Up to 200 files. Hash-verified and resumable.</span>
+              </div>
+              <div class="dropzone-actions">
+                <label class="switch-label">
+                  <input type="checkbox" id="hero-auto-accept" checked>
+                  <span>Trusted auto-accept</span>
+                </label>
+                <label class="btn btn-ghost btn-xs file-pick-label" for="hero-file-input">Choose files</label>
+                <input class="sr-only" type="file" id="hero-file-input" multiple>
+              </div>
+            </div>
+
+            <div class="popover-status" id="hero-action-status" role="status" aria-live="polite">
+              Try an action. Each one is checked against the active route&rsquo;s permissions.
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3-Step Flow -->
+    <section class="section section-muted" aria-labelledby="how-title">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-kicker">How It Works</p>
+          <h2 id="how-title">Scan once. Stay on the fastest path automatically.</h2>
+        </div>
+
+        <ol class="steps-grid">
+          <li class="step-card">
+            <span class="step-num" aria-hidden="true">01</span>
+            <h3>QR pair once</h3>
+            <p>
+              Click the Wayspan menu-bar icon and scan a single-use <code>wayspan://pair</code> QR code with the free
+              Android app. Both devices authenticate each other directly, and Wayspan learns your LAN and Tailscale
+              addresses automatically.
+            </p>
+          </li>
+          <li class="step-card">
+            <span class="step-num" aria-hidden="true">02</span>
+            <h3>Automatic fastest route</h3>
+            <p>
+              Wayspan tries <strong>LAN &gt; Tailscale HTTPS &gt; iroh direct QUIC &gt; self-hosted relay</strong>.
+              Reorder it any time. When you leave home, the dead LAN address is skipped right away and only retried
+              if every other route fails.
+            </p>
+          </li>
+          <li class="step-card">
+            <span class="step-num" aria-hidden="true">03</span>
+            <h3>Scoped, hash-verified sync</h3>
+            <p>
+              Allow notifications, clipboard, and files separately on each route. Photo batches and 1&nbsp;GB files
+              stream in resumable chunks, checked with SHA-256 per chunk and for the whole file.
+            </p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Everyday Features -->
+    <section class="section" id="features" aria-labelledby="features-title">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-kicker">Everything You Reach For</p>
+          <h2 id="features-title">The phone features you actually use, one click from the menu bar.</h2>
+          <p class="section-lead">
+            Wayspan covers what Windows users get from Phone Link, plus the things a Mac deserves: a native menu bar,
+            off-LAN reach without a cloud account, and per-route control.
+          </p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="feature-card">
+            <span class="feature-tag">Notifications</span>
+            <h3>Inline reply &amp; two-way dismiss</h3>
+            <p>
+              Answer messages without touching your phone. Dismiss a notification on either device and it clears on
+              both.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-tag">Phone status</span>
+            <h3>Live battery pill</h3>
+            <p>
+              Battery level, charging state, network type, and free storage stay visible in the popover, so you know
+              before you leave the desk.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-tag">Photos</span>
+            <h3>Recent photos strip</h3>
+            <p>
+              Your latest shots appear as thumbnails. Click one to pull the full file to your Mac, checked with
+              SHA-256.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-tag">Clipboard</span>
+            <h3>Universal clipboard with history</h3>
+            <p>
+              Copy text or images on one device and paste on the other. The last 10 items stay in history, and loop
+              protection stops echo.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-tag">Remote actions</span>
+            <h3>Ring, open URL, media remote</h3>
+            <p>
+              Ring a lost phone, open a link on your phone in one click, and control playback from the menu bar. Only <code>https://</code> and <code>http://</code> links are accepted.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-tag">Files</span>
+            <h3>Drag-and-drop with trusted auto-accept</h3>
+            <p>
+              Drop files on the menu bar to send. Mark your own phone as trusted and transfers start without an accept
+              prompt. Batches up to 200 photos and single files up to 1&nbsp;GB resume after network changes.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-tag">Transport</span>
+            <h3>No head-of-line blocking</h3>
+            <p>
+              Wayspan runs every message on its own multiplexed QUIC stream. A notification or clipboard item does not
+              queue behind a 1&nbsp;GB transfer, as it can on a single TCP connection.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-tag">Native</span>
+            <h3>SwiftUI + Kotlin + Rust</h3>
+            <p>
+              A native SwiftUI menu-bar app on macOS 14, 15, and 26/27, and a native Kotlin app on Android, sharing
+              one Rust QUIC core. No Electron.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-tag">Beta</span>
+            <h3>Opt-in, zero-PII diagnostics</h3>
+            <p>
+              Beta testers can export route health and reconnect timings. The export never contains notification
+              text, clipboard contents, or file names.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Route Priority & Scope Demo -->
+    <section class="section section-muted" id="route-demo" aria-labelledby="demo-title">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-kicker">Interactive Policy Workbench</p>
+          <h2 id="demo-title">Route Priority &amp; Per-Route Scope Demo</h2>
+          <p class="section-lead">
+            Drag routes (or use the <strong>&uarr; / &darr;</strong> buttons) to change priority, toggle permissions per
+            route, and simulate an unreachable LAN to watch skip-then-retry fallback. The popover at the top follows
+            these settings.
+          </p>
+        </div>
+
+        <div class="demo-toolbar" role="group" aria-label="Network simulation scenarios">
+          <div class="scenario-buttons">
+            <button type="button" class="scenario-btn is-active" data-scenario="normal" aria-pressed="true">
+              Home Wi-Fi (All Reachable)
+            </button>
+            <button type="button" class="scenario-btn" data-scenario="lan-down" aria-pressed="false">
+              Simulate LAN Unreachable
+            </button>
+            <button type="button" class="scenario-btn" data-scenario="strict-nat" aria-pressed="false">
+              Strict NAT (Relay Fallback)
+            </button>
+            <button type="button" class="scenario-btn" data-scenario="retry-lan-last" aria-pressed="false">
+              All Others Down (LAN Retry Last)
+            </button>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="demo-reset-btn">Reset Demo</button>
+        </div>
+
+        <div class="demo-workbench">
+          <div class="demo-panel">
+            <div class="demo-panel-header">
+              <h3>Prioritized Routes</h3>
+              <p class="demo-hint">Drag or use &uarr;/&darr; to reorder. Toggle scopes per route.</p>
+            </div>
+            <ol id="route-list" class="route-list" aria-label="Route priority list">
+              <!-- Hydrated by app.js; static fallback for no-JS environments -->
+              <li class="route-item">
+                <div class="route-row-top">
+                  <strong>1. LAN Direct</strong>
+                  <span class="badge badge-success">Active</span>
+                </div>
+                <p class="route-meta">Local Wi-Fi QUIC direct &bull; Notifications, Clipboard, Files</p>
+              </li>
+              <li class="route-item">
+                <div class="route-row-top">
+                  <strong>2. Tailscale HTTPS</strong>
+                  <span class="badge badge-neutral">Standby</span>
+                </div>
+                <p class="route-meta">Encrypted Tailnet HTTPS &bull; Notifications, Clipboard, Files</p>
+              </li>
+              <li class="route-item">
+                <div class="route-row-top">
+                  <strong>3. iroh Direct QUIC</strong>
+                  <span class="badge badge-neutral">Standby</span>
+                </div>
+                <p class="route-meta">NAT-traversed direct QUIC &bull; Notifications, Clipboard, Files</p>
+              </li>
+              <li class="route-item">
+                <div class="route-row-top">
+                  <strong>4. Self-Hosted Relay</strong>
+                  <span class="badge badge-neutral">Standby</span>
+                </div>
+                <p class="route-meta">Blind encrypted relay fallback &bull; Notifications only</p>
+              </li>
+            </ol>
+          </div>
+
+          <div class="demo-panel demo-evaluator">
+            <div class="demo-panel-header">
+              <h3>Live Route Evaluator</h3>
+              <p class="demo-hint">See which route is chosen and what it is allowed to carry.</p>
+            </div>
+
+            <div class="evaluator-status" id="demo-active-summary" aria-live="polite">
+              <div class="evaluator-kicker">Selected Active Route</div>
+              <div class="evaluator-route-title" id="demo-active-name">LAN Direct</div>
+              <p class="evaluator-reason" id="demo-active-reason">
+                Highest-priority reachable route selected automatically.
+              </p>
+            </div>
+
+            <div class="attempt-order-block">
+              <div class="evaluator-kicker">Effective Dial Sequence (Skip-Then-Retry Policy)</div>
+              <ol class="attempt-chips" id="demo-attempt-order" aria-label="Effective dial sequence">
+                <li>1. LAN Direct</li>
+                <li>2. Tailscale HTTPS</li>
+                <li>3. iroh Direct QUIC</li>
+                <li>4. Self-Hosted Relay</li>
+              </ol>
+            </div>
+
+            <div class="action-tester">
+              <div class="evaluator-kicker">Test Payload Against Active Route Scopes</div>
+              <div class="action-buttons" id="demo-action-buttons">
+                <button type="button" class="btn btn-secondary btn-sm" data-test-action="notifications">
+                  Send Notification
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" data-test-action="clipboard">
+                  Sync Clipboard
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" data-test-action="files">
+                  Transfer 1&nbsp;GB File
+                </button>
+              </div>
+              <div class="decision-output" id="demo-decision-result" role="status" aria-live="polite">
+                Click an action above to check it against the active route&rsquo;s permissions.
+              </div>
+            </div>
+
+            <div class="demo-log-wrap">
+              <div class="evaluator-kicker">Policy Trace</div>
+              <ul class="demo-log" id="demo-log">
+                <li>Initialized default priority: LAN &gt; Tailscale HTTPS &gt; iroh Direct QUIC &gt; Self-Hosted Relay.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Competitor Comparison Matrix -->
+    <section class="section" id="compare" aria-labelledby="compare-title">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-kicker">Honest Comparison</p>
+          <h2 id="compare-title">How Wayspan compares</h2>
+          <p class="section-lead" id="compare-lead">
+            Compared on what matters for a Mac + Android setup. Wayspan entries describe the planned launch build.
+          </p>
+        </div>
+
+        <div class="comparison-wrap" role="region" aria-labelledby="compare-title" tabindex="0">
+          <table class="comparison-table matrix-table" id="compare-matrix">
+            <caption class="sr-only">Feature comparison of Wayspan and other phone companion apps</caption>
+            <thead>
+              <tr>
+                <th scope="col">Capability</th>
+                <th scope="col" class="col-wayspan">Wayspan</th>
+                <th scope="col">KDE Connect / Soduto</th>
+                <th scope="col">NearDrop</th>
+                <th scope="col">LocalSend</th>
+                <th scope="col">Blip</th>
+                <th scope="col">AirDroid</th>
+                <th scope="col">Phone Link (Windows)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <!-- MATRIX_ROWS -->
+            </tbody>
+          </table>
+        </div>
+        <div class="matrix-legend" aria-hidden="true">
+          <span><span class="mv mv-yes">Yes</span> Supported</span>
+          <span><span class="mv mv-partial">Partial</span> Limited or with caveats</span>
+          <span><span class="mv mv-no">No</span> Not supported</span>
+        </div>
+        <ol class="matrix-notes" id="compare-notes">
+          <!-- MATRIX_NOTES -->
+        </ol>
+      </div>
+    </section>
+
+    <!-- Privacy & Architecture -->
+    <section class="section section-muted" id="privacy" aria-labelledby="privacy-title">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-kicker">Privacy-First Architecture</p>
+          <h2 id="privacy-title">Direct peer-to-peer by default. Nothing stored in our cloud.</h2>
+          <p class="section-lead">
+            Your notifications, clipboard, and photos go from your phone to your Mac. We do not sit in the middle.
+          </p>
+        </div>
+
+        <div class="privacy-grid">
+          <article class="privacy-card">
+            <h3>End-to-end encrypted QUIC</h3>
+            <p>
+              Devices authenticate each other over <code>wayspan/sync/1</code> with per-session replay protection,
+              using keys exchanged during the one-time QR pairing.
+            </p>
+          </article>
+
+          <article class="privacy-card">
+            <h3>No cloud account</h3>
+            <p>
+              No sign-up, no developer server storing your notifications, clipboard, or photos, and no ad-tracking
+              SDKs.
+            </p>
+          </article>
+
+          <article class="privacy-card">
+            <h3>No OTP scraping</h3>
+            <p>
+              Android 15 hides sensitive one-time-code notifications from most apps. Wayspan respects that and drops
+              OTP notifications instead of working around the OS.
+            </p>
+          </article>
+
+          <article class="privacy-card">
+            <h3>Blind self-hosted relay</h3>
+            <p>
+              When strict NAT blocks a direct path, the self-hosted relay at <code>relay.wayspan.app</code> forwards
+              encrypted packets only. It cannot read your data and keeps no payload logs.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pricing -->
+    <section class="section" id="pricing" aria-labelledby="pricing-title">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-kicker">Simple, Honest Pricing</p>
+          <h2 id="pricing-title">Free on Android. Free trial, then a fair price on Mac.</h2>
+          <p class="section-lead">
+            No per-GB cloud bills and no relay subscription. Planned launch pricing in the Mac App Store.
+          </p>
+        </div>
+
+        <div class="pricing-grid">
+          <article class="pricing-card">
+            <div class="pricing-badge">Google Play</div>
+            <h3>Wayspan for Android</h3>
+            <p class="price-display">Free</p>
+            <p class="price-note">Native Kotlin companion &bull; No ads &bull; No account</p>
+            <ul class="pricing-list">
+              <li>One-time QR pairing and session revocation</li>
+              <li>Notifications with inline reply, and OTPs dropped</li>
+              <li>Battery, recent photos, ring, open URL, media remote</li>
+              <li>Hash-verified resumable transfers up to 1&nbsp;GB</li>
+            </ul>
+            <a class="btn btn-secondary btn-block" href="#waitlist">Join Android Closed Testing</a>
+          </article>
+
+          <article class="pricing-card pricing-card-featured">
+            <div class="pricing-badge pricing-badge-accent">Mac App Store</div>
+            <h3>Wayspan for macOS</h3>
+            <p class="price-display">7-day free trial</p>
+            <p class="price-note">Then $19.99/year or $39.99 once for lifetime</p>
+            <ul class="pricing-list">
+              <li>Native SwiftUI menu-bar app with every feature unlocked during the trial</li>
+              <li>Restore purchases across your Macs with StoreKit</li>
+              <li>App Sandbox clean, with no helper daemons</li>
+              <li>macOS 14 Sonoma, 15 Sequoia, and 26/27</li>
+            </ul>
+            <a class="btn btn-primary btn-block" href="#waitlist">Reserve Early Access</a>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Waitlist Signup Form -->
+    <section class="section section-muted" id="waitlist" aria-labelledby="waitlist-title">
+      <div class="container waitlist-grid">
+        <div class="waitlist-intro">
+          <p class="section-kicker">Early Access &amp; Real-Device Beta</p>
+          <h2 id="waitlist-title">Help us test Wayspan on your phone and Mac.</h2>
+          <p>
+            We are recruiting Mac + Android testers on Pixel, Samsung, Xiaomi, and OnePlus/Realme phones to harden
+            overnight background delivery and fast reconnect before launch.
+          </p>
+          <div class="waitlist-privacy-box">
+            <h3>Waitlist privacy promise</h3>
+            <p>
+              We collect only your email, phone brand, macOS version, and use cases to plan beta builds and tell you
+              when we launch. No ad trackers, no resale, and you can ask to be removed at any time.
+            </p>
+          </div>
+          <ul class="waitlist-facts">
+            <li>Priority invites to Google Play closed testing and macOS TestFlight</li>
+            <li>Balanced coverage across Pixel, Samsung One UI, Xiaomi HyperOS, and OnePlus/Realme</li>
+            <li>Local queue with JSON/CSV export for offline Day 1&ndash;2 smoke tests</li>
+          </ul>
+        </div>
+
+        <div class="waitlist-card">
+          <form id="waitlist-form" novalidate aria-describedby="waitlist-form-note">
+            <p id="waitlist-form-note" class="sr-only">
+              All marked fields are required. Select at least one primary use case.
+            </p>
+
+            <div class="form-field">
+              <label for="waitlist-email">Email address <span class="req" aria-hidden="true">*</span></label>
+              <input
+                id="waitlist-email"
+                name="email"
+                type="email"
+                autocomplete="email"
+                placeholder="you@domain.com"
+                required
+                aria-describedby="waitlist-email-error"
+              >
+              <p class="field-error" id="waitlist-email-error" role="alert"></p>
+            </div>
+
+            <div class="form-row-2">
+              <div class="form-field">
+                <label for="waitlist-oem">Android OEM <span class="req" aria-hidden="true">*</span></label>
+                <select
+                  id="waitlist-oem"
+                  name="androidOem"
+                  required
+                  aria-describedby="waitlist-oem-error"
+                >
+                  <option value="">Select Android OEM</option>
+                  <option value="pixel">Pixel</option>
+                  <option value="samsung">Samsung</option>
+                  <option value="xiaomi">Xiaomi</option>
+                  <option value="oneplus-realme">OnePlus/Realme</option>
+                  <option value="other">Other</option>
+                </select>
+                <p class="field-error" id="waitlist-oem-error" role="alert"></p>
+              </div>
+
+              <div class="form-field">
+                <label for="waitlist-macos">macOS version <span class="req" aria-hidden="true">*</span></label>
+                <select
+                  id="waitlist-macos"
+                  name="macosVersion"
+                  required
+                  aria-describedby="waitlist-macos-error"
+                >
+                  <option value="">Select macOS version</option>
+                  <option value="macos-14-sonoma">14 Sonoma</option>
+                  <option value="macos-15-sequoia">15 Sequoia</option>
+                  <option value="macos-26-27">26/27</option>
+                </select>
+                <p class="field-error" id="waitlist-macos-error" role="alert"></p>
+              </div>
+            </div>
+
+            <fieldset class="form-fieldset" id="waitlist-usecases-fieldset" aria-describedby="waitlist-usecases-error">
+              <legend>Primary use cases <span class="req" aria-hidden="true">*</span></legend>
+              <div class="checkbox-grid">
+                <label class="checkbox-card">
+                  <input type="checkbox" name="useCases" value="notifications">
+                  <span>Notifications + inline reply</span>
+                </label>
+                <label class="checkbox-card">
+                  <input type="checkbox" name="useCases" value="clipboard">
+                  <span>Universal clipboard</span>
+                </label>
+                <label class="checkbox-card">
+                  <input type="checkbox" name="useCases" value="file-transfers">
+                  <span>Photo batches &amp; 1&nbsp;GB files</span>
+                </label>
+                <label class="checkbox-card">
+                  <input type="checkbox" name="useCases" value="phone-status">
+                  <span>Battery &amp; recent photos</span>
+                </label>
+                <label class="checkbox-card">
+                  <input type="checkbox" name="useCases" value="remote-actions">
+                  <span>Ring, open URL, media remote</span>
+                </label>
+                <label class="checkbox-card">
+                  <input type="checkbox" name="useCases" value="tailscale-lan">
+                  <span>Private LAN / Tailscale sync</span>
+                </label>
+                <label class="checkbox-card">
+                  <input type="checkbox" name="useCases" value="replace-cloud">
+                  <span>Replace cloud sync fees</span>
+                </label>
+              </div>
+              <p class="field-error" id="waitlist-usecases-error" role="alert"></p>
+            </fieldset>
+
+            <!-- Honeypot spam trap: off-screen, never visible to humans -->
+            <div class="hp-field" aria-hidden="true">
+              <label for="waitlist-company-website">Company website (leave blank)</label>
+              <input
+                id="waitlist-company-website"
+                name="company_website"
+                type="text"
+                tabindex="-1"
+                autocomplete="off"
+              >
+            </div>
+
+            <button id="waitlist-submit" class="btn btn-primary btn-lg btn-block" type="submit">
+              Join Early Access Waitlist
+            </button>
+
+            <div id="waitlist-status" class="form-status" role="status" aria-live="polite"></div>
+          </form>
+
+          <!-- Day 1-2 Local Smoke-Testing Queue Controls -->
+          <div class="smoke-panel" id="smoke-test-panel" aria-labelledby="smoke-panel-title">
+            <div class="smoke-panel-head">
+              <div>
+                <h3 id="smoke-panel-title">Local Smoke-Test Queue</h3>
+                <p class="smoke-meta">
+                  Mode: <code id="endpoint-mode-label">localStorage queue</code> &bull;
+                  Queued: <strong id="queue-count">0</strong>
+                </p>
+              </div>
+              <div class="smoke-actions">
+                <button type="button" class="btn btn-secondary btn-xs" id="export-json-btn">Export JSON</button>
+                <button type="button" class="btn btn-secondary btn-xs" id="export-csv-btn">Export CSV</button>
+                <button type="button" class="btn btn-ghost btn-xs" id="clear-queue-btn">Clear</button>
+              </div>
+            </div>
+            <p class="smoke-breakdown" id="queue-oem-summary">No local signups queued yet.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <strong>Wayspan</strong>
+        <span>Your Android, native in the Mac menu bar. Direct QUIC sync, zero cloud tax.</span>
+      </div>
+      <nav class="footer-nav" aria-label="Footer">
+        <a href="#features">Features</a>
+        <a href="#route-demo">Route Demo</a>
+        <a href="#compare">Compare</a>
+        <a href="#privacy">Privacy</a>
+        <a href="#waitlist">Waitlist</a>
+      </nav>
+      <p class="footer-note">No external CDNs. No tracking scripts. Product names belong to their owners.</p>
+    </div>
+  </footer>
+</body>
+</html>

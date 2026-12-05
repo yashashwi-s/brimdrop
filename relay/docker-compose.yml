@@ -1,0 +1,144 @@
+# Wayspan self-hosted iroh-relay deployment (Caddy TLS proxy + iroh-relay)
+# Total memory ceiling: 224 MiB (fits comfortably on a $4-5/mo 512 MiB VPS).
+#
+# Default deployment (Caddy TLS proxy + iroh-relay):
+#   RELAY_DOMAIN=relay.example.com ACME_EMAIL=ops@example.com docker compose up -d
+#
+# Optional direct-TLS + UDP 7842 QUIC Address Discovery deployment (no Caddy):
+#   docker compose --profile native-tls-qad up -d iroh-relay-native-qad
+
+services:
+  iroh-relay:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: wayspan/iroh-relay:1.6.0
+    container_name: wayspan-iroh-relay
+    restart: unless-stopped
+    command: ["--config-path", "/etc/iroh-relay/relay-proxy.toml"]
+    environment:
+      RUST_LOG: "warn"
+      HEALTHCHECK_URL: "http://127.0.0.1:3340/healthz"
+      # Optional: set IROH_RELAY_ACCESS_TOKEN when using access.shared_token
+      # IROH_RELAY_ACCESS_TOKEN: "${IROH_RELAY_ACCESS_TOKEN:-}"
+    volumes:
+      - ./relay-proxy.toml:/etc/iroh-relay/relay-proxy.toml:ro
+    ports:
+      # Localhost-only Prometheus metrics; never bind metrics to 0.0.0.0.
+      - "127.0.0.1:9090:9090"
+    networks:
+      - relay-net
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.50
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --max-time 3 http://127.0.0.1:3340/healthz >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "1"
+
+  caddy:
+    image: caddy:2.10-alpine
+    container_name: wayspan-relay-caddy
+    restart: unless-stopped
+    depends_on:
+      iroh-relay:
+        condition: service_healthy
+    environment:
+      RELAY_DOMAIN: "${RELAY_DOMAIN:-relay.wayspan.app}"
+      ACME_EMAIL: "${ACME_EMAIL:-ops@wayspan.app}"
+    ports:
+      - "80:80/tcp"
+      - "443:443/tcp"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - relay-net
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 96m
+    memswap_limit: 96m
+    cpus: 0.50
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "1"
+
+  # Optional profile: native Let's Encrypt TLS inside iroh-relay + UDP 7842
+  # QUIC Address Discovery (QAD). Do not run concurrently with `caddy` on 80/443.
+  iroh-relay-native-qad:
+    profiles: ["native-tls-qad"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: wayspan/iroh-relay:1.6.0
+    container_name: wayspan-iroh-relay-qad
+    restart: unless-stopped
+    command: ["--config-path", "/etc/iroh-relay/relay.toml"]
+    environment:
+      RUST_LOG: "warn"
+      HEALTHCHECK_URL: "http://127.0.0.1:80/generate_204"
+    volumes:
+      - ./relay.toml:/etc/iroh-relay/relay.toml:ro
+      - iroh_certs:/var/lib/iroh-relay/certs
+    ports:
+      - "80:80/tcp"
+      - "443:443/tcp"
+      - "7842:7842/udp"
+      - "127.0.0.1:9090:9090"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 160m
+    memswap_limit: 160m
+    cpus: 0.75
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --max-time 3 http://127.0.0.1:80/generate_204 >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "1"
+
+networks:
+  relay-net:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:
+  iroh_certs:
