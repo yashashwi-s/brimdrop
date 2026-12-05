@@ -16,7 +16,7 @@ rust-version = "1.91"
 
 [workspace.dependencies]
 # Disable `fast-apple-datapath` so macOS App Store binaries never reference private Apple sendmsg_x/recvmsg_x APIs.
-iroh = { version = "1.6.0", default-features = false, features = ["metrics", "portmapper", "tls-ring"] }
+iroh = { version = "1.6.0", default-features = false, features = ["portmapper", "tls-ring"] }
 uniffi = "0.33.0"
 tokio = { version = "1.54.1", features = ["full"] }
 sha2 = "0.11.3"

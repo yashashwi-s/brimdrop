@@ -8,6 +8,11 @@
     <string name="transfer_channel_description">Shows progress while sending or receiving files and photos.</string>
     <string name="ring_channel_name">Ring this phone</string>
     <string name="ring_channel_description">Shows a Stop button when your Mac rings this phone.</string>
+    <string name="offers_channel_name">Incoming files</string>
+    <string name="offers_channel_description">Asks before saving files when automatic accept is off.</string>
+    <string name="received_channel_name">Received files</string>
+    <string name="received_channel_description">Notifies when files from your Mac finish saving to Downloads/Brimdrop.</string>
+    <string name="qs_clipboard_tile_label">Send clipboard to Mac</string>
     <string name="welcome_title">Connect your Mac</string>
     <string name="welcome_subtitle">Send files, reply to notifications, and share your clipboard directly between your phone and Mac.</string>
     <string name="welcome_scan_cta">Scan QR code</string>

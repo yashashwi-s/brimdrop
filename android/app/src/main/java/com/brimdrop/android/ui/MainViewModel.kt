@@ -3,13 +3,18 @@ package com.brimdrop.android.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.brimdrop.android.bridge.CoreRepository
 import com.brimdrop.android.bridge.CoreUiState
+import com.brimdrop.android.bridge.TransferHistoryItem
+import com.brimdrop.android.service.ClipboardSyncHelper
+import com.brimdrop.android.service.ClipboardSyncResult
 import com.brimdrop.android.transfer.FileTransferManager
 import com.brimdrop.android.transfer.RecentMediaScanner
+import com.brimdrop.android.transfer.ReceivedFileExporter
 import com.brimdrop.android.util.PairingUriParser
 import com.brimdrop.android.util.PairingUriValidationResult
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import uniffi.brimdrop_ffi.FfiConnectionState
 
 data class MainActionState(
     val pairingUriDraft: String = "",
@@ -34,11 +40,18 @@ class MainViewModel(
     private val recentMediaScanner: RecentMediaScanner? = null,
 ) : ViewModel() {
 
+    companion object {
+        private const val WAKE_COOLDOWN_MS = 30_000L
+    }
+
     val coreState: StateFlow<CoreUiState> = repository.uiState
     val routePolicyViewModel: RoutePolicyViewModel = RoutePolicyViewModel(repository, viewModelScope)
 
     private val _actionState = MutableStateFlow(MainActionState())
     val actionState: StateFlow<MainActionState> = _actionState.asStateFlow()
+
+    @Volatile
+    private var lastWakeElapsedMs: Long = 0L
 
     init {
         viewModelScope.launch {
@@ -50,9 +63,14 @@ class MainViewModel(
         repository.setNotificationMirroringEnabled(enabled)
     }
 
+    fun setAutoSyncClipboard(enabled: Boolean) {
+        repository.setAutoSyncClipboard(enabled)
+        postBanner(if (enabled) "Auto-sync clipboard enabled" else "Auto-sync clipboard paused")
+    }
+
     fun toggleTrustedAutoAccept(enabled: Boolean) {
         val deviceId = coreState.value.selectedDeviceId ?: run {
-            postBanner("Connect your Mac first.")
+            postBanner("Connect to your Mac first.")
             return
         }
         viewModelScope.launch {
@@ -66,7 +84,7 @@ class MainViewModel(
 
     fun connectSelectedDevice() {
         val deviceId = coreState.value.selectedDeviceId ?: run {
-            postBanner("Connect your Mac first.")
+            postBanner("Connect to your Mac first.")
             return
         }
         viewModelScope.launch {
@@ -77,8 +95,32 @@ class MainViewModel(
     }
 
     fun stopRinging(context: Context) {
-        repository.stopRinging(context)
+        repository.stopRinging(context, reason = "stopped_on_phone")
         postBanner("Ringer stopped")
+    }
+
+    fun respondToFileOffer(transferId: String, accept: Boolean) {
+        viewModelScope.launch {
+            repository.respondToFileOffer(transferId, accept)
+                .onSuccess {
+                    postBanner(if (accept) "Accepting file…" else "File declined")
+                }
+                .onFailure { err ->
+                    postBanner(err.message ?: "Couldn't respond to file offer.")
+                }
+        }
+    }
+
+    fun openReceivedFile(context: Context, item: TransferHistoryItem) {
+        val opened = ReceivedFileExporter.openReceivedFile(
+            context = context,
+            uriString = item.exportedUri,
+            fallbackPath = item.savedPath,
+            fileName = item.label,
+        )
+        if (!opened) {
+            postBanner("Couldn't open ${item.label}")
+        }
     }
 
     fun shareZeroPiiDiagnostics(context: Context) {
@@ -99,12 +141,12 @@ class MainViewModel(
 
     fun syncRecentPhotosNow() {
         val deviceId = coreState.value.selectedDeviceId ?: run {
-            postBanner("Connect your Mac first.")
+            postBanner("Connect to your Mac first.")
             return
         }
         val scanner = recentMediaScanner ?: return
         viewModelScope.launch {
-            scanner.scanAndPublish(deviceId)
+            scanner.scanAndPublish(deviceId, force = true)
                 .onSuccess { count ->
                     if (count > 0) {
                         postBanner("Synced $count recent photos")
@@ -116,22 +158,36 @@ class MainViewModel(
         }
     }
 
-    fun sendClipboardText(text: String) {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) {
-            postBanner("Your clipboard is empty.")
-            return
-        }
-        val deviceId = coreState.value.selectedDeviceId
-            ?: coreState.value.connectionStatus.activeDeviceId
-            ?: run {
-                postBanner("Connect your Mac first.")
-                return
-            }
+    fun syncClipboardAuto(context: Context) {
+        if (!coreState.value.autoSyncClipboard) return
+        if (coreState.value.selectedDeviceId == null && coreState.value.connectionStatus.activeDeviceId == null) return
         viewModelScope.launch {
-            repository.sendClipboard(deviceId, trimmed)
-                .onSuccess { postBanner("Clipboard sent") }
-                .onFailure { postBanner(it.message ?: "Couldn't send clipboard.") }
+            ClipboardSyncHelper.readAndSyncLocalClipboard(
+                context = context,
+                repository = repository,
+                respectAutoSyncToggle = true,
+            )
+        }
+    }
+
+    fun syncClipboardNow(context: Context) {
+        val macName = selectedMacName()
+        viewModelScope.launch {
+            when (
+                val result = ClipboardSyncHelper.readAndSyncLocalClipboard(
+                    context = context,
+                    repository = repository,
+                    respectAutoSyncToggle = false,
+                )
+            ) {
+                ClipboardSyncResult.Sent -> postBanner("Clipboard synced")
+                ClipboardSyncResult.PendingOffline -> postBanner("Will sync when $macName reconnects")
+                ClipboardSyncResult.Unchanged -> postBanner("Clipboard already synced")
+                ClipboardSyncResult.Empty -> postBanner("Your clipboard is empty.")
+                ClipboardSyncResult.NoDevice -> postBanner("Connect to your Mac first.")
+                is ClipboardSyncResult.Blocked -> postBanner("Sensitive clipboard blocked (${result.reason})")
+                is ClipboardSyncResult.Failed -> postBanner(result.message)
+            }
         }
     }
 
@@ -191,7 +247,7 @@ class MainViewModel(
         viewModelScope.launch {
             repository.revokeDevice(deviceId)
                 .onSuccess { postBanner("Disconnected from Mac") }
-                .onFailure { postBanner("Couldn't disconnect: ${it.message}") }
+                .onFailure { postBanner("Couldn't disconnect: ${errMessage(it)}") }
         }
     }
 
@@ -201,9 +257,19 @@ class MainViewModel(
         }
     }
 
+    fun cancelTransfer(transferId: String) {
+        viewModelScope.launch {
+            if (repository.cancelTransfer(transferId)) {
+                postBanner("Transfer cancelled")
+            }
+        }
+    }
+
     fun sendSingleFile(uri: Uri) {
-        val deviceId = coreState.value.selectedDeviceId ?: run {
-            postBanner("Connect your Mac first.")
+        val state = coreState.value
+        val deviceId = state.selectedDeviceId
+        if (deviceId == null || state.connectionStatus.state != FfiConnectionState.CONNECTED) {
+            postBanner("Connect to your Mac first.")
             return
         }
         viewModelScope.launch {
@@ -213,7 +279,7 @@ class MainViewModel(
                     postBanner("Sent ${receipt.fileName}")
                 }
                 .onFailure { err ->
-                    postBanner("Couldn't send file: ${err.message}")
+                    postBanner(errMessage(err))
                 }
             _actionState.update { it.copy(isTransferBusy = false, transferStatusMessage = null) }
         }
@@ -221,8 +287,10 @@ class MainViewModel(
 
     fun sendPhotoBatch(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        val deviceId = coreState.value.selectedDeviceId ?: run {
-            postBanner("Connect your Mac first.")
+        val state = coreState.value
+        val deviceId = state.selectedDeviceId
+        if (deviceId == null || state.connectionStatus.state != FfiConnectionState.CONNECTED) {
+            postBanner("Connect to your Mac first.")
             return
         }
         viewModelScope.launch {
@@ -244,14 +312,24 @@ class MainViewModel(
                     )
                 }
                 .onFailure { err ->
-                    postBanner("Couldn't send photos: ${err.message}")
+                    postBanner(errMessage(err))
                 }
             _actionState.update { it.copy(isTransferBusy = false, transferStatusMessage = null) }
         }
     }
 
+    /**
+     * Guarded wake recovery (P-A6): never triggers redundant `network_change` / `routes.json`
+     * writes when already CONNECTED or within a 30s cooldown window (e.g., returning from a
+     * file picker or switching apps briefly).
+     */
     fun notifyWake() {
-        if (!coreState.value.isSyncEnabled) return
+        val state = coreState.value
+        if (!state.isSyncEnabled) return
+        if (state.connectionStatus.state == FfiConnectionState.CONNECTED) return
+        val now = SystemClock.elapsedRealtime()
+        if (lastWakeElapsedMs > 0L && now - lastWakeElapsedMs < WAKE_COOLDOWN_MS) return
+        lastWakeElapsedMs = now
         viewModelScope.launch {
             repository.notifySystemWake()
         }
@@ -261,6 +339,20 @@ class MainViewModel(
         _actionState.update { it.copy(bannerMessage = null) }
         repository.clearError()
     }
+
+    private fun selectedMacName(): String {
+        val state = coreState.value
+        return state.pairedDevices.firstOrNull { it.deviceId == state.selectedDeviceId }?.deviceName
+            ?: state.pairedDevices.firstOrNull()?.deviceName
+            ?: "your Mac"
+    }
+
+    private fun errMessage(err: Throwable): String =
+        if (err is uniffi.brimdrop_ffi.FfiException.NotConnected) {
+            "Connect to your Mac first."
+        } else {
+            err.message ?: "Transfer failed."
+        }
 
     private fun postBanner(message: String) {
         _actionState.update { it.copy(bannerMessage = message) }

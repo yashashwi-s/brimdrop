@@ -1,20 +1,30 @@
 package com.brimdrop.android.bridge
 
 import android.content.Context
-import com.brimdrop.android.service.ClipboardPrivacyGuard
-import com.brimdrop.android.service.OtpFilter
-import com.brimdrop.android.service.PhoneActionsExecutor
 import com.brimdrop.android.service.BrimdropForegroundService
 import com.brimdrop.android.service.BrimdropNotificationListener
+import com.brimdrop.android.service.ClipboardPrivacyGuard
+import com.brimdrop.android.service.ClipboardSyncHelper
+import com.brimdrop.android.service.OtpFilter
+import com.brimdrop.android.service.PhoneActionsExecutor
 import com.brimdrop.android.transfer.RecentMediaScanner
+import com.brimdrop.android.transfer.ReceivedFileExporter
+import com.brimdrop.android.util.OemBatteryAdvisor
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -23,6 +33,8 @@ import uniffi.brimdrop_ffi.BatchTransferReceipt
 import uniffi.brimdrop_ffi.ConnectionStatus
 import uniffi.brimdrop_ffi.CoreEvent
 import uniffi.brimdrop_ffi.DeviceTelemetryRecord
+import uniffi.brimdrop_ffi.FfiClipboardState
+import uniffi.brimdrop_ffi.FfiClipboardSyncOutcome
 import uniffi.brimdrop_ffi.FfiConnectionState
 import uniffi.brimdrop_ffi.FfiEventKind
 import uniffi.brimdrop_ffi.FfiException
@@ -46,7 +58,38 @@ data class TransferHistoryItem(
     val verified: Boolean,
     val timestampUnix: Long,
     val isInbound: Boolean = false,
+    val exportedUri: String? = null,
+    val savedPath: String? = null,
 )
+
+data class IncomingFileOfferItem(
+    val transferId: String,
+    val deviceId: String?,
+    val fileName: String,
+    val fileSize: Long,
+    val expiresAtMs: Long,
+)
+
+data class ActiveTransferProgress(
+    val id: String,
+    val fileName: String,
+    val isInbound: Boolean,
+    val isPreparing: Boolean = false,
+    val bytesTransferred: Long = 0L,
+    val totalBytes: Long = 0L,
+    val throughputMbps: Double = 0.0,
+    val prepId: String? = null,
+) {
+    val progress: Float
+        get() = if (totalBytes > 0L) {
+            (bytesTransferred.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+
+    val percent: Int
+        get() = (progress * 100f).toInt().coerceIn(0, 100)
+}
 
 data class CoreUiState(
     val isDemoMode: Boolean = false,
@@ -55,6 +98,9 @@ data class CoreUiState(
     val isRinging: Boolean = false,
     val isTrustedAutoAccept: Boolean = false,
     val notificationMirroringEnabled: Boolean = false,
+    val autoSyncClipboard: Boolean = true,
+    val clipboardState: FfiClipboardState? = null,
+    val pendingFileOffers: List<IncomingFileOfferItem> = emptyList(),
     val connectionStatus: ConnectionStatus = ConnectionStatus(
         state = FfiConnectionState.STOPPED,
         localNodeId = "",
@@ -69,6 +115,7 @@ data class CoreUiState(
     val selectedDeviceId: String? = null,
     val routes: List<RouteRecord> = emptyList(),
     val recentEvents: List<CoreEvent> = emptyList(),
+    val activeTransfers: List<ActiveTransferProgress> = emptyList(),
     val transferHistory: List<TransferHistoryItem> = emptyList(),
     val lastSelftest: LoopbackSelftestReport? = null,
     val lastClipboardText: String? = null,
@@ -82,27 +129,77 @@ data class CoreUiState(
 
 /**
  * Thread-safe bridge coordinating the real UniFFI Rust + iroh engine and built-in Demo Mode.
- * All FFI invocations are serialized through [engineMutex] on [ioDispatcher] so UI composables,
- * [BrimdropForegroundService], and [BrimdropNotificationListener] share consistent state safely.
+ * All FFI invocations are serialized through [engineMutex] on [ioDispatcher] (except blocking
+ * [waitForEvents] and active streaming transfers, which run outside the mutex so UI actions and
+ * cancels stay responsive).
  */
 class CoreRepository(
     private val nativeFactory: () -> BrimdropEngineClient,
     private val demoClient: DemoBrimdropEngineClient = DemoBrimdropEngineClient(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     initialDemoMode: Boolean = false,
+    private val appContext: Context? = null,
 ) {
+    companion object {
+        private const val USER_PREFS_NAME = "brimdrop_user_prefs"
+        private const val KEY_NOTIF_MIRRORING = "notification_mirroring_enabled"
+        private const val MAX_TERMINAL_TRANSFER_IDS = 128
+
+        private val CLIPBOARD_REFRESH_KINDS = setOf(
+            FfiEventKind.CLIPBOARD_RECEIVED,
+            FfiEventKind.CLIPBOARD_SENT,
+            FfiEventKind.PEER_CONNECTED,
+            FfiEventKind.PEER_DISCONNECTED,
+        )
+    }
+
     private val engineMutex = Mutex()
     private val demoModeFlag = AtomicBoolean(initialDemoMode)
+    private val internalScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+
     @Volatile
     private var nativeClient: BrimdropEngineClient? = null
     @Volatile
     private var nativeInitError: String? = null
+    @Volatile
+    private var cachedReceivedFilesDir: String = ""
+    @Volatile
+    private var ringingDeviceId: String? = null
+    @Volatile
+    private var attachedMediaScanner: RecentMediaScanner? = null
 
-    private val _uiState = MutableStateFlow(CoreUiState(isDemoMode = initialDemoMode))
+    private val terminalLock = Any()
+    private val terminalTransferIds = LinkedHashSet<String>()
+    private val offerExpiryJobs = ConcurrentHashMap<String, Job>()
+
+    private val initialNotifMirroring: Boolean = appContext?.let { ctx ->
+        val prefs = ctx.getSharedPreferences(USER_PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.contains(KEY_NOTIF_MIRRORING)) {
+            prefs.getBoolean(KEY_NOTIF_MIRRORING, false)
+        } else {
+            OemBatteryAdvisor.isNotificationListenerEnabled(ctx)
+        }
+    } ?: false
+
+    private val initialAutoSyncClipboard: Boolean = appContext?.let { ctx ->
+        ClipboardSyncHelper.isAutoSyncEnabled(ctx)
+    } ?: true
+
+    private val _uiState = MutableStateFlow(
+        CoreUiState(
+            isDemoMode = initialDemoMode,
+            notificationMirroringEnabled = initialNotifMirroring,
+            autoSyncClipboard = initialAutoSyncClipboard,
+        ),
+    )
     val uiState: StateFlow<CoreUiState> = _uiState.asStateFlow()
 
     val isDemoMode: Boolean
         get() = demoModeFlag.get()
+
+    fun attachRecentMediaScanner(scanner: RecentMediaScanner) {
+        attachedMediaScanner = scanner
+    }
 
     private fun activeClientLocked(): BrimdropEngineClient {
         if (demoModeFlag.get()) {
@@ -120,6 +217,40 @@ class CoreRepository(
             throw t
         }
     }
+
+    private fun recordTerminalId(id: String?) {
+        val clean = id?.takeIf { it.isNotBlank() } ?: return
+        synchronized(terminalLock) {
+            terminalTransferIds.remove(clean)
+            terminalTransferIds.add(clean)
+            while (terminalTransferIds.size > MAX_TERMINAL_TRANSFER_IDS) {
+                val oldest = terminalTransferIds.iterator().next()
+                terminalTransferIds.remove(oldest)
+            }
+        }
+    }
+
+    private fun isTerminalId(id: String?): Boolean {
+        val clean = id?.takeIf { it.isNotBlank() } ?: return false
+        synchronized(terminalLock) {
+            return clean in terminalTransferIds
+        }
+    }
+
+    private fun pairedMacDisplayName(deviceId: String?): String {
+        val state = _uiState.value
+        val match = state.pairedDevices.firstOrNull { it.deviceId == deviceId }
+            ?: state.pairedDevices.firstOrNull { it.deviceId == state.selectedDeviceId }
+            ?: state.pairedDevices.firstOrNull()
+        return match?.deviceName ?: "your Mac"
+    }
+
+    private fun userFriendlyError(err: Throwable, deviceId: String? = null): String =
+        if (err is FfiException.NotConnected) {
+            "Not connected to ${pairedMacDisplayName(deviceId)}"
+        } else {
+            err.message ?: "Something went wrong."
+        }
 
     suspend fun initialize(): Result<Unit> = withContext(ioDispatcher) {
         engineMutex.withLock {
@@ -140,6 +271,7 @@ class CoreRepository(
         engineMutex.withLock {
             runCatching {
                 demoModeFlag.set(enabled)
+                cachedReceivedFilesDir = ""
                 val client = activeClientLocked()
                 if (enabled) {
                     client.start()
@@ -177,10 +309,37 @@ class CoreRepository(
             runCatching {
                 val client = activeClientLocked()
                 client.stop()
-                _uiState.update { it.copy(isSyncEnabled = false, isServiceRunning = false, lastError = null) }
+                _uiState.update {
+                    it.copy(
+                        isSyncEnabled = false,
+                        isServiceRunning = false,
+                        pendingFileOffers = emptyList(),
+                        lastError = null,
+                    )
+                }
                 refreshLocked(client)
             }.onFailure { err ->
                 _uiState.update { it.copy(lastError = err.message) }
+            }
+        }
+    }
+
+    suspend fun enterIdleMode() = withContext(ioDispatcher) {
+        engineMutex.withLock {
+            runCatching {
+                val client = activeClientLocked()
+                client.enterIdleMode()
+                refreshLocked(client)
+            }
+        }
+    }
+
+    suspend fun exitIdleMode() = withContext(ioDispatcher) {
+        engineMutex.withLock {
+            runCatching {
+                val client = activeClientLocked()
+                client.exitIdleMode()
+                refreshLocked(client)
             }
         }
     }
@@ -192,37 +351,63 @@ class CoreRepository(
         }
     }
 
-    suspend fun connectDevice(deviceId: String): Result<RouteRecord> = withContext(ioDispatcher) {
-        engineMutex.withLock {
-            runCatching {
-                val client = activeClientLocked()
-                ensureStartedLocked(client)
-                val route = client.connectDevice(deviceId)
-                _uiState.update { it.copy(selectedDeviceId = deviceId, lastError = null) }
-                refreshLocked(client)
-                route
-            }.onFailure { err ->
-                _uiState.update { it.copy(lastError = err.message) }
+    suspend fun connectDevice(deviceId: String, silentOnFailure: Boolean = false): Result<RouteRecord> =
+        withContext(ioDispatcher) {
+            engineMutex.withLock {
+                runCatching {
+                    val client = activeClientLocked()
+                    ensureStartedLocked(client)
+                    val route = client.connectDevice(deviceId)
+                    _uiState.update { it.copy(selectedDeviceId = deviceId, lastError = null) }
+                    refreshLocked(client)
+                    route
+                }.onFailure { err ->
+                    if (!silentOnFailure) {
+                        _uiState.update { it.copy(lastError = userFriendlyError(err, deviceId)) }
+                    }
+                }
             }
         }
-    }
 
     suspend fun receivedFilesDir(): String = withContext(ioDispatcher) {
+        val cached = cachedReceivedFilesDir
+        if (cached.isNotBlank()) return@withContext cached
         engineMutex.withLock {
-            runCatching { activeClientLocked().receivedFilesDir() }.getOrDefault("")
+            val resolved = runCatching { activeClientLocked().receivedFilesDir() }.getOrDefault("")
+            if (resolved.isNotBlank()) {
+                cachedReceivedFilesDir = resolved
+            }
+            resolved
         }
     }
 
     fun markServiceRunning(running: Boolean) {
-        _uiState.update { it.copy(isServiceRunning = running) }
+        _uiState.update { if (it.isServiceRunning == running) it else it.copy(isServiceRunning = running) }
     }
 
     fun markRinging(ringing: Boolean) {
-        _uiState.update { it.copy(isRinging = ringing) }
+        _uiState.update { if (it.isRinging == ringing) it else it.copy(isRinging = ringing) }
     }
 
     fun setNotificationMirroringEnabled(enabled: Boolean) {
+        appContext?.getSharedPreferences(USER_PREFS_NAME, Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putBoolean(KEY_NOTIF_MIRRORING, enabled)
+            ?.apply()
         _uiState.update { it.copy(notificationMirroringEnabled = enabled) }
+    }
+
+    fun syncNotificationMirroringDefaultFromPermission(context: Context) {
+        val prefs = context.getSharedPreferences(USER_PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs.contains(KEY_NOTIF_MIRRORING) && OemBatteryAdvisor.isNotificationListenerEnabled(context)) {
+            prefs.edit().putBoolean(KEY_NOTIF_MIRRORING, true).apply()
+            _uiState.update { it.copy(notificationMirroringEnabled = true) }
+        }
+    }
+
+    fun setAutoSyncClipboard(enabled: Boolean) {
+        appContext?.let { ClipboardSyncHelper.setAutoSyncEnabled(it, enabled) }
+        _uiState.update { it.copy(autoSyncClipboard = enabled) }
     }
 
     suspend fun setTrustedAutoAccept(deviceId: String, enabled: Boolean): Result<Unit> =
@@ -239,6 +424,21 @@ class CoreRepository(
             }
         }
 
+    suspend fun respondToFileOffer(transferId: String, accept: Boolean): Result<Boolean> =
+        withContext(ioDispatcher) {
+            offerExpiryJobs.remove(transferId)?.cancel()
+            _uiState.update { current ->
+                current.copy(pendingFileOffers = current.pendingFileOffers.filterNot { it.transferId == transferId })
+            }
+            appContext?.let { BrimdropForegroundService.dismissIncomingFileOfferNotification(it, transferId) }
+            engineMutex.withLock {
+                runCatching {
+                    val client = activeClientLocked()
+                    client.respondToFileOffer(transferId, accept)
+                }
+            }
+        }
+
     suspend fun publishRecentMedia(deviceId: String, items: List<RecentMediaRecord>): Result<Int> =
         withContext(ioDispatcher) {
             engineMutex.withLock {
@@ -249,7 +449,9 @@ class CoreRepository(
                     refreshLocked(client)
                     items.size
                 }.onFailure { err ->
-                    _uiState.update { it.copy(lastError = err.message) }
+                    if (err !is FfiException.NotConnected) {
+                        _uiState.update { it.copy(lastError = err.message) }
+                    }
                 }
             }
         }
@@ -262,7 +464,9 @@ class CoreRepository(
                 refreshLocked(client)
                 client.connectionStatus()
             }.onFailure { err ->
-                _uiState.update { it.copy(lastError = err.message) }
+                if (err !is FfiException.NotConnected) {
+                    _uiState.update { it.copy(lastError = err.message) }
+                }
             }
         }
     }
@@ -275,7 +479,9 @@ class CoreRepository(
                 refreshLocked(client)
                 client.connectionStatus()
             }.onFailure { err ->
-                _uiState.update { it.copy(lastError = err.message) }
+                if (err !is FfiException.NotConnected) {
+                    _uiState.update { it.copy(lastError = err.message) }
+                }
             }
         }
     }
@@ -399,10 +605,64 @@ class CoreRepository(
                 val client = activeClientLocked()
                 ensureStartedLocked(client)
                 client.sendClipboard(deviceId, text)
-                _uiState.update { it.copy(lastClipboardText = text, lastError = null) }
+                val clipState = runCatching { client.clipboardState(deviceId) }.getOrNull()
+                _uiState.update {
+                    it.copy(
+                        lastClipboardText = text,
+                        clipboardState = clipState ?: it.clipboardState,
+                        lastError = null,
+                    )
+                }
                 refreshLocked(client)
             }.onFailure { err ->
-                _uiState.update { it.copy(lastError = err.message) }
+                _uiState.update { it.copy(lastError = userFriendlyError(err, deviceId)) }
+            }
+        }
+    }
+
+    suspend fun setLocalClipboard(
+        deviceId: String,
+        text: String,
+        mimeType: String = "text/plain",
+        payloadB64: String? = null,
+        updatedAtMs: Long = System.currentTimeMillis(),
+        clipLabel: String? = null,
+        isSensitiveExtra: Boolean = false,
+    ): Result<FfiClipboardSyncOutcome> = withContext(ioDispatcher) {
+        val guard = ClipboardPrivacyGuard.evaluate(
+            text = text,
+            clipLabel = clipLabel,
+            isSensitiveExtra = isSensitiveExtra,
+        )
+        if (guard.shouldBlock) {
+            return@withContext Result.failure(
+                SecurityException("Sensitive clipboard blocked (${guard.reason})"),
+            )
+        }
+        engineMutex.withLock {
+            runCatching {
+                val client = activeClientLocked()
+                ensureStartedLocked(client)
+                val outcome = client.setLocalClipboard(
+                    deviceId = deviceId,
+                    mimeType = mimeType,
+                    text = text,
+                    payloadB64 = payloadB64,
+                    updatedAtMs = updatedAtMs,
+                )
+                val clipState = runCatching { client.clipboardState(deviceId) }.getOrNull()
+                _uiState.update { current ->
+                    current.copy(
+                        lastClipboardText = if (outcome != FfiClipboardSyncOutcome.UNCHANGED) text else current.lastClipboardText,
+                        clipboardState = clipState ?: current.clipboardState,
+                        lastError = null,
+                    )
+                }
+                outcome
+            }.onFailure { err ->
+                if (err !is FfiException.NotConnected) {
+                    _uiState.update { it.copy(lastError = err.message) }
+                }
             }
         }
     }
@@ -410,7 +670,8 @@ class CoreRepository(
     /**
      * Forwards a non-OTP notification to the target paired Mac.
      * Enforces defense-in-depth OTP filtering BEFORE invoking FFI AND passes `isSensitiveOtp`
-     * into the Rust core policy guard.
+     * into the Rust core policy guard. Uses [notificationId] (`sbn.key`) so Mac Reply & Dismiss
+     * act on the exact Android notification.
      */
     suspend fun forwardNotification(
         deviceId: String,
@@ -419,6 +680,7 @@ class CoreRepository(
         title: String,
         body: String,
         isFlaggedSensitive: Boolean = false,
+        notificationId: String? = null,
     ): Result<Boolean> = withContext(ioDispatcher) {
         val filterDecision = OtpFilter.evaluate(
             packageName = packageName,
@@ -434,94 +696,191 @@ class CoreRepository(
         engineMutex.withLock {
             runCatching {
                 val client = activeClientLocked()
-                client.sendNotification(
-                    deviceId = deviceId,
-                    appName = appName,
-                    title = title,
-                    body = body,
-                    isSensitiveOtp = false,
-                )
-                refreshLocked(client)
+                if (!notificationId.isNullOrBlank()) {
+                    client.sendNotificationWithId(
+                        deviceId = deviceId,
+                        notificationId = notificationId.take(256),
+                        appName = appName,
+                        title = title,
+                        body = body,
+                        isSensitiveOtp = false,
+                    )
+                } else {
+                    client.sendNotification(
+                        deviceId = deviceId,
+                        appName = appName,
+                        title = title,
+                        body = body,
+                        isSensitiveOtp = false,
+                    )
+                }
                 true
             }.recoverCatching { err ->
-                if (err is FfiException.OtpBlocked) {
-                    _uiState.update { it.copy(droppedOtpCount = it.droppedOtpCount + 1) }
-                    false
-                } else {
-                    _uiState.update { it.copy(lastError = err.message) }
-                    throw err
+                when (err) {
+                    is FfiException.OtpBlocked -> {
+                        _uiState.update { it.copy(droppedOtpCount = it.droppedOtpCount + 1) }
+                        false
+                    }
+                    is FfiException.NotConnected -> {
+                        // Background telemetry/notification paths swallow NotConnected quietly (A9).
+                        false
+                    }
+                    else -> {
+                        _uiState.update { it.copy(lastError = err.message) }
+                        throw err
+                    }
                 }
             }
         }
     }
 
-    suspend fun sendFile(deviceId: String, filePath: String): Result<TransferReceipt> =
-        withContext(ioDispatcher) {
-            engineMutex.withLock {
-                runCatching {
-                    val client = activeClientLocked()
-                    ensureStartedLocked(client)
-                    val receipt = client.sendFile(deviceId, filePath)
-                    val historyEntry = TransferHistoryItem(
-                        id = receipt.transferId.ifBlank { UUID.randomUUID().toString() },
-                        label = receipt.fileName,
-                        isBatch = false,
-                        totalFiles = 1,
-                        deliveredFiles = if (receipt.delivered) 1 else 0,
-                        corruptFiles = 0,
-                        totalBytes = receipt.fileSize.toLong(),
-                        sha256Preview = receipt.sha256Hex.take(16),
-                        routeId = receipt.routeId,
-                        verified = receipt.sha256Hex.isNotBlank(),
-                        timestampUnix = System.currentTimeMillis() / 1000L,
-                        isInbound = false,
-                    )
-                    _uiState.update {
-                        it.copy(
-                            transferHistory = listOf(historyEntry) + it.transferHistory.take(49),
-                            lastError = null,
-                        )
-                    }
-                    refreshLocked(client)
-                    receipt
-                }.onFailure { err ->
-                    _uiState.update { it.copy(lastError = err.message) }
-                }
+    fun updateStagingProgress(
+        id: String,
+        fileName: String,
+        bytesCopied: Long,
+        totalBytes: Long,
+    ) {
+        val entry = ActiveTransferProgress(
+            id = id,
+            fileName = fileName,
+            isInbound = false,
+            isPreparing = true,
+            bytesTransferred = bytesCopied,
+            totalBytes = totalBytes,
+            throughputMbps = 0.0,
+        )
+        _uiState.update { current ->
+            val filtered = current.activeTransfers.filterNot { it.id == id }
+            current.copy(activeTransfers = listOf(entry) + filtered)
+        }
+    }
+
+    fun clearStagingProgress(id: String) {
+        _uiState.update { current ->
+            val next = current.activeTransfers.filterNot { it.id == id }
+            if (next.size == current.activeTransfers.size) current else current.copy(activeTransfers = next)
+        }
+    }
+
+    suspend fun cancelTransfer(transferId: String): Boolean = withContext(ioDispatcher) {
+        val client = engineMutex.withLock { runCatching { activeClientLocked() }.getOrNull() }
+            ?: return@withContext false
+        val cancelled = runCatching { client.cancelTransfer(transferId) }.getOrDefault(false)
+        if (cancelled) {
+            recordTerminalId(transferId)
+            _uiState.update { current ->
+                current.copy(activeTransfers = current.activeTransfers.filterNot { it.id == transferId })
             }
         }
+        cancelled
+    }
+
+    suspend fun sendFile(deviceId: String, filePath: String): Result<TransferReceipt> =
+        executeOutboundFileSend(deviceId) { client ->
+            client.sendFile(deviceId, filePath)
+        }
+
+    suspend fun sendFileFd(deviceId: String, fd: Int, displayName: String): Result<TransferReceipt> =
+        executeOutboundFileSend(deviceId) { client ->
+            client.sendFileFd(deviceId, fd, displayName)
+        }
+
+    private suspend fun executeOutboundFileSend(
+        deviceId: String,
+        invokeSend: (BrimdropEngineClient) -> TransferReceipt,
+    ): Result<TransferReceipt> = withContext(ioDispatcher) {
+        val client = engineMutex.withLock {
+            runCatching {
+                val c = activeClientLocked()
+                ensureStartedLocked(c)
+                c
+            }
+        }.getOrElse { err ->
+            val msg = userFriendlyError(err, deviceId)
+            _uiState.update { it.copy(lastError = msg) }
+            return@withContext Result.failure(err)
+        }
+
+        // Stream outside engineMutex so waitForEvents() and cancelTransfer() stay instant.
+        runCatching {
+            val receipt = invokeSend(client)
+            recordTerminalId(receipt.transferId)
+            val historyEntry = TransferHistoryItem(
+                id = receipt.transferId.ifBlank { UUID.randomUUID().toString() },
+                label = receipt.fileName,
+                isBatch = false,
+                totalFiles = 1,
+                deliveredFiles = if (receipt.delivered) 1 else 0,
+                corruptFiles = 0,
+                totalBytes = receipt.fileSize.toLong(),
+                sha256Preview = receipt.sha256Hex.take(16),
+                routeId = receipt.routeId,
+                verified = receipt.sha256Hex.isNotBlank(),
+                timestampUnix = System.currentTimeMillis() / 1000L,
+                isInbound = false,
+            )
+            _uiState.update {
+                it.copy(
+                    activeTransfers = it.activeTransfers.filterNot { active ->
+                        active.id == receipt.transferId || (active.isPreparing && active.fileName == receipt.fileName)
+                    },
+                    transferHistory = listOf(historyEntry) + it.transferHistory.filterNot { h -> h.id == historyEntry.id }.take(49),
+                    lastError = null,
+                )
+            }
+            engineMutex.withLock { runCatching { refreshLocked(client) } }
+            receipt
+        }.onFailure { err ->
+            val msg = userFriendlyError(err, deviceId)
+            _uiState.update {
+                it.copy(
+                    activeTransfers = it.activeTransfers.filterNot { active -> !active.isInbound },
+                    lastError = msg,
+                )
+            }
+        }
+    }
 
     suspend fun sendPhotoBatch(deviceId: String, filePaths: List<String>): Result<BatchTransferReceipt> =
         withContext(ioDispatcher) {
-            engineMutex.withLock {
+            val client = engineMutex.withLock {
                 runCatching {
-                    val client = activeClientLocked()
-                    ensureStartedLocked(client)
-                    val receipt = client.sendPhotoBatch(deviceId, filePaths)
-                    val historyEntry = TransferHistoryItem(
-                        id = receipt.batchId.ifBlank { UUID.randomUUID().toString() },
-                        label = "Photo Batch (${receipt.totalFiles} items)",
-                        isBatch = true,
-                        totalFiles = receipt.totalFiles.toInt(),
-                        deliveredFiles = receipt.deliveredFiles.toInt(),
-                        corruptFiles = receipt.corruptFiles.toInt(),
-                        totalBytes = receipt.totalBytes.toLong(),
-                        sha256Preview = "Per-file SHA-256 verified (${receipt.corruptFiles} corrupt)",
-                        routeId = receipt.routeId,
-                        verified = receipt.corruptFiles == 0u,
-                        timestampUnix = System.currentTimeMillis() / 1000L,
-                        isInbound = false,
-                    )
-                    _uiState.update {
-                        it.copy(
-                            transferHistory = listOf(historyEntry) + it.transferHistory.take(49),
-                            lastError = null,
-                        )
-                    }
-                    refreshLocked(client)
-                    receipt
-                }.onFailure { err ->
-                    _uiState.update { it.copy(lastError = err.message) }
+                    val c = activeClientLocked()
+                    ensureStartedLocked(c)
+                    c
                 }
+            }.getOrElse { err ->
+                val msg = userFriendlyError(err, deviceId)
+                _uiState.update { it.copy(lastError = msg) }
+                return@withContext Result.failure(err)
+            }
+
+            runCatching {
+                val receipt = client.sendPhotoBatch(deviceId, filePaths)
+                val historyEntry = TransferHistoryItem(
+                    id = receipt.batchId.ifBlank { UUID.randomUUID().toString() },
+                    label = "Photo Batch (${receipt.totalFiles} items)",
+                    isBatch = true,
+                    totalFiles = receipt.totalFiles.toInt(),
+                    deliveredFiles = receipt.deliveredFiles.toInt(),
+                    corruptFiles = receipt.corruptFiles.toInt(),
+                    totalBytes = receipt.totalBytes.toLong(),
+                    sha256Preview = "Per-file SHA-256 verified (${receipt.corruptFiles} corrupt)",
+                    routeId = receipt.routeId,
+                    verified = receipt.corruptFiles == 0u,
+                    timestampUnix = System.currentTimeMillis() / 1000L,
+                    isInbound = false,
+                )
+                _uiState.update {
+                    it.copy(
+                        transferHistory = listOf(historyEntry) + it.transferHistory.take(49),
+                        lastError = null,
+                    )
+                }
+                engineMutex.withLock { runCatching { refreshLocked(client) } }
+                receipt
+            }.onFailure { err ->
+                _uiState.update { it.copy(lastError = userFriendlyError(err, deviceId)) }
             }
         }
 
@@ -540,20 +899,61 @@ class CoreRepository(
             }
         }
 
-    suspend fun pollEvents(): List<CoreEvent> = withContext(ioDispatcher) {
-        engineMutex.withLock {
-            runCatching {
-                val client = activeClientLocked()
-                val newEvents = client.pollEvents()
-                refreshLocked(client, preDrainedEvents = newEvents)
-                newEvents
-            }.getOrDefault(emptyList())
+    /**
+     * Blocks in Rust's kernel Condvar until an event arrives or [timeoutMs] elapses (0% CPU idle,
+     * <1ms wakeup). Never holds [engineMutex] while blocked, never calls [refreshLocked] when empty,
+     * and routes all drained events through the single canonical handler.
+     */
+    suspend fun waitForEvents(timeoutMs: Long = 30_000L): List<CoreEvent> = withContext(ioDispatcher) {
+        val client = engineMutex.withLock { runCatching { activeClientLocked() }.getOrNull() }
+            ?: return@withContext emptyList()
+        val newEvents = runCatching { client.waitForEvents(timeoutMs) }.getOrDefault(emptyList())
+        if (newEvents.isEmpty()) {
+            return@withContext emptyList()
         }
+        engineMutex.withLock {
+            runCatching { refreshLocked(client, preDrainedEvents = newEvents) }
+        }
+        appContext?.let { ctx ->
+            handleIncomingMacActionEvents(
+                context = ctx,
+                events = newEvents,
+                recentMediaScanner = attachedMediaScanner,
+            )
+        }
+        newEvents
     }
 
     /**
-     * Dispatches incoming Mac companion actions (inline RemoteInput reply, dismiss, Find My Phone
-     * alarm ring + Stop Ringing notification, safe OpenUrl, media controls, and Media Pull).
+     * Non-blocking event drain (used in tests or immediate flushes). Returns immediately without
+     * touching JNI state refresh when no events are queued, and routes drained events canonically.
+     */
+    suspend fun pollEvents(): List<CoreEvent> = withContext(ioDispatcher) {
+        val newEvents = engineMutex.withLock {
+            runCatching {
+                val client = activeClientLocked()
+                val drained = client.pollEvents()
+                if (drained.isNotEmpty()) {
+                    refreshLocked(client, preDrainedEvents = drained)
+                }
+                drained
+            }.getOrDefault(emptyList())
+        }
+        if (newEvents.isNotEmpty()) {
+            appContext?.let { ctx ->
+                handleIncomingMacActionEvents(
+                    context = ctx,
+                    events = newEvents,
+                    recentMediaScanner = attachedMediaScanner,
+                )
+            }
+        }
+        newEvents
+    }
+
+    /**
+     * Canonical handler for all incoming Mac actions & lifecycle events (Ring, Reply, Dismiss,
+     * OpenUrl, Media, MediaPull, Clipboard write-to-system, IncomingFileOffer, FileReceived export).
      */
     suspend fun handleIncomingMacActionEvents(
         context: Context,
@@ -579,20 +979,32 @@ class CoreRepository(
                     val stop = event.payloadJson?.contains("\"stop\":true") == true
                     val secs = event.body?.removeSuffix("s")?.toIntOrNull() ?: 20
                     if (stop) {
-                        stopRinging(context)
+                        stopRinging(context, reason = "stopped_from_mac")
                     } else {
+                        val targetDevice = event.deviceId
+                            ?: _uiState.value.selectedDeviceId
+                            ?: _uiState.value.connectionStatus.activeDeviceId
+                        ringingDeviceId = targetDevice
                         val started = PhoneActionsExecutor.ringPhone(
                             context = context,
                             durationSecs = secs,
                             stop = false,
-                            onStopped = {
+                            onStopped = { reason ->
                                 markRinging(false)
                                 BrimdropForegroundService.dismissRingAlertNotification(context)
+                                val dev = targetDevice ?: ringingDeviceId
+                                ringingDeviceId = null
+                                reportRingStateAsync(dev, ringing = false, reason = reason)
                             },
                         )
                         if (started) {
                             markRinging(true)
                             BrimdropForegroundService.showRingAlertNotification(context, secs)
+                            reportRingStateAsync(targetDevice, ringing = true, reason = "started")
+                        } else {
+                            markRinging(false)
+                            ringingDeviceId = null
+                            reportRingStateAsync(targetDevice, ringing = false, reason = "error")
                         }
                     }
                 }
@@ -614,29 +1026,131 @@ class CoreRepository(
                         payloadJson = event.payloadJson,
                     )
                     val targetDevice = event.deviceId ?: _uiState.value.selectedDeviceId
-                    if (mediaId != null && targetDevice != null && recentMediaScanner != null) {
-                        recentMediaScanner.handleMediaPullRequest(targetDevice, mediaId)
+                    val scanner = recentMediaScanner ?: attachedMediaScanner
+                    if (mediaId != null && targetDevice != null && scanner != null) {
+                        scanner.handleMediaPullRequest(targetDevice, mediaId)
                     }
+                }
+                FfiEventKind.CLIPBOARD_RECEIVED -> {
+                    val json = event.payloadJson?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
+                    val sha = json?.optString("sha256_hex")?.takeIf { it.isNotBlank() }
+                    ClipboardSyncHelper.applyRemoteClipboard(
+                        context = context,
+                        text = event.body,
+                        sha256Hex = sha,
+                    )
+                }
+                FfiEventKind.INCOMING_FILE_OFFER -> {
+                    handleIncomingFileOfferEvent(context, event)
+                }
+                FfiEventKind.FILE_RECEIVED -> {
+                    handleFileReceivedExport(context, event)
                 }
                 else -> Unit
             }
         }
     }
 
-    fun stopRinging(context: Context) {
-        PhoneActionsExecutor.stopRinging()
+    private fun handleIncomingFileOfferEvent(context: Context, event: CoreEvent) {
+        val json = event.payloadJson?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
+            ?: return
+        val transferId = json.optString("transfer_id").takeIf { it.isNotBlank() } ?: return
+        val fileName = json.optString("file_name").takeIf { it.isNotBlank() }
+            ?: event.title
+            ?: "Incoming file"
+        val fileSize = json.optLong("file_size", 0L).coerceAtLeast(0L)
+        val expiresSecs = json.optLong("expires_in_secs", 60L).coerceIn(5L, 300L)
+        val offer = IncomingFileOfferItem(
+            transferId = transferId,
+            deviceId = event.deviceId ?: _uiState.value.selectedDeviceId,
+            fileName = fileName,
+            fileSize = fileSize,
+            expiresAtMs = System.currentTimeMillis() + expiresSecs * 1000L,
+        )
+        _uiState.update { current ->
+            val filtered = current.pendingFileOffers.filterNot { it.transferId == transferId }
+            current.copy(pendingFileOffers = listOf(offer) + filtered)
+        }
+        BrimdropForegroundService.showIncomingFileOfferNotification(context, offer)
+
+        offerExpiryJobs.remove(transferId)?.cancel()
+        offerExpiryJobs[transferId] = internalScope.launch {
+            delay(expiresSecs * 1000L)
+            offerExpiryJobs.remove(transferId)
+            _uiState.update { current ->
+                current.copy(pendingFileOffers = current.pendingFileOffers.filterNot { it.transferId == transferId })
+            }
+            BrimdropForegroundService.dismissIncomingFileOfferNotification(context, transferId)
+        }
+    }
+
+    private suspend fun handleFileReceivedExport(context: Context, event: CoreEvent) {
+        val fileName = event.title?.takeIf { it.isNotBlank() } ?: return
+        val json = event.payloadJson?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
+        val transferId = json?.optString("transfer_id")?.takeIf { it.isNotBlank() }
+            ?: "rx-${event.eventId}"
+        val savedPath = json?.optString("saved_path")?.takeIf { it.isNotBlank() }
+            ?: event.body?.takeIf { it.isNotBlank() }
+
+        val exported = withContext(ioDispatcher) {
+            ReceivedFileExporter.exportToDownloads(
+                context = context,
+                sourcePath = savedPath,
+                displayName = fileName,
+            )
+        }
+        val uriString = exported?.uriString
+        val fallbackPath = exported?.fallbackPath ?: savedPath
+
+        _uiState.update { current ->
+            val updatedHistory = current.transferHistory.map { item ->
+                if (item.id == transferId) {
+                    item.copy(exportedUri = uriString, savedPath = fallbackPath)
+                } else {
+                    item
+                }
+            }
+            if (updatedHistory == current.transferHistory) current else current.copy(transferHistory = updatedHistory)
+        }
+
+        BrimdropForegroundService.showFileReceivedNotification(
+            context = context,
+            transferId = transferId,
+            fileName = fileName,
+            uriString = uriString,
+            fallbackPath = fallbackPath,
+        )
+    }
+
+    fun stopRinging(context: Context, reason: String = "stopped_on_phone") {
+        PhoneActionsExecutor.stopRinging(reason)
         markRinging(false)
         BrimdropForegroundService.dismissRingAlertNotification(context)
     }
 
+    private fun reportRingStateAsync(deviceId: String?, ringing: Boolean, reason: String) {
+        val target = deviceId ?: return
+        internalScope.launch {
+            engineMutex.withLock {
+                runCatching {
+                    activeClientLocked().reportRingState(target, ringing, reason)
+                }
+            }
+        }
+    }
+
     suspend fun publishPhoneTelemetry(context: Context): Result<DeviceTelemetryRecord?> =
         withContext(ioDispatcher) {
+            val currentState = _uiState.value
+            if (currentState.connectionStatus.state != FfiConnectionState.CONNECTED) {
+                return@withContext Result.success(null)
+            }
+            val deviceId = currentState.selectedDeviceId
+                ?: currentState.connectionStatus.activeDeviceId
+                ?: return@withContext Result.success(null)
             engineMutex.withLock {
                 runCatching {
                     val client = activeClientLocked()
-                    val deviceId = _uiState.value.selectedDeviceId
-                        ?: _uiState.value.connectionStatus.activeDeviceId
-                        ?: return@runCatching null
                     val snap = PhoneActionsExecutor.readTelemetry(context)
                     val record = DeviceTelemetryRecord(
                         batteryPercent = snap.batteryPercent.toUByte(),
@@ -648,6 +1162,8 @@ class CoreRepository(
                     client.updateDeviceTelemetry(deviceId, record)
                     _uiState.update { it.copy(latestTelemetry = record) }
                     record
+                }.recoverCatching { err ->
+                    if (err is FfiException.NotConnected) null else throw err
                 }
             }
         }
@@ -659,30 +1175,40 @@ class CoreRepository(
     }
 
     fun clearError() {
-        _uiState.update { it.copy(lastError = null) }
+        _uiState.update { if (it.lastError == null) it else it.copy(lastError = null) }
     }
 
     suspend fun close() = withContext(ioDispatcher) {
+        offerExpiryJobs.values.forEach { it.cancel() }
+        offerExpiryJobs.clear()
+        internalScope.cancel()
         engineMutex.withLock {
             nativeClient?.close()
             nativeClient = null
         }
     }
 
+    /**
+     * Refreshes repository UI state from the engine WITHOUT draining events (A1: single drain).
+     * Never invokes `listRecentMedia` (P-A2: kills 384 KB/s thumbnail JNI churn), caches static
+     * `receivedFilesDir`, and skips `_uiState` emission when unchanged.
+     */
     private fun refreshLocked(
         client: BrimdropEngineClient,
-        preDrainedEvents: List<CoreEvent>? = null,
+        preDrainedEvents: List<CoreEvent> = emptyList(),
     ) {
+        val current = _uiState.value
         val status = client.connectionStatus()
         val devices = client.listDevices()
-        val currentSelected = _uiState.value.selectedDeviceId
+        val currentSelected = current.selectedDeviceId
         val selectedId = when {
             currentSelected != null && devices.any { it.deviceId == currentSelected } -> currentSelected
             status.activeDeviceId != null && devices.any { it.deviceId == status.activeDeviceId } -> status.activeDeviceId
             else -> devices.firstOrNull()?.deviceId
         }
         val routes = if (selectedId != null) client.listRoutes(selectedId) else emptyList()
-        val drained = preDrainedEvents ?: client.pollEvents()
+        val drained = preDrainedEvents
+
         val trusted = if (selectedId != null) {
             runCatching { client.isTrustedAutoAccept(selectedId) }.getOrDefault(false)
         } else {
@@ -693,12 +1219,23 @@ class CoreRepository(
         } else {
             null
         }
-        val mediaCount = if (selectedId != null) {
-            runCatching { client.listRecentMedia(selectedId).size }.getOrDefault(0)
-        } else {
-            0
+
+        if (cachedReceivedFilesDir.isBlank()) {
+            val dir = runCatching { client.receivedFilesDir() }.getOrDefault("")
+            if (dir.isNotBlank()) cachedReceivedFilesDir = dir
         }
-        val receivedDir = runCatching { client.receivedFilesDir() }.getOrDefault("")
+
+        val refreshedClipboardState = if (selectedId == null) {
+            null
+        } else if (
+            current.clipboardState == null ||
+            current.selectedDeviceId != selectedId ||
+            drained.any { it.kind in CLIPBOARD_REFRESH_KINDS }
+        ) {
+            runCatching { client.clipboardState(selectedId) }.getOrNull()
+        } else {
+            current.clipboardState
+        }
 
         val incomingClipboard = drained
             .lastOrNull { it.kind == FfiEventKind.CLIPBOARD_RECEIVED || it.kind == FfiEventKind.CLIPBOARD_SENT }
@@ -708,31 +1245,133 @@ class CoreRepository(
             .filter { it.kind == FfiEventKind.FILE_RECEIVED }
             .mapNotNull { parseInboundTransferHistory(it) }
 
-        _uiState.update { current ->
-            val mergedEvents = (drained.reversed() + current.recentEvents).take(40)
-            val mergedTransfers = if (inboundTransfers.isEmpty()) {
-                current.transferHistory
-            } else {
-                val existingIds = current.transferHistory.map { it.id }.toSet()
-                val fresh = inboundTransfers.filter { it.id !in existingIds }
-                (fresh + current.transferHistory).take(50)
+        val progressUpdates = drained
+            .filter { it.kind == FfiEventKind.TRANSFER_PROGRESS }
+            .mapNotNull { parseTransferProgressEvent(it) }
+
+        var failedError: String? = null
+        val completedIds = buildSet {
+            inboundTransfers.forEach {
+                add(it.id)
+                recordTerminalId(it.id)
             }
-            current.copy(
-                isDemoMode = demoModeFlag.get(),
-                isTrustedAutoAccept = trusted,
-                connectionStatus = status,
-                pairedDevices = devices,
-                selectedDeviceId = selectedId,
-                routes = routes,
-                recentEvents = mergedEvents,
-                transferHistory = mergedTransfers,
-                lastClipboardText = incomingClipboard ?: current.lastClipboardText,
-                latestTelemetry = telemetry ?: current.latestTelemetry,
-                recentMediaCount = if (mediaCount > 0) mediaCount else current.recentMediaCount,
-                receivedFilesDir = receivedDir.ifBlank { current.receivedFilesDir },
-                nativeUnavailableReason = if (demoModeFlag.get()) null else nativeInitError,
-            )
+            drained.filter {
+                it.kind == FfiEventKind.FILE_SENT ||
+                    it.kind == FfiEventKind.TRANSFER_CANCELLED ||
+                    it.kind == FfiEventKind.TRANSFER_FAILED
+            }.forEach { ev ->
+                val json = ev.payloadJson?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
+                json?.optString("transfer_id")?.takeIf { it.isNotBlank() }?.let {
+                    add(it)
+                    recordTerminalId(it)
+                }
+                json?.optString("prep_id")?.takeIf { it.isNotBlank() }?.let {
+                    add(it)
+                    recordTerminalId(it)
+                }
+                if (ev.kind == FfiEventKind.TRANSFER_FAILED) {
+                    val reason = json?.optString("reason")?.takeIf { it.isNotBlank() }
+                        ?: ev.body?.takeIf { it.isNotBlank() }
+                    if (reason != null) {
+                        failedError = if (reason.contains("declined", ignoreCase = true)) {
+                            reason
+                        } else {
+                            "Transfer failed: $reason"
+                        }
+                    }
+                }
+            }
         }
+
+        val updatedMediaCount = drained
+            .lastOrNull { it.kind == FfiEventKind.RECENT_MEDIA_UPDATED }
+            ?.title
+            ?.substringBefore(' ')
+            ?.toIntOrNull()
+
+        val mergedEvents = if (drained.isEmpty()) {
+            current.recentEvents
+        } else {
+            (drained.reversed() + current.recentEvents).take(40)
+        }
+        val mergedTransfers = if (inboundTransfers.isEmpty()) {
+            current.transferHistory
+        } else {
+            val existingIds = current.transferHistory.map { it.id }.toSet()
+            val fresh = inboundTransfers.filter { it.id !in existingIds }
+            if (fresh.isEmpty()) current.transferHistory else (fresh + current.transferHistory).take(50)
+        }
+
+        val activeMap = LinkedHashMap<String, ActiveTransferProgress>()
+        current.activeTransfers.forEach { item ->
+            if (item.id !in completedIds &&
+                !isTerminalId(item.id) &&
+                (item.prepId == null || (item.prepId !in completedIds && !isTerminalId(item.prepId)))
+            ) {
+                activeMap[item.id] = item
+            }
+        }
+        for (upd in progressUpdates) {
+            if (upd.id in completedIds || isTerminalId(upd.id)) continue
+            if (upd.prepId != null && (upd.prepId in completedIds || isTerminalId(upd.prepId))) continue
+            // Drop preparing placeholder by prep_id (and fallback fileName for local staging rows).
+            if (!upd.isPreparing) {
+                upd.prepId?.let { activeMap.remove(it) }
+                val staleKeys = activeMap.values
+                    .filter { it.isPreparing && (it.id == upd.prepId || it.fileName == upd.fileName) }
+                    .map { it.id }
+                staleKeys.forEach { activeMap.remove(it) }
+            }
+            activeMap[upd.id] = upd
+        }
+
+        val nextActiveTransfers = activeMap.values.toList()
+        val nextState = current.copy(
+            isDemoMode = demoModeFlag.get(),
+            isTrustedAutoAccept = trusted,
+            clipboardState = refreshedClipboardState,
+            connectionStatus = status,
+            pairedDevices = devices,
+            selectedDeviceId = selectedId,
+            routes = routes,
+            recentEvents = mergedEvents,
+            activeTransfers = nextActiveTransfers,
+            transferHistory = mergedTransfers,
+            lastClipboardText = incomingClipboard ?: current.lastClipboardText,
+            latestTelemetry = telemetry ?: current.latestTelemetry,
+            recentMediaCount = updatedMediaCount ?: current.recentMediaCount,
+            receivedFilesDir = cachedReceivedFilesDir.ifBlank { current.receivedFilesDir },
+            nativeUnavailableReason = if (demoModeFlag.get()) null else nativeInitError,
+            lastError = failedError ?: current.lastError,
+        )
+        if (nextState != current) {
+            _uiState.value = nextState
+        }
+    }
+
+    private fun parseTransferProgressEvent(event: CoreEvent): ActiveTransferProgress? {
+        val json = event.payloadJson?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
+            ?: return null
+        val id = json.optString("transfer_id").takeIf { it.isNotBlank() } ?: return null
+        val prepId = json.optString("prep_id").takeIf { it.isNotBlank() }
+        val fileName = json.optString("file_name").takeIf { it.isNotBlank() }
+            ?: event.title
+            ?: "Transfer"
+        val isInbound = json.optString("direction").equals("inbound", ignoreCase = true)
+        val isPreparing = json.optString("phase").equals("preparing", ignoreCase = true)
+        val done = json.optLong("bytes_transferred", 0L).coerceAtLeast(0L)
+        val total = json.optLong("total_bytes", 0L).coerceAtLeast(0L)
+        val mbps = json.optDouble("throughput_mbps", 0.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0
+        return ActiveTransferProgress(
+            id = id,
+            fileName = fileName,
+            isInbound = isInbound,
+            isPreparing = isPreparing,
+            bytesTransferred = done,
+            totalBytes = total,
+            throughputMbps = mbps,
+            prepId = prepId,
+        )
     }
 
     private fun parseInboundTransferHistory(event: CoreEvent): TransferHistoryItem? {
@@ -743,9 +1382,11 @@ class CoreRepository(
         val fileSize = json?.optLong("file_size", 0L) ?: 0L
         val sha = json?.optString("sha256_hex")?.takeIf { it.isNotBlank() }
         val verified = json?.optBoolean("verified", true) ?: true
+        val savedPath = json?.optString("saved_path")?.takeIf { it.isNotBlank() }
+            ?: event.body?.takeIf { it.isNotBlank() }
         return TransferHistoryItem(
             id = transferId,
-            label = "Received: $fileName",
+            label = fileName,
             isBatch = false,
             totalFiles = 1,
             deliveredFiles = 1,
@@ -756,6 +1397,7 @@ class CoreRepository(
             verified = verified,
             timestampUnix = event.timestampUnix.toLong(),
             isInbound = true,
+            savedPath = savedPath,
         )
     }
 }

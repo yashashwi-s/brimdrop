@@ -36,9 +36,11 @@ pub use transfer::{
 pub use transport::{
     load_or_generate_secret_key, ping_connection, record_transport_telemetry,
     recv_batch_over_connection, recv_file_on_stream, recv_file_on_stream_after_tag,
-    recv_file_over_connection, recv_file_striped_over_connection, send_batch_over_connection,
+    recv_file_on_stream_after_tag_with_progress, recv_file_over_connection,
+    recv_file_striped_over_connection, recv_file_striped_with_workers,
+    recv_file_striped_with_workers_and_progress, send_batch_over_connection,
     send_file_over_connection, send_file_striped_over_connection, IrohTransport,
-    TransferRecvOutcome, TransferSendOutcome, TransportConfig, TransportRelayMode,
-    BULK_STREAM_PRIORITY, CONTROL_STREAM_PRIORITY, WIRE_TAG_OFFER, WIRE_TAG_STRIPED_OFFER,
-    WIRE_TAG_STRIPED_WORKER,
+    TransferProgressCallback, TransferRecvOutcome, TransferRecvProgressCallback,
+    TransferSendOutcome, TransportConfig, TransportRelayMode, BULK_STREAM_PRIORITY,
+    CONTROL_STREAM_PRIORITY, WIRE_TAG_OFFER, WIRE_TAG_STRIPED_OFFER, WIRE_TAG_STRIPED_WORKER,
 };

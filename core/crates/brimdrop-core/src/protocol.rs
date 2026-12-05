@@ -139,6 +139,23 @@ pub enum WireFrame {
         echoed_nonce: u64,
         responder_millis: u64,
     },
+    // ---- v1.0.4 append-only extensions (never reorder: postcard discriminants) ----
+    /// Ring status report (phone -> Mac). `reason`: `started` | `stopped_on_phone` |
+    /// `stopped_from_mac` | `timeout` | `error`.
+    RingState {
+        ringing: bool,
+        reason: String,
+    },
+    /// Timestamped clipboard state used for newer-wins reconciliation (supersedes `ClipboardEvent`).
+    ClipboardSync {
+        id: String,
+        mime_type: String,
+        text: Option<String>,
+        payload_b64: Option<String>,
+        sha256_hex: String,
+        updated_at_ms: i64,
+        origin_device_id: String,
+    },
 }
 
 /// Media playback remote control actions.

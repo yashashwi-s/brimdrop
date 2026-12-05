@@ -199,7 +199,9 @@ private struct NotificationRow: View {
             }
 
             Button {
-                try? bridge.dismissNotification(id: item.id)
+                Task {
+                    try? await bridge.dismissNotification(id: item.id)
+                }
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .semibold))
@@ -213,13 +215,14 @@ private struct NotificationRow: View {
     private func sendReply() {
         let trimmed = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        do {
-            try bridge.replyToNotification(id: item.id, text: trimmed)
-            replyText = ""
-            onToggleReply()
-            onShowFeedback("Reply sent")
-        } catch {
-            onShowFeedback((error as? FfiError)?.userFriendlyMessage ?? "Couldn't send reply")
+        Task {
+            do {
+                try await bridge.replyToNotification(id: item.id, text: trimmed)
+                replyText = ""
+                onToggleReply()
+            } catch {
+                onShowFeedback((error as? FfiError)?.userFriendlyMessage ?? "Couldn't send reply")
+            }
         }
     }
 }

@@ -10,9 +10,9 @@ import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 
 /**
- * Periodic 15-minute WorkManager watchdog that detects if an aggressive OEM background killer
- * (Xiaomi HyperOS, ColorOS/OxygenOS, Samsung One UI) stopped [BrimdropForegroundService] and
- * recovers connectivity cleanly.
+ * Periodic 60-minute WorkManager watchdog (15-minute flex window) that detects if an aggressive
+ * OEM background killer stopped [BrimdropForegroundService] and recovers connectivity cleanly
+ * while batching into Android Doze maintenance windows.
  */
 class ServiceWatchdogWorker(
     appContext: Context,
@@ -21,17 +21,20 @@ class ServiceWatchdogWorker(
 
     companion object {
         const val UNIQUE_WORK_NAME = "brimdrop_fgs_watchdog"
-        const val INTERVAL_MINUTES = 15L
+        const val INTERVAL_MINUTES = 60L
+        const val FLEX_INTERVAL_MINUTES = 15L
         private const val TAG = "BrimdropSync"
 
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<ServiceWatchdogWorker>(
                 INTERVAL_MINUTES,
                 TimeUnit.MINUTES,
+                FLEX_INTERVAL_MINUTES,
+                TimeUnit.MINUTES,
             ).build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 UNIQUE_WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 request,
             )
         }

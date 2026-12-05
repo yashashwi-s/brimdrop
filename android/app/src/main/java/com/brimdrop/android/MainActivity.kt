@@ -1,5 +1,7 @@
 package com.brimdrop.android
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -55,10 +57,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private var pendingDeepLinkPairUri by mutableStateOf<String?>(null)
+    private var clipboardManager: ClipboardManager? = null
+    private val clipChangedListener = ClipboardManager.OnPrimaryClipChangedListener {
+        viewModel.syncClipboardAuto(this)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val initialPairUri = extractPairingUri(intent)
         if (initialPairUri != null) {
             // Security invariant: prefill confirmation screen for explicit user tap — never auto-redeem!
@@ -85,9 +92,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        runCatching { clipboardManager?.addPrimaryClipChangedListener(clipChangedListener) }
+    }
+
+    override fun onStop() {
+        runCatching { clipboardManager?.removePrimaryClipChangedListener(clipChangedListener) }
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         viewModel.notifyWake()
+        viewModel.syncClipboardAuto(this)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            viewModel.syncClipboardAuto(this)
+        }
     }
 
     private fun extractPairingUri(intent: Intent?): String? {
@@ -271,9 +296,12 @@ private fun BrimdropAppShell(
                         viewModel.connectSelectedDevice()
                     },
                     onStopRinging = viewModel::stopRinging,
-                    onSendClipboard = viewModel::sendClipboardText,
+                    onSyncClipboardNow = { viewModel.syncClipboardNow(context) },
                     onSendSingleFile = viewModel::sendSingleFile,
                     onSendPhotoBatch = viewModel::sendPhotoBatch,
+                    onCancelTransfer = viewModel::cancelTransfer,
+                    onRespondToFileOffer = viewModel::respondToFileOffer,
+                    onOpenReceivedFile = { item -> viewModel.openReceivedFile(context, item) },
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                     onOpenSetup = { navController.navigate(Routes.SETUP_SETTINGS) },
                 )
@@ -288,6 +316,7 @@ private fun BrimdropAppShell(
                         viewModel.revokeDevice(deviceId)
                     },
                     onToggleNotificationMirroring = viewModel::setNotificationMirroringEnabled,
+                    onToggleAutoSyncClipboard = viewModel::setAutoSyncClipboard,
                     onToggleTrustedAutoAccept = viewModel::toggleTrustedAutoAccept,
                     onSyncRecentPhotos = viewModel::syncRecentPhotosNow,
                     onOpenSetup = { navController.navigate(Routes.SETUP_SETTINGS) },

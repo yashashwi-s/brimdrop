@@ -20,8 +20,22 @@ public final class CoreBridge {
     public private(set) var clipboardHistory: [ClipboardActivityRecord] = []
     public private(set) var telemetryByDevice: [String: DeviceTelemetryRecord] = [:]
     public private(set) var recentMediaByDevice: [String: [RecentMediaRecord]] = [:]
-    public private(set) var isRingingPhone: Bool = false
+    public private(set) var ringState: RingState = .idle
+    public var isRingingPhone: Bool { ringState.isRinging }
     public private(set) var trustedAutoAccept: Bool = true
+    public private(set) var pendingFileOffers: [PendingFileOffer] = []
+    public var autoSyncClipboard: Bool {
+        didSet {
+            userDefaults.set(autoSyncClipboard, forKey: Self.autoSyncClipboardKey)
+            clipboardWatcher.isEnabled = autoSyncClipboard
+            if autoSyncClipboard && isEngineRunning {
+                seedCurrentPasteboardIfNeeded()
+            }
+        }
+    }
+    public private(set) var clipboardState: FfiClipboardState?
+    public private(set) var clipboardStatusText: String?
+    public var isPopoverOpen: Bool = false
     public private(set) var discoveredLanAddrs: [String] = []
     public private(set) var latestSelftestReport: LoopbackSelftestReport?
     public private(set) var isRunningSelftest: Bool = false
@@ -36,12 +50,17 @@ public final class CoreBridge {
 
     // MARK: - Private Engine & Observers
 
+    private static let autoSyncClipboardKey = "brimdrop.autoSyncClipboard"
+    private static let maxTerminalTransferIds = 128
+
     @ObservationIgnored
     private let engine: BrimdropEngine?
     @ObservationIgnored
     private let dataDirPath: String
     @ObservationIgnored
     private let enableSystemObservers: Bool
+    @ObservationIgnored
+    private let userDefaults: UserDefaults
     @ObservationIgnored
     private var pathMonitor: NWPathMonitor?
     @ObservationIgnored
@@ -50,6 +69,16 @@ public final class CoreBridge {
     private var wakeObserver: NSObjectProtocol?
     @ObservationIgnored
     private var pollTask: Task<Void, Never>?
+    @ObservationIgnored
+    private var ringSafetyTimerTask: Task<Void, Never>?
+    @ObservationIgnored
+    private var offerExpiryTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored
+    private var terminalTransferIds: [String] = []
+    @ObservationIgnored
+    private var terminalTransferIdSet: Set<String> = []
+    @ObservationIgnored
+    private var notificationDelegate: FileOfferNotificationDelegate?
     @ObservationIgnored
     private var lastPathSignature: String?
 
@@ -149,7 +178,7 @@ public final class CoreBridge {
         #if DEBUG
         if demoMode.isActive { return demoMode.isRingingPhone }
         #endif
-        return isRingingPhone
+        return ringState.isRinging
     }
 
     public var displayedTrustedAutoAccept: Bool {
@@ -157,6 +186,24 @@ public final class CoreBridge {
         if demoMode.isActive { return demoMode.trustedAutoAccept }
         #endif
         return trustedAutoAccept
+    }
+
+    public var displayedPendingFileOffers: [PendingFileOffer] {
+        #if DEBUG
+        if demoMode.isActive { return [] }
+        #endif
+        return pendingFileOffers
+    }
+
+    public var displayedClipboardState: FfiClipboardState? {
+        #if DEBUG
+        if demoMode.isActive { return nil }
+        #endif
+        return clipboardState
+    }
+
+    private var activePhoneName: String {
+        activeDevice?.deviceName ?? "Phone"
     }
 
     public var displayedDevices: [PairedDeviceRecord] {
@@ -194,16 +241,27 @@ public final class CoreBridge {
         dataDir: String? = nil,
         deviceName: String? = nil,
         pasteboard: PasteboardClient? = nil,
-        enableSystemObservers: Bool = true
+        enableSystemObservers: Bool = true,
+        userDefaults: UserDefaults = .standard
     ) {
         let resolvedDir = dataDir ?? Self.defaultAppSupportDir()
         let resolvedName = deviceName ?? Host.current().localizedName ?? "Mac"
         self.dataDirPath = resolvedDir
         self.enableSystemObservers = enableSystemObservers
+        self.userDefaults = userDefaults
+        let savedAutoSync: Bool
+        if userDefaults.object(forKey: Self.autoSyncClipboardKey) == nil {
+            savedAutoSync = true
+        } else {
+            savedAutoSync = userDefaults.bool(forKey: Self.autoSyncClipboardKey)
+        }
+        self.autoSyncClipboard = savedAutoSync
         #if DEBUG
         self.demoMode = DemoModeService()
         #endif
-        self.clipboardWatcher = ClipboardWatcher(pasteboard: pasteboard)
+        let watcher = ClipboardWatcher(pasteboard: pasteboard)
+        watcher.isEnabled = savedAutoSync
+        self.clipboardWatcher = watcher
 
         do {
             try FileManager.default.createDirectory(
@@ -239,6 +297,10 @@ public final class CoreBridge {
 
     deinit {
         pollTask?.cancel()
+        ringSafetyTimerTask?.cancel()
+        for task in offerExpiryTasks.values {
+            task.cancel()
+        }
         pathMonitor?.cancel()
     }
 
@@ -271,7 +333,11 @@ public final class CoreBridge {
             startWakeObserver()
             startEventPolling()
             clipboardWatcher.start()
+            configureUserNotificationCategories()
             requestNotificationAuthorizationIfInteractive()
+            if autoSyncClipboard {
+                seedCurrentPasteboardIfNeeded()
+            }
         }
     }
 
@@ -390,7 +456,30 @@ public final class CoreBridge {
         if selectedDeviceId == nil || !listedDevices.contains(where: { $0.deviceId == selectedDeviceId }) {
             selectedDeviceId = status.activeDeviceId ?? listedDevices.first?.deviceId
         }
+        if let activeId = activeDevice?.deviceId {
+            trustedAutoAccept = engine.isTrustedAutoAccept(deviceId: activeId)
+            clipboardState = engine.clipboardState(deviceId: activeId)
+        } else {
+            clipboardState = nil
+        }
         discoveredLanAddrs = LocalNetworkDiscovery.discoverLanSocketAddrs(boundSockets: status.boundSockets)
+    }
+
+    private func refreshConnectionStatusOnly() {
+        guard let engine else { return }
+        let status = engine.connectionStatus()
+        if status.state != connectionStatus.state
+            || status.activeDeviceId != connectionStatus.activeDeviceId
+            || status.activeRouteId != connectionStatus.activeRouteId
+            || status.pairedDeviceCount != connectionStatus.pairedDeviceCount
+        {
+            refreshStateFromEngine()
+            return
+        }
+        connectionStatus = status
+        if let activeId = activeDevice?.deviceId {
+            clipboardState = engine.clipboardState(deviceId: activeId)
+        }
     }
 
     public func localNodeId() -> String {
@@ -694,22 +783,188 @@ public final class CoreBridge {
             return
         }
         if let text = clipboardWatcher.currentPasteboardText() {
-            do {
-                try sendClipboard(text: text)
-            } catch {
-                lastErrorMessage = Self.describe(error)
+            #if DEBUG
+            if demoMode.isActive {
+                do {
+                    try sendClipboard(text: text)
+                } catch {
+                    lastErrorMessage = Self.describe(error)
+                }
+                return
+            }
+            #endif
+            Task { @MainActor [weak self] in
+                _ = await self?.syncLocalClipboardToEngine(
+                    mimeType: "text/plain",
+                    text: text,
+                    payloadB64: nil,
+                    rawImageData: nil,
+                    preview: String(text.prefix(120)),
+                    explicit: true
+                )
             }
             return
         }
         if let pngData = clipboardWatcher.currentPasteboardImagePNG() {
-            do {
-                try sendClipboardImage(pngData: pngData)
-            } catch {
-                lastErrorMessage = Self.describe(error)
+            #if DEBUG
+            if demoMode.isActive {
+                do {
+                    try sendClipboardImage(pngData: pngData)
+                } catch {
+                    lastErrorMessage = Self.describe(error)
+                }
+                return
+            }
+            #endif
+            let kb = max(1, pngData.count / 1024)
+            Task { @MainActor [weak self] in
+                _ = await self?.syncLocalClipboardToEngine(
+                    mimeType: "image/png",
+                    text: nil,
+                    payloadB64: pngData.base64EncodedString(),
+                    rawImageData: pngData,
+                    preview: "Image (\(kb) KB)",
+                    explicit: true
+                )
             }
             return
         }
         lastErrorMessage = "Your Mac clipboard is empty."
+    }
+
+    @discardableResult
+    internal func syncLocalClipboardToEngine(
+        mimeType: String,
+        text: String?,
+        payloadB64: String?,
+        rawImageData: Data? = nil,
+        preview: String,
+        explicit: Bool,
+        deviceId: String? = nil
+    ) async -> FfiClipboardSyncOutcome? {
+        guard let engine else {
+            if explicit {
+                lastErrorMessage = "Brimdrop engine not initialized"
+            }
+            return nil
+        }
+        guard let targetId = deviceId ?? activeDevice?.deviceId else {
+            if explicit {
+                lastErrorMessage = "No paired Android device available"
+            }
+            return nil
+        }
+        if let current = activeRoute, !current.permissions.clipboard {
+            if let text {
+                clipboardWatcher.clearLastSentDigest(ifMatchesText: text)
+            } else if let rawImageData {
+                clipboardWatcher.clearLastSentDigest(ifMatchesImage: rawImageData)
+            }
+            if explicit {
+                lastErrorMessage = "Clipboard disabled on \(current.kind.plainName)"
+            }
+            return nil
+        }
+
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        do {
+            let outcome = try await Self.runOffMain {
+                try engine.setLocalClipboard(
+                    deviceId: targetId,
+                    mimeType: mimeType,
+                    text: text,
+                    payloadB64: payloadB64,
+                    updatedAtMs: nowMs
+                )
+            }
+            clipboardState = engine.clipboardState(deviceId: targetId)
+            switch outcome {
+            case .sent:
+                if let text {
+                    clipboardWatcher.markExplicitlySent(text)
+                } else if let rawImageData {
+                    clipboardWatcher.markExplicitlySentImage(rawImageData)
+                }
+                let routeName = activeRoute?.kind.plainName ?? "Connection"
+                clipboardHistory.insert(
+                    ClipboardActivityRecord(
+                        preview: preview,
+                        direction: .outbound,
+                        routeLabel: routeName
+                    ),
+                    at: 0
+                )
+                if clipboardHistory.count > 50 {
+                    clipboardHistory.removeLast(clipboardHistory.count - 50)
+                }
+                clipboardStatusText = "Clipboard synced · just now"
+                if explicit {
+                    lastBannerMessage = "Clipboard synced · just now"
+                }
+                lastErrorMessage = nil
+
+            case .pendingOffline:
+                // Never burn a digest when offline so offline copies stay cleanly retryable
+                // and auto-sync on reconnect via core reconciliation.
+                if let text {
+                    clipboardWatcher.clearLastSentDigest(ifMatchesText: text)
+                } else if let rawImageData {
+                    clipboardWatcher.clearLastSentDigest(ifMatchesImage: rawImageData)
+                }
+                let msg = "Will sync when \(activePhoneName) reconnects"
+                clipboardStatusText = msg
+                if explicit {
+                    lastBannerMessage = msg
+                }
+                lastErrorMessage = nil
+
+            case .unchanged:
+                if explicit {
+                    lastBannerMessage = "Clipboard already in sync"
+                    lastErrorMessage = nil
+                }
+            }
+            return outcome
+        } catch {
+            if let text {
+                clipboardWatcher.clearLastSentDigest(ifMatchesText: text)
+            } else if let rawImageData {
+                clipboardWatcher.clearLastSentDigest(ifMatchesImage: rawImageData)
+            }
+            if explicit {
+                lastErrorMessage = Self.describe(error)
+            }
+            return nil
+        }
+    }
+
+    internal func seedCurrentPasteboardIfNeeded() {
+        guard autoSyncClipboard, !isDemoMode, activeDevice != nil else { return }
+        guard !clipboardWatcher.isCurrentPasteboardSensitive() else { return }
+        if let text = clipboardWatcher.currentPasteboardText() {
+            Task { @MainActor [weak self] in
+                _ = await self?.syncLocalClipboardToEngine(
+                    mimeType: "text/plain",
+                    text: text,
+                    payloadB64: nil,
+                    rawImageData: nil,
+                    preview: String(text.prefix(120)),
+                    explicit: false
+                )
+            }
+        } else if let pngData = clipboardWatcher.currentPasteboardImagePNG() {
+            let kb = max(1, pngData.count / 1024)
+            Task { @MainActor [weak self] in
+                _ = await self?.syncLocalClipboardToEngine(
+                    mimeType: "image/png",
+                    text: nil,
+                    payloadB64: pngData.base64EncodedString(),
+                    rawImageData: pngData,
+                    preview: "Image (\(kb) KB)",
+                    explicit: false
+                )
+            }
+        }
     }
 
     @discardableResult
@@ -766,28 +1021,40 @@ public final class CoreBridge {
             )
         }
 
-        let receipt = try await Self.runOffMain {
-            try engine.sendFile(deviceId: targetId, filePath: path)
+        do {
+            let receipt = try await Self.runOffMain {
+                try engine.sendFile(deviceId: targetId, filePath: path)
+            }
+            markTransferTerminal(receipt.transferId)
+            drainEngineEvents()
+            if !transfers.contains(where: { $0.id == receipt.transferId }) {
+                transfers.insert(
+                    TransferFeedItem(
+                        id: receipt.transferId,
+                        fileName: receipt.fileName,
+                        fileSize: receipt.fileSize,
+                        totalChunks: receipt.totalChunks,
+                        completedChunks: receipt.totalChunks,
+                        sha256Hex: receipt.sha256Hex,
+                        routeId: receipt.routeId,
+                        direction: .outbound,
+                        status: receipt.delivered ? .verified : .queued,
+                        bytesTransferred: receipt.fileSize
+                    ),
+                    at: 0
+                )
+                if transfers.count > 50 {
+                    transfers.removeLast(transfers.count - 50)
+                }
+            }
+            lastBannerMessage = receipt.delivered ? "Sent \(receipt.fileName)" : "Queued \(receipt.fileName)"
+            lastErrorMessage = nil
+            return receipt
+        } catch {
+            drainEngineEvents()
+            lastErrorMessage = Self.describe(error)
+            throw error
         }
-        transfers.removeAll(where: { $0.id == receipt.transferId })
-        transfers.insert(
-            TransferFeedItem(
-                id: receipt.transferId,
-                fileName: receipt.fileName,
-                fileSize: receipt.fileSize,
-                totalChunks: receipt.totalChunks,
-                completedChunks: receipt.totalChunks,
-                sha256Hex: receipt.sha256Hex,
-                routeId: receipt.routeId,
-                direction: .outbound,
-                status: receipt.delivered ? .verified : .queued
-            ),
-            at: 0
-        )
-        drainEngineEvents()
-        lastBannerMessage = "Sent \(receipt.fileName)"
-        lastErrorMessage = nil
-        return receipt
     }
 
     /// Recursively transfers a folder while preserving its relative directory structure.
@@ -942,16 +1209,18 @@ public final class CoreBridge {
     internal func processEngineEvent(_ event: CoreEvent) {
         switch event.kind {
         case .notificationReceived:
+            let meta = Self.parseNotificationReceivedMetadata(from: event.payloadJson)
             let rawTitle = event.title ?? "Android"
             let parts = rawTitle.split(separator: ":", maxSplits: 1).map {
                 $0.trimmingCharacters(in: .whitespaces)
             }
-            let appName = parts.count == 2 ? parts[0] : "Android"
+            let parsedApp = (meta?.appName?.isEmpty == false) ? meta!.appName! : (parts.count == 2 ? parts[0] : "Android")
             let title = parts.count == 2 ? parts[1] : rawTitle
             let body = event.body ?? ""
+            let notifId = (meta?.notificationId?.isEmpty == false) ? meta!.notificationId! : "evt-\(event.eventId)"
             let item = NotificationFeedItem(
-                id: "evt-\(event.eventId)",
-                appName: appName,
+                id: notifId,
+                appName: parsedApp,
                 title: title,
                 body: body,
                 timestamp: Date(timeIntervalSince1970: TimeInterval(event.timestampUnix)),
@@ -959,6 +1228,7 @@ public final class CoreBridge {
                 routeLabel: activeRoute?.kind.displayName,
                 deviceId: event.deviceId
             )
+            notifications.removeAll(where: { $0.id == notifId })
             notifications.insert(item, at: 0)
             if notifications.count > 100 {
                 notifications.removeLast(notifications.count - 100)
@@ -966,6 +1236,12 @@ public final class CoreBridge {
             deliverLocalUserNotification(item)
 
         case .clipboardReceived:
+            guard autoSyncClipboard else {
+                if let engine, let devId = event.deviceId ?? activeDevice?.deviceId {
+                    clipboardState = engine.clipboardState(deviceId: devId)
+                }
+                break
+            }
             let clipMeta = Self.parseClipboardEventMetadata(from: event.payloadJson)
             if clipMeta?.hasBinary == true,
                let engine,
@@ -985,6 +1261,7 @@ public final class CoreBridge {
                         ),
                         at: 0
                     )
+                    clipboardStatusText = "Clipboard synced · just now"
                     lastBannerMessage = "Image copied to Mac clipboard (\(kb) KB)."
                 }
             } else if let text = event.body, !text.isEmpty {
@@ -998,7 +1275,11 @@ public final class CoreBridge {
                         ),
                         at: 0
                     )
+                    clipboardStatusText = "Clipboard synced · just now"
                 }
+            }
+            if let engine, let devId = event.deviceId ?? activeDevice?.deviceId {
+                clipboardState = engine.clipboardState(deviceId: devId)
             }
 
         case .fileReceived:
@@ -1011,6 +1292,9 @@ public final class CoreBridge {
             let isVerified = metadata?.verified ?? true
             let chunkCount = UInt32(max(1, (fileSize + 262_143) / 262_144))
 
+            markTransferTerminal(transferId)
+            removePendingOffer(transferId: transferId)
+
             let transfer = TransferFeedItem(
                 id: transferId,
                 fileName: fileName,
@@ -1022,6 +1306,7 @@ public final class CoreBridge {
                 direction: .inbound,
                 status: isVerified ? .verified : .failed(reason: "SHA-256 verification failed"),
                 savedFilePath: (savedPath?.isEmpty == false) ? savedPath : nil,
+                bytesTransferred: fileSize,
                 timestamp: Date(timeIntervalSince1970: TimeInterval(event.timestampUnix))
             )
             transfers.removeAll(where: { $0.id == transfer.id })
@@ -1040,8 +1325,107 @@ public final class CoreBridge {
                 )
             )
 
+        case .fileSent:
+            let meta = Self.parseFileSentMetadata(from: event.payloadJson)
+            let tid = meta?.transferId ?? "sent-\(event.eventId)"
+            let prepId = meta?.prepId
+            let fileName = meta?.fileName ?? event.title ?? "Sent File"
+            let fileSize = meta?.fileSize ?? 0
+            let sha256Hex = meta?.sha256Hex ?? ""
+            let chunkCount = UInt32(max(1, (fileSize + 262_143) / 262_144))
+
+            markTransferTerminal(tid, prepId)
+            removeMatchingTransferRows(transferId: tid, prepId: prepId)
+
+            let item = TransferFeedItem(
+                id: tid,
+                prepId: prepId,
+                fileName: fileName,
+                fileSize: fileSize,
+                totalChunks: chunkCount,
+                completedChunks: chunkCount,
+                sha256Hex: sha256Hex,
+                routeId: event.routeId ?? activeRoute?.routeId ?? "iroh-direct",
+                direction: .outbound,
+                status: .verified,
+                bytesTransferred: fileSize,
+                timestamp: Date(timeIntervalSince1970: TimeInterval(event.timestampUnix))
+            )
+            transfers.insert(item, at: 0)
+            if transfers.count > 50 {
+                transfers.removeLast(transfers.count - 50)
+            }
+
         case .devicePaired, .deviceRevoked, .routeUpdated, .engineStarted, .engineStopped, .networkChanged, .systemWake:
             refreshStateFromEngine()
+
+        case .peerConnected:
+            let meta = Self.parsePeerLifecycleMetadata(from: event.payloadJson)
+            let devId = meta?.deviceId ?? event.deviceId
+            refreshStateFromEngine()
+            let phoneName = deviceName(for: devId)
+            lastBannerMessage = "Connected to \(phoneName)"
+            lastErrorMessage = nil
+
+        case .peerDisconnected:
+            let meta = Self.parsePeerLifecycleMetadata(from: event.payloadJson)
+            let devId = meta?.deviceId ?? event.deviceId
+            let phoneName = deviceName(for: devId)
+            refreshStateFromEngine()
+            if ringState != .idle {
+                ringSafetyTimerTask?.cancel()
+                ringSafetyTimerTask = nil
+                ringState = .idle
+                lastErrorMessage = "Lost connection to \(phoneName)"
+            } else {
+                lastBannerMessage = "\(phoneName) disconnected"
+            }
+
+        case .ringStateChanged:
+            guard let meta = Self.parseRingStateMetadata(from: event.payloadJson) else { break }
+            let phoneName = deviceName(for: event.deviceId)
+            if meta.ringing {
+                if !ringState.isRinging {
+                    ringState = .ringing(since: Date())
+                    scheduleRingSafetyTimer(durationSecs: 20, phoneName: phoneName)
+                }
+            } else {
+                ringSafetyTimerTask?.cancel()
+                ringSafetyTimerTask = nil
+                ringState = .idle
+                switch meta.reason {
+                case "stopped_on_phone", "stopped_from_mac":
+                    lastBannerMessage = "Stopped ringing on \(phoneName)"
+                    lastErrorMessage = nil
+                case "timeout":
+                    lastBannerMessage = "\(phoneName) stopped ringing (timed out)"
+                    lastErrorMessage = nil
+                case "error":
+                    lastErrorMessage = "Couldn't ring \(phoneName)"
+                default:
+                    lastBannerMessage = "\(phoneName) stopped ringing"
+                    lastErrorMessage = nil
+                }
+            }
+
+        case .incomingFileOffer:
+            guard let meta = Self.parseIncomingFileOfferMetadata(from: event.payloadJson),
+                  let tid = meta.transferId, !tid.isEmpty
+            else { break }
+            let fileName = meta.fileName ?? event.title ?? "Incoming file"
+            let fileSize = meta.fileSize ?? 0
+            let expiresIn = max(UInt64(5), meta.expiresInSecs ?? 60)
+            let offer = PendingFileOffer(
+                transferId: tid,
+                fileName: fileName,
+                fileSize: fileSize,
+                expiresAt: Date().addingTimeInterval(TimeInterval(expiresIn))
+            )
+            pendingFileOffers.removeAll(where: { $0.transferId == tid })
+            pendingFileOffers.insert(offer, at: 0)
+            scheduleOfferExpiry(transferId: tid, expiresInSecs: expiresIn)
+            deliverIncomingFileOfferNotification(offer)
+            lastBannerMessage = "Incoming file: \(fileName)"
 
         case .telemetryUpdated:
             if let engine, let devId = event.deviceId, let t = engine.getDeviceTelemetry(deviceId: devId) {
@@ -1072,49 +1456,254 @@ public final class CoreBridge {
             if let meta = Self.parseTransferProgressMetadata(from: event.payloadJson),
                let tid = meta.transferId
             {
+                if isTransferTerminal(tid) || isTransferTerminal(meta.prepId) {
+                    break
+                }
                 let total = max(UInt64(1), meta.totalBytes ?? 1)
                 let done = min(total, meta.bytesTransferred ?? 0)
                 let pct = Double(done) / Double(total)
+                let direction: TransferDirection = (meta.direction == "inbound") ? .inbound : .outbound
+                let isPreparing = (meta.phase == "preparing")
+                let name = meta.fileName ?? event.title ?? "Transfer"
+                let effectivePrepId = meta.prepId ?? (isPreparing ? tid : nil)
+                let now = Date()
                 let item = TransferFeedItem(
                     id: tid,
-                    fileName: meta.fileName ?? event.title ?? "Transfer",
+                    prepId: effectivePrepId,
+                    fileName: name,
                     fileSize: total,
                     totalChunks: UInt32(max(1, (total + 262_143) / 262_144)),
                     completedChunks: UInt32((done + 262_143) / 262_144),
                     sha256Hex: "",
                     routeId: event.routeId ?? activeRoute?.routeId ?? "iroh-direct",
-                    direction: .outbound,
-                    status: .inProgress(progress: pct)
+                    direction: direction,
+                    status: .inProgress(progress: pct),
+                    bytesTransferred: done,
+                    throughputMbps: meta.throughputMbps ?? 0,
+                    isPreparing: isPreparing,
+                    timestamp: now,
+                    lastUpdatedAt: now
                 )
-                transfers.removeAll(where: { $0.id == tid })
+                removeMatchingTransferRows(
+                    transferId: tid,
+                    prepId: isPreparing ? nil : effectivePrepId
+                )
                 transfers.insert(item, at: 0)
             }
 
         case .transferCancelled:
-            if let meta = Self.parseTransferProgressMetadata(from: event.payloadJson),
+            if let meta = Self.parseTransferCancelledMetadata(from: event.payloadJson),
                let tid = meta.transferId
             {
-                if let idx = transfers.firstIndex(where: { $0.id == tid }) {
+                markTransferTerminal(tid, meta.prepId)
+                let direction: TransferDirection = (meta.direction == "inbound") ? .inbound : .outbound
+                if let idx = matchingTransferIndex(transferId: tid, prepId: meta.prepId) {
                     let old = transfers[idx]
-                    transfers[idx] = TransferFeedItem(
-                        id: old.id,
-                        fileName: old.fileName,
-                        fileSize: old.fileSize,
-                        totalChunks: old.totalChunks,
-                        completedChunks: old.completedChunks,
-                        sha256Hex: old.sha256Hex,
-                        routeId: old.routeId,
-                        direction: old.direction,
-                        status: .interrupted(completedChunks: old.completedChunks, totalChunks: old.totalChunks)
+                    removeMatchingTransferRows(transferId: tid, prepId: meta.prepId)
+                    transfers.insert(
+                        TransferFeedItem(
+                            id: tid,
+                            prepId: meta.prepId ?? old.prepId,
+                            fileName: meta.fileName ?? old.fileName,
+                            fileSize: old.fileSize,
+                            totalChunks: old.totalChunks,
+                            completedChunks: old.completedChunks,
+                            sha256Hex: old.sha256Hex,
+                            routeId: old.routeId,
+                            direction: direction,
+                            status: .interrupted(completedChunks: old.completedChunks, totalChunks: old.totalChunks),
+                            isPreparing: false
+                        ),
+                        at: 0
                     )
                 }
                 lastBannerMessage = "Transfer cancelled"
             }
 
-        case .notificationSent, .notificationReplyReceived, .clipboardSent, .fileSent,
+        case .transferFailed:
+            let meta = Self.parseTransferFailedMetadata(from: event.payloadJson)
+            let tid = meta?.transferId ?? "failed-\(event.eventId)"
+            let prepId = meta?.prepId
+            markTransferTerminal(tid, prepId)
+            removePendingOffer(transferId: tid)
+
+            let existing = matchingTransferIndex(transferId: tid, prepId: prepId).map { transfers[$0] }
+            let fileName = meta?.fileName ?? existing?.fileName ?? event.title ?? "Transfer"
+            let direction: TransferDirection = (meta?.direction == "inbound") ? .inbound : (existing?.direction ?? .outbound)
+            let reasonText: String
+            if meta?.resumable == true {
+                reasonText = "Interrupted"
+            } else if let reason = meta?.reason, !reason.isEmpty {
+                reasonText = reason
+            } else {
+                reasonText = "Transfer failed"
+            }
+            removeMatchingTransferRows(transferId: tid, prepId: prepId)
+            let failedItem = TransferFeedItem(
+                id: tid,
+                prepId: nil,
+                fileName: fileName,
+                fileSize: existing?.fileSize ?? 0,
+                totalChunks: existing?.totalChunks ?? 1,
+                completedChunks: existing?.completedChunks ?? 0,
+                sha256Hex: existing?.sha256Hex ?? "",
+                routeId: event.routeId ?? existing?.routeId ?? activeRoute?.routeId ?? "iroh-direct",
+                direction: direction,
+                status: .failed(reason: reasonText),
+                bytesTransferred: existing?.bytesTransferred ?? 0,
+                isPreparing: false,
+                timestamp: Date(timeIntervalSince1970: TimeInterval(event.timestampUnix))
+            )
+            transfers.insert(failedItem, at: 0)
+            if transfers.count > 50 {
+                transfers.removeLast(transfers.count - 50)
+            }
+            lastErrorMessage = "\(fileName): \(reasonText)"
+
+        case .notificationSent, .notificationReplyReceived, .clipboardSent,
              .batchCompleted, .ringPhoneRequested, .mediaControlRequested, .mediaPullRequested:
             break
         }
+    }
+
+    internal func reapStalledTransfers(now: Date = Date(), timeout: TimeInterval = 30) {
+        for idx in transfers.indices {
+            let item = transfers[idx]
+            guard item.status.isInProgress,
+                  now.timeIntervalSince(item.lastUpdatedAt) >= timeout
+            else { continue }
+            markTransferTerminal(item.id, item.prepId)
+            transfers[idx] = TransferFeedItem(
+                id: item.id,
+                prepId: nil,
+                fileName: item.fileName,
+                fileSize: item.fileSize,
+                totalChunks: item.totalChunks,
+                completedChunks: item.completedChunks,
+                sha256Hex: item.sha256Hex,
+                routeId: item.routeId,
+                direction: item.direction,
+                status: .failed(reason: "Stalled"),
+                savedFilePath: item.savedFilePath,
+                bytesTransferred: item.bytesTransferred,
+                throughputMbps: 0,
+                isPreparing: false,
+                timestamp: item.timestamp,
+                lastUpdatedAt: now
+            )
+        }
+    }
+
+    private func markTransferTerminal(_ ids: String?...) {
+        for maybeId in ids {
+            guard let id = maybeId, !id.isEmpty else { continue }
+            guard !terminalTransferIdSet.contains(id) else { continue }
+            terminalTransferIdSet.insert(id)
+            terminalTransferIds.append(id)
+            if terminalTransferIds.count > Self.maxTerminalTransferIds {
+                let evicted = terminalTransferIds.removeFirst()
+                terminalTransferIdSet.remove(evicted)
+            }
+        }
+    }
+
+    private func isTransferTerminal(_ id: String?) -> Bool {
+        guard let id, !id.isEmpty else { return false }
+        return terminalTransferIdSet.contains(id)
+    }
+
+    private func matchingTransferIndex(transferId: String, prepId: String?) -> Int? {
+        transfers.firstIndex(where: { item in
+            if item.id == transferId { return true }
+            if let prepId, !prepId.isEmpty {
+                return item.id == prepId || item.prepId == prepId
+            }
+            return false
+        })
+    }
+
+    private func removeMatchingTransferRows(transferId: String, prepId: String?) {
+        transfers.removeAll(where: { item in
+            if item.id == transferId { return true }
+            if let prepId, !prepId.isEmpty {
+                return item.id == prepId || item.prepId == prepId
+            }
+            return false
+        })
+    }
+
+    private func deviceName(for deviceId: String?) -> String {
+        if let deviceId, let match = devices.first(where: { $0.deviceId == deviceId }) {
+            return match.deviceName
+        }
+        return activePhoneName
+    }
+
+    private struct NotificationReceivedPayload: Decodable {
+        let notificationId: String?
+        let appName: String?
+
+        enum CodingKeys: String, CodingKey {
+            case notificationId = "notification_id"
+            case appName = "app_name"
+        }
+    }
+
+    private static func parseNotificationReceivedMetadata(from payloadJson: String?) -> NotificationReceivedPayload? {
+        guard let json = payloadJson, let data = json.data(using: .utf8) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(NotificationReceivedPayload.self, from: data)
+    }
+
+    private struct RingStateEventPayload: Decodable {
+        let ringing: Bool
+        let reason: String?
+    }
+
+    private static func parseRingStateMetadata(from payloadJson: String?) -> RingStateEventPayload? {
+        guard let json = payloadJson, let data = json.data(using: .utf8) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(RingStateEventPayload.self, from: data)
+    }
+
+    private struct IncomingFileOfferEventPayload: Decodable {
+        let transferId: String?
+        let fileName: String?
+        let fileSize: UInt64?
+        let expiresInSecs: UInt64?
+
+        enum CodingKeys: String, CodingKey {
+            case transferId = "transfer_id"
+            case fileName = "file_name"
+            case fileSize = "file_size"
+            case expiresInSecs = "expires_in_secs"
+        }
+    }
+
+    private static func parseIncomingFileOfferMetadata(from payloadJson: String?) -> IncomingFileOfferEventPayload? {
+        guard let json = payloadJson, let data = json.data(using: .utf8) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(IncomingFileOfferEventPayload.self, from: data)
+    }
+
+    private struct PeerLifecycleEventPayload: Decodable {
+        let deviceId: String?
+        let routeId: String?
+
+        enum CodingKeys: String, CodingKey {
+            case deviceId = "device_id"
+            case routeId = "route_id"
+        }
+    }
+
+    private static func parsePeerLifecycleMetadata(from payloadJson: String?) -> PeerLifecycleEventPayload? {
+        guard let json = payloadJson, let data = json.data(using: .utf8) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(PeerLifecycleEventPayload.self, from: data)
     }
 
     private struct ReceivedClipboardEventPayload: Decodable {
@@ -1138,7 +1727,10 @@ public final class CoreBridge {
 
     private struct TransferProgressEventPayload: Decodable {
         let transferId: String?
+        let prepId: String?
         let fileName: String?
+        let direction: String?
+        let phase: String?
         let bytesTransferred: UInt64?
         let totalBytes: UInt64?
         let throughputMbps: Double?
@@ -1146,7 +1738,10 @@ public final class CoreBridge {
 
         enum CodingKeys: String, CodingKey {
             case transferId = "transfer_id"
+            case prepId = "prep_id"
             case fileName = "file_name"
+            case direction
+            case phase
             case bytesTransferred = "bytes_transferred"
             case totalBytes = "total_bytes"
             case throughputMbps = "throughput_mbps"
@@ -1159,6 +1754,77 @@ public final class CoreBridge {
             return nil
         }
         return try? JSONDecoder().decode(TransferProgressEventPayload.self, from: data)
+    }
+
+    private struct FileSentEventPayload: Decodable {
+        let transferId: String?
+        let prepId: String?
+        let fileName: String?
+        let fileSize: UInt64?
+        let sha256Hex: String?
+        let direction: String?
+
+        enum CodingKeys: String, CodingKey {
+            case transferId = "transfer_id"
+            case prepId = "prep_id"
+            case fileName = "file_name"
+            case fileSize = "file_size"
+            case sha256Hex = "sha256_hex"
+            case direction
+        }
+    }
+
+    private static func parseFileSentMetadata(from payloadJson: String?) -> FileSentEventPayload? {
+        guard let json = payloadJson, let data = json.data(using: .utf8) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(FileSentEventPayload.self, from: data)
+    }
+
+    private struct TransferCancelledEventPayload: Decodable {
+        let transferId: String?
+        let prepId: String?
+        let fileName: String?
+        let direction: String?
+
+        enum CodingKeys: String, CodingKey {
+            case transferId = "transfer_id"
+            case prepId = "prep_id"
+            case fileName = "file_name"
+            case direction
+        }
+    }
+
+    private static func parseTransferCancelledMetadata(from payloadJson: String?) -> TransferCancelledEventPayload? {
+        guard let json = payloadJson, let data = json.data(using: .utf8) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(TransferCancelledEventPayload.self, from: data)
+    }
+
+    private struct TransferFailedEventPayload: Decodable {
+        let transferId: String?
+        let prepId: String?
+        let fileName: String?
+        let direction: String?
+        let reason: String?
+        let resumable: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case transferId = "transfer_id"
+            case prepId = "prep_id"
+            case fileName = "file_name"
+            case direction
+            case reason
+            case resumable
+        }
+    }
+
+    private static func parseTransferFailedMetadata(from payloadJson: String?) -> TransferFailedEventPayload? {
+        guard let json = payloadJson, let data = json.data(using: .utf8) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(TransferFailedEventPayload.self, from: data)
     }
 
     private struct ReceivedFileEventPayload: Decodable {
@@ -1198,43 +1864,65 @@ public final class CoreBridge {
 
     // MARK: - Killer Companion Actions (Phone Link / Quick Share / KDE Connect parity+)
 
-    public func replyToNotification(id: String, text: String) throws {
+    public func replyToNotification(id: String, text: String) async throws {
         lastErrorMessage = nil
         #if DEBUG
         if demoMode.isActive {
             try demoMode.replyToNotification(id: id, replyText: text)
+            lastBannerMessage = demoMode.lastBannerMessage
             return
         }
         #endif
         guard let engine, let deviceId = activeDevice?.deviceId else {
-            throw FfiError.SessionError(message: "No paired device active")
+            let err = FfiError.SessionError(message: "No paired device active")
+            lastErrorMessage = Self.describe(err)
+            throw err
         }
-        try engine.replyNotification(deviceId: deviceId, notificationId: id, replyText: text)
-        notifications.removeAll(where: { $0.id == id })
-        lastBannerMessage = "Reply sent"
+        do {
+            try await Self.runOffMain {
+                try engine.replyNotification(deviceId: deviceId, notificationId: id, replyText: text)
+            }
+            notifications.removeAll(where: { $0.id == id })
+            lastBannerMessage = "Reply sent"
+        } catch {
+            lastErrorMessage = Self.describe(error)
+            throw error
+        }
     }
 
-    public func dismissNotification(id: String) throws {
+    public func dismissNotification(id: String) async throws {
         lastErrorMessage = nil
         #if DEBUG
         if demoMode.isActive {
             try demoMode.dismissNotification(id: id)
+            lastBannerMessage = demoMode.lastBannerMessage
             return
         }
         #endif
         guard let engine, let deviceId = activeDevice?.deviceId else {
-            throw FfiError.SessionError(message: "No paired device active")
+            let err = FfiError.SessionError(message: "No paired device active")
+            lastErrorMessage = Self.describe(err)
+            throw err
         }
-        try engine.dismissNotification(deviceId: deviceId, notificationId: id)
-        notifications.removeAll(where: { $0.id == id })
+        do {
+            try await Self.runOffMain {
+                try engine.dismissNotification(deviceId: deviceId, notificationId: id)
+            }
+            notifications.removeAll(where: { $0.id == id })
+        } catch {
+            lastErrorMessage = Self.describe(error)
+            throw error
+        }
     }
 
     public func clearAllNotifications() {
         let items = displayedNotifications
-        for item in items {
-            try? dismissNotification(id: item.id)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            for item in items {
+                try? await self.dismissNotification(id: item.id)
+            }
         }
-        notifications.removeAll()
     }
 
     public func ringPhone(durationSecs: UInt32 = 20, stop: Bool = false) {
@@ -1242,6 +1930,7 @@ public final class CoreBridge {
         #if DEBUG
         if demoMode.isActive {
             demoMode.ringPhone(stop: stop)
+            lastBannerMessage = demoMode.lastBannerMessage
             return
         }
         #endif
@@ -1249,28 +1938,76 @@ public final class CoreBridge {
             lastErrorMessage = "Connect an Android phone first."
             return
         }
-        do {
-            try engine.ringPhone(deviceId: deviceId, durationSecs: durationSecs, stop: stop)
-            isRingingPhone = !stop
-            lastBannerMessage = stop ? nil : "Ringing phone…"
-        } catch {
-            lastErrorMessage = Self.describe(error)
+        let phoneName = activePhoneName
+        if stop {
+            ringSafetyTimerTask?.cancel()
+            ringSafetyTimerTask = nil
+            ringState = .stopping
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    try await Self.runOffMain {
+                        try engine.ringPhone(deviceId: deviceId, durationSecs: durationSecs, stop: true)
+                    }
+                    self.ringState = .idle
+                    self.lastBannerMessage = "Stopped ringing on \(phoneName)"
+                } catch FfiError.NotConnected {
+                    self.ringState = .idle
+                    self.lastErrorMessage = "\(phoneName) isn't connected"
+                } catch {
+                    self.ringState = .idle
+                    self.lastErrorMessage = Self.describe(error)
+                }
+            }
+        } else {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    try await Self.runOffMain {
+                        try engine.ringPhone(deviceId: deviceId, durationSecs: durationSecs, stop: false)
+                    }
+                    self.ringState = .ringing(since: Date())
+                    self.lastBannerMessage = "Ringing \(phoneName)…"
+                    self.scheduleRingSafetyTimer(durationSecs: durationSecs, phoneName: phoneName)
+                } catch FfiError.NotConnected {
+                    self.ringState = .idle
+                    self.lastErrorMessage = "\(phoneName) isn't connected"
+                } catch {
+                    self.ringState = .idle
+                    self.lastErrorMessage = Self.describe(error)
+                }
+            }
         }
     }
 
-    public func openUrlOnPhone(_ urlString: String) throws {
+    public func openUrlOnPhone(_ urlString: String) async throws {
         lastErrorMessage = nil
         #if DEBUG
         if demoMode.isActive {
             try demoMode.openUrl(urlString)
+            lastBannerMessage = demoMode.lastBannerMessage
             return
         }
         #endif
         guard let engine, let deviceId = activeDevice?.deviceId else {
-            throw FfiError.SessionError(message: "No paired device active")
+            let err = FfiError.SessionError(message: "No paired device active")
+            lastErrorMessage = Self.describe(err)
+            throw err
         }
-        _ = try engine.openUrl(deviceId: deviceId, url: urlString)
-        lastBannerMessage = "Opened link on phone"
+        let phoneName = activePhoneName
+        do {
+            _ = try await Self.runOffMain {
+                try engine.openUrl(deviceId: deviceId, url: urlString)
+            }
+            lastBannerMessage = "Opened link on \(phoneName)"
+        } catch FfiError.NotConnected {
+            let err = FfiError.NotConnected(message: "\(phoneName) isn't connected")
+            lastErrorMessage = err.userFriendlyMessage
+            throw err
+        } catch {
+            lastErrorMessage = Self.describe(error)
+            throw error
+        }
     }
 
     public func sendMediaControl(_ action: FfiMediaAction) {
@@ -1278,6 +2015,7 @@ public final class CoreBridge {
         #if DEBUG
         if demoMode.isActive {
             demoMode.sendMediaControl(action)
+            lastBannerMessage = demoMode.lastBannerMessage
             return
         }
         #endif
@@ -1285,10 +2023,28 @@ public final class CoreBridge {
             lastErrorMessage = "Connect an Android phone first."
             return
         }
-        do {
-            try engine.sendMediaControl(deviceId: deviceId, action: action)
-        } catch {
-            lastErrorMessage = Self.describe(error)
+        let phoneName = activePhoneName
+        let label: String
+        switch action {
+        case .playPause: label = "Play/Pause sent"
+        case .next: label = "Next track sent"
+        case .previous: label = "Previous track sent"
+        case .volumeUp: label = "Volume up sent"
+        case .volumeDown: label = "Volume down sent"
+        case .mute: label = "Mute sent"
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await Self.runOffMain {
+                    try engine.sendMediaControl(deviceId: deviceId, action: action)
+                }
+                self.lastBannerMessage = label
+            } catch FfiError.NotConnected {
+                self.lastErrorMessage = "\(phoneName) isn't connected"
+            } catch {
+                self.lastErrorMessage = Self.describe(error)
+            }
         }
     }
 
@@ -1297,6 +2053,7 @@ public final class CoreBridge {
         #if DEBUG
         if demoMode.isActive {
             _ = try? demoMode.pullRecentMedia(mediaId: mediaId)
+            lastBannerMessage = demoMode.lastBannerMessage
             return
         }
         #endif
@@ -1304,11 +2061,19 @@ public final class CoreBridge {
             lastErrorMessage = "Connect an Android phone first."
             return
         }
-        do {
-            try engine.requestMediaPull(deviceId: deviceId, mediaId: mediaId)
-            lastBannerMessage = "Downloading photo…"
-        } catch {
-            lastErrorMessage = Self.describe(error)
+        let phoneName = activePhoneName
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await Self.runOffMain {
+                    try engine.requestMediaPull(deviceId: deviceId, mediaId: mediaId)
+                }
+                self.lastBannerMessage = "Downloading photo…"
+            } catch FfiError.NotConnected {
+                self.lastErrorMessage = "\(phoneName) isn't connected"
+            } catch {
+                self.lastErrorMessage = Self.describe(error)
+            }
         }
     }
 
@@ -1316,12 +2081,49 @@ public final class CoreBridge {
         #if DEBUG
         if demoMode.isActive {
             demoMode.setTrustedAutoAccept(enabled)
+            lastBannerMessage = demoMode.lastBannerMessage
             return
         }
         #endif
+        let previous = trustedAutoAccept
         trustedAutoAccept = enabled
-        if let engine, let deviceId = activeDevice?.deviceId {
-            try? engine.setTrustedAutoAccept(deviceId: deviceId, enabled: enabled)
+        lastBannerMessage = enabled
+            ? "Auto-accept files turned on"
+            : "Auto-accept off — you'll be asked for each file"
+        lastErrorMessage = nil
+        guard let engine, let deviceId = activeDevice?.deviceId else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await Self.runOffMain {
+                    try engine.setTrustedAutoAccept(deviceId: deviceId, enabled: enabled)
+                }
+            } catch {
+                self.trustedAutoAccept = previous
+                self.lastErrorMessage = Self.describe(error)
+            }
+        }
+    }
+
+    public func respondToFileOffer(transferId: String, accept: Bool) {
+        let offerName = pendingFileOffers.first(where: { $0.transferId == transferId })?.fileName ?? "file"
+        removePendingOffer(transferId: transferId)
+        if Self.canUseUserNotifications {
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["file-offer-\(transferId)"])
+        }
+        guard let engine else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let resolved = (try? await Self.runOffMain {
+                engine.respondToFileOffer(transferId: transferId, accept: accept)
+            }) ?? false
+            if !resolved {
+                self.lastBannerMessage = "File offer expired"
+            } else if accept {
+                self.lastBannerMessage = "Accepting \(offerName)…"
+            } else {
+                self.lastBannerMessage = "Declined \(offerName)"
+            }
         }
     }
 
@@ -1339,29 +2141,109 @@ public final class CoreBridge {
         lastErrorMessage = nil
     }
 
+    public func clearBannerMessage() {
+        lastBannerMessage = nil
+    }
+
+    public func clearErrorMessage() {
+        lastErrorMessage = nil
+    }
+
     // MARK: - Private Helpers
+
+    private func scheduleRingSafetyTimer(durationSecs: UInt32, phoneName: String) {
+        ringSafetyTimerTask?.cancel()
+        let safetySecs = UInt64(durationSecs) + 5
+        ringSafetyTimerTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(safetySecs))
+            guard !Task.isCancelled, let self, self.ringState.isRinging else { return }
+            self.ringState = .idle
+            self.lastBannerMessage = "\(phoneName) stopped ringing"
+        }
+    }
+
+    private func scheduleOfferExpiry(transferId: String, expiresInSecs: UInt64) {
+        offerExpiryTasks[transferId]?.cancel()
+        offerExpiryTasks[transferId] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(expiresInSecs))
+            guard !Task.isCancelled, let self else { return }
+            if let idx = self.pendingFileOffers.firstIndex(where: { $0.transferId == transferId }) {
+                self.pendingFileOffers[idx].expiredMessage = "Declined (no response)"
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { return }
+                self.pendingFileOffers.removeAll(where: { $0.transferId == transferId })
+            }
+            self.offerExpiryTasks[transferId] = nil
+        }
+    }
+
+    private func removePendingOffer(transferId: String) {
+        offerExpiryTasks[transferId]?.cancel()
+        offerExpiryTasks[transferId] = nil
+        pendingFileOffers.removeAll(where: { $0.transferId == transferId })
+    }
 
     private func configureClipboardCallbacks() {
         clipboardWatcher.canSyncClipboard = { [weak self] in
             guard let self else { return false }
-            return self.activeRoute?.permissions.clipboard ?? false
+            guard self.autoSyncClipboard else { return false }
+            return self.activeRoute?.permissions.clipboard ?? true
         }
         clipboardWatcher.onLocalClipboardChanged = { [weak self] text in
             guard let self else { return }
-            guard self.isDemoMode || self.activeDevice != nil else { return }
-            do {
-                try self.sendClipboard(text: text)
-            } catch {
-                self.lastErrorMessage = Self.describe(error)
+            guard self.autoSyncClipboard else { return }
+            #if DEBUG
+            if self.demoMode.isActive {
+                do {
+                    try self.sendClipboard(text: text)
+                } catch {
+                    self.lastErrorMessage = Self.describe(error)
+                }
+                return
+            }
+            #endif
+            guard self.activeDevice != nil else {
+                self.clipboardWatcher.clearLastSentDigest(ifMatchesText: text)
+                return
+            }
+            Task { @MainActor [weak self] in
+                _ = await self?.syncLocalClipboardToEngine(
+                    mimeType: "text/plain",
+                    text: text,
+                    payloadB64: nil,
+                    rawImageData: nil,
+                    preview: String(text.prefix(120)),
+                    explicit: false
+                )
             }
         }
         clipboardWatcher.onLocalClipboardImageChanged = { [weak self] pngData in
             guard let self else { return }
-            guard self.isDemoMode || self.activeDevice != nil else { return }
-            do {
-                try self.sendClipboardImage(pngData: pngData)
-            } catch {
-                self.lastErrorMessage = Self.describe(error)
+            guard self.autoSyncClipboard else { return }
+            #if DEBUG
+            if self.demoMode.isActive {
+                do {
+                    try self.sendClipboardImage(pngData: pngData)
+                } catch {
+                    self.lastErrorMessage = Self.describe(error)
+                }
+                return
+            }
+            #endif
+            guard self.activeDevice != nil else {
+                self.clipboardWatcher.clearLastSentDigest(ifMatchesImage: pngData)
+                return
+            }
+            let kb = max(1, pngData.count / 1024)
+            Task { @MainActor [weak self] in
+                _ = await self?.syncLocalClipboardToEngine(
+                    mimeType: "image/png",
+                    text: nil,
+                    payloadB64: pngData.base64EncodedString(),
+                    rawImageData: pngData,
+                    preview: "Image (\(kb) KB)",
+                    explicit: false
+                )
             }
         }
         clipboardWatcher.onScopeBlocked = { [weak self] reason in
@@ -1375,10 +2257,26 @@ public final class CoreBridge {
     private func startEventPolling() {
         guard pollTask == nil else { return }
         pollTask = Task { [weak self] in
+            var lastStatusRefresh = Date.distantPast
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(500))
+                let hasActiveTransfer = self?.transfers.contains(where: { $0.status.isInProgress }) ?? false
+                let popoverOpen = self?.isPopoverOpen ?? false
+                let sleepMs: Int
+                if hasActiveTransfer {
+                    sleepMs = 200
+                } else if popoverOpen {
+                    sleepMs = 500
+                } else {
+                    sleepMs = 1000
+                }
+                try? await Task.sleep(for: .milliseconds(sleepMs))
                 guard !Task.isCancelled, let self else { break }
                 _ = self.drainEngineEvents()
+                self.reapStalledTransfers()
+                if self.isPopoverOpen && Date().timeIntervalSince(lastStatusRefresh) >= 2.0 {
+                    self.refreshConnectionStatusOnly()
+                    lastStatusRefresh = Date()
+                }
             }
         }
     }
@@ -1414,6 +2312,31 @@ public final class CoreBridge {
         }
     }
 
+    private func configureUserNotificationCategories() {
+        guard Self.canUseUserNotifications else { return }
+        let acceptAction = UNNotificationAction(
+            identifier: FileOfferNotificationDelegate.acceptActionId,
+            title: "Accept",
+            options: []
+        )
+        let declineAction = UNNotificationAction(
+            identifier: FileOfferNotificationDelegate.declineActionId,
+            title: "Decline",
+            options: [.destructive]
+        )
+        let offerCategory = UNNotificationCategory(
+            identifier: FileOfferNotificationDelegate.offerCategoryId,
+            actions: [acceptAction, declineAction],
+            intentIdentifiers: [],
+            options: []
+        )
+        let center = UNUserNotificationCenter.current()
+        center.setNotificationCategories([offerCategory])
+        let delegate = FileOfferNotificationDelegate(bridge: self)
+        notificationDelegate = delegate
+        center.delegate = delegate
+    }
+
     private func requestNotificationAuthorizationIfInteractive() {
         guard Self.canUseUserNotifications else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
@@ -1426,6 +2349,21 @@ public final class CoreBridge {
         content.subtitle = item.title
         content.body = item.body
         let request = UNNotificationRequest(identifier: item.id, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request)
+    }
+
+    private func deliverIncomingFileOfferNotification(_ offer: PendingFileOffer) {
+        guard Self.canUseUserNotifications else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Incoming File from \(activePhoneName)"
+        content.body = "\(offer.fileName) (\(offer.formattedSize))"
+        content.categoryIdentifier = FileOfferNotificationDelegate.offerCategoryId
+        content.userInfo = ["transfer_id": offer.transferId]
+        let request = UNNotificationRequest(
+            identifier: "file-offer-\(offer.transferId)",
+            content: content,
+            trigger: nil
+        )
         UNUserNotificationCenter.current().add(request)
     }
 
@@ -1455,5 +2393,36 @@ public final class CoreBridge {
             return ffiError.userFriendlyMessage
         }
         return error.localizedDescription
+    }
+}
+
+private final class FileOfferNotificationDelegate: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    static let offerCategoryId = "BRIMDROP_INCOMING_FILE_OFFER"
+    static let acceptActionId = "ACCEPT_FILE_OFFER"
+    static let declineActionId = "DECLINE_FILE_OFFER"
+
+    private weak var bridge: CoreBridge?
+
+    init(bridge: CoreBridge) {
+        self.bridge = bridge
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let userInfo = response.notification.request.content.userInfo
+        let transferId = userInfo["transfer_id"] as? String
+        let actionId = response.actionIdentifier
+        if let transferId,
+           actionId == Self.acceptActionId || actionId == Self.declineActionId
+        {
+            let accept = (actionId == Self.acceptActionId)
+            Task { @MainActor [weak bridge] in
+                bridge?.respondToFileOffer(transferId: transferId, accept: accept)
+            }
+        }
+        completionHandler()
     }
 }

@@ -13,7 +13,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.brimdrop_ffi.DeviceTelemetryRecord
+import uniffi.brimdrop_ffi.FfiClipboardSyncOutcome
 import uniffi.brimdrop_ffi.FfiConnectionState
+import uniffi.brimdrop_ffi.FfiEventKind
 import uniffi.brimdrop_ffi.FfiRouteKind
 import uniffi.brimdrop_ffi.RecentMediaRecord
 
@@ -209,5 +211,80 @@ class DemoModeRepositoryTest {
         } finally {
             secretFile.delete()
         }
+    }
+
+    @Test
+    fun singleEventDrainPreservesEventsUntilExplicitPollOrWait() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val demo = DemoBrimdropEngineClient()
+        val repo = CoreRepository(
+            nativeFactory = { demo },
+            demoClient = demo,
+            ioDispatcher = dispatcher,
+            initialDemoMode = true,
+        )
+        // Initialize & connect must NOT drain queued events (A1)
+        assertTrue(repo.initialize().isSuccess)
+        val devId = DemoBrimdropEngineClient.DEMO_MAC_DEVICE_ID
+        assertTrue(repo.connectDevice(devId).isSuccess)
+        assertTrue(repo.setTrustedAutoAccept(devId, false).isSuccess)
+
+        val drained = repo.waitForEvents(timeoutMs = 50L)
+        assertTrue("Queued events must survive refreshLocked until waitForEvents/pollEvents", drained.isNotEmpty())
+        assertTrue(drained.any { it.kind == FfiEventKind.ENGINE_STARTED || it.kind == FfiEventKind.ROUTE_UPDATED })
+
+        // Subsequent poll when empty returns immediately without error
+        assertTrue(repo.pollEvents().isEmpty())
+    }
+
+    @Test
+    fun localClipboardSyncEchoSuppressionOfflinePendingAndIdleMode() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val demo = DemoBrimdropEngineClient()
+        val repo = CoreRepository(
+            nativeFactory = { demo },
+            demoClient = demo,
+            ioDispatcher = dispatcher,
+            initialDemoMode = true,
+        )
+        assertTrue(repo.initialize().isSuccess)
+        val devId = DemoBrimdropEngineClient.DEMO_MAC_DEVICE_ID
+
+        // First set -> SENT
+        val first = repo.setLocalClipboard(devId, "hello brimdrop", updatedAtMs = 1_000L).getOrThrow()
+        assertEquals(FfiClipboardSyncOutcome.SENT, first)
+        assertNotNull(repo.uiState.value.clipboardState)
+        assertEquals("hello brimdrop", repo.uiState.value.clipboardState?.preview)
+
+        // Identical text -> UNCHANGED (no echo)
+        val dup = repo.setLocalClipboard(devId, "hello brimdrop", updatedAtMs = 2_000L).getOrThrow()
+        assertEquals(FfiClipboardSyncOutcome.UNCHANGED, dup)
+
+        // Idle mode drops state to IDLE -> new clipboard returns PENDING_OFFLINE
+        repo.enterIdleMode()
+        assertEquals(FfiConnectionState.IDLE, repo.uiState.value.connectionStatus.state)
+        val offline = repo.setLocalClipboard(devId, "copied while idle", updatedAtMs = 3_000L).getOrThrow()
+        assertEquals(FfiClipboardSyncOutcome.PENDING_OFFLINE, offline)
+        assertFalse(repo.uiState.value.clipboardState?.peerInSync ?: true)
+
+        repo.exitIdleMode()
+        assertTrue(repo.connectDevice(devId).isSuccess)
+        assertEquals(FfiConnectionState.CONNECTED, repo.uiState.value.connectionStatus.state)
+
+        // Notification with real sbn.key ID & zero-copy sendFileFd
+        assertTrue(
+            repo.forwardNotification(
+                deviceId = devId,
+                packageName = "com.slack",
+                appName = "Slack",
+                title = "Ping",
+                body = "Build green",
+                notificationId = "0|com.slack|42|null|10123",
+            ).getOrThrow(),
+        )
+        val fdReceipt = repo.sendFileFd(devId, fd = 99, displayName = "report.pdf").getOrThrow()
+        assertTrue(fdReceipt.delivered)
+        assertEquals("report.pdf", fdReceipt.fileName)
+        assertEquals(60L, com.brimdrop.android.service.ServiceWatchdogWorker.INTERVAL_MINUTES)
     }
 }

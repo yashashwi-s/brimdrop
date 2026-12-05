@@ -135,14 +135,22 @@ final class CoreBridgeIntegrationTests: XCTestCase {
             }
         }
 
-        // Non-OTP notification still succeeds when notifications scope is enabled
-        try bridge.sendNotification(
-            deviceId: paired.deviceId,
-            appName: "Slack",
-            title: "Standup",
-            body: "Starts in 5 minutes",
-            isSensitiveOtp: false
-        )
+        // Non-OTP notification when offline honestly returns NotConnected (scope allowed, no live peer)
+        do {
+            try bridge.sendNotification(
+                deviceId: paired.deviceId,
+                appName: "Slack",
+                title: "Standup",
+                body: "Starts in 5 minutes",
+                isSensitiveOtp: false
+            )
+            XCTFail("Expected offline sendNotification to throw FfiError.NotConnected")
+        } catch let error as FfiError {
+            guard case .NotConnected = error else {
+                XCTFail("Expected FfiError.NotConnected when offline, got \(error)")
+                return
+            }
+        }
 
         // 7. Sensitive OTP notification MUST throw FfiError.OtpBlocked
         do {
@@ -161,16 +169,21 @@ final class CoreBridgeIntegrationTests: XCTestCase {
             }
         }
 
-        // 8. Re-enable files scope -> file transfer prepares cleanly with SHA-256
+        // 8. Re-enable files scope -> offline file transfer honestly returns NotConnected before prepare
         _ = try bridge.setRoutePermissions(
             deviceId: paired.deviceId,
             routeId: currentRoute.routeId,
             perms: FfiRoutePermissions(notifications: true, clipboard: true, files: true)
         )
-        let receipt = try await bridge.sendFile(url: sampleFile, deviceId: paired.deviceId)
-        XCTAssertEqual(receipt.fileName, "sample.txt")
-        XCTAssertEqual(receipt.fileSize, 14)
-        XCTAssertEqual(receipt.sha256Hex.count, 64)
+        do {
+            _ = try await bridge.sendFile(url: sampleFile, deviceId: paired.deviceId)
+            XCTFail("Expected offline sendFile to throw FfiError.NotConnected")
+        } catch let error as FfiError {
+            guard case .NotConnected = error else {
+                XCTFail("Expected FfiError.NotConnected when offline, got \(error)")
+                return
+            }
+        }
 
         // 9. Network change & wake notifications execute cleanly
         await bridge.notifyNetworkChanged()
@@ -391,5 +404,361 @@ final class CoreBridgeIntegrationTests: XCTestCase {
         // Verify live connectDevice re-dial succeeds over loopback QUIC
         let reconnectedRoute = try phoneEngine.connectDevice(deviceId: phonePaired.deviceId)
         XCTAssertEqual(reconnectedRoute.status, .active)
+    }
+
+    func testRingStateBidirectionalEventsAndPeerDisconnectClearsRinging() async throws {
+        let bridge = CoreBridge(
+            dataDir: tempDir.path,
+            deviceName: "Ring Test Mac",
+            enableSystemObservers: false
+        )
+        await bridge.start(localOnly: true)
+        defer { Task { await bridge.stop() } }
+
+        let offer = try bridge.createPairingQR(ttlSecs: 300)
+        let paired = try bridge.redeemPairingURI(offer.uri, deviceName: "Pixel 9")
+
+        // Ringing while disconnected shows clear offline error
+        bridge.ringPhone(durationSecs: 20, stop: false)
+        for _ in 0..<20 {
+            if bridge.lastErrorMessage != nil { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertFalse(bridge.isRingingPhone)
+        XCTAssertEqual(bridge.lastErrorMessage, "Pixel 9 isn't connected")
+
+        // Phone reports started -> Mac enters ringing state
+        let startedEvent = CoreEvent(
+            eventId: 101,
+            timestampUnix: UInt64(Date().timeIntervalSince1970),
+            kind: .ringStateChanged,
+            deviceId: paired.deviceId,
+            routeId: nil,
+            title: nil,
+            body: nil,
+            payloadJson: #"{"ringing":true,"reason":"started"}"#
+        )
+        bridge.processEngineEvent(startedEvent)
+        XCTAssertTrue(bridge.isRingingPhone)
+        XCTAssertTrue(bridge.displayedIsRinging)
+
+        // Phone reports stopped_on_phone -> clears immediately with feedback
+        let stoppedOnPhone = CoreEvent(
+            eventId: 102,
+            timestampUnix: UInt64(Date().timeIntervalSince1970),
+            kind: .ringStateChanged,
+            deviceId: paired.deviceId,
+            routeId: nil,
+            title: nil,
+            body: nil,
+            payloadJson: #"{"ringing":false,"reason":"stopped_on_phone"}"#
+        )
+        bridge.processEngineEvent(stoppedOnPhone)
+        XCTAssertFalse(bridge.isRingingPhone)
+        XCTAssertEqual(bridge.lastBannerMessage, "Stopped ringing on Pixel 9")
+
+        // Timeout reason feedback
+        bridge.processEngineEvent(startedEvent)
+        XCTAssertTrue(bridge.isRingingPhone)
+        let timeoutEvent = CoreEvent(
+            eventId: 103,
+            timestampUnix: UInt64(Date().timeIntervalSince1970),
+            kind: .ringStateChanged,
+            deviceId: paired.deviceId,
+            routeId: nil,
+            title: nil,
+            body: nil,
+            payloadJson: #"{"ringing":false,"reason":"timeout"}"#
+        )
+        bridge.processEngineEvent(timeoutEvent)
+        XCTAssertFalse(bridge.isRingingPhone)
+        XCTAssertEqual(bridge.lastBannerMessage, "Pixel 9 stopped ringing (timed out)")
+
+        // Peer disconnect while ringing clears ringing and sets connection-lost error
+        bridge.processEngineEvent(startedEvent)
+        XCTAssertTrue(bridge.isRingingPhone)
+        let disconnectedEvent = CoreEvent(
+            eventId: 104,
+            timestampUnix: UInt64(Date().timeIntervalSince1970),
+            kind: .peerDisconnected,
+            deviceId: paired.deviceId,
+            routeId: nil,
+            title: nil,
+            body: nil,
+            payloadJson: #"{"device_id":"\#(paired.deviceId)"}"#
+        )
+        bridge.processEngineEvent(disconnectedEvent)
+        XCTAssertFalse(bridge.isRingingPhone)
+        XCTAssertEqual(bridge.lastErrorMessage, "Lost connection to Pixel 9")
+    }
+
+    func testAutoAcceptPersistsAndIncomingFileOfferLifecycle() async throws {
+        let bridge = CoreBridge(
+            dataDir: tempDir.path,
+            deviceName: "AutoAccept Mac",
+            enableSystemObservers: false
+        )
+        await bridge.start(localOnly: true)
+
+        let offer = try bridge.createPairingQR(ttlSecs: 300)
+        let paired = try bridge.redeemPairingURI(offer.uri, deviceName: "Pixel 9")
+        XCTAssertTrue(bridge.displayedTrustedAutoAccept)
+
+        // Turn OFF auto-accept -> sets banner and persists in Rust engine
+        bridge.setTrustedAutoAccept(false)
+        XCTAssertFalse(bridge.displayedTrustedAutoAccept)
+        XCTAssertEqual(bridge.lastBannerMessage, "Auto-accept off — you'll be asked for each file")
+
+        // Wait briefly for off-main FFI persistence to settle
+        try await Task.sleep(for: .milliseconds(100))
+        await bridge.stop()
+
+        // Reload new bridge from same dataDir -> must still be false!
+        let reloaded = CoreBridge(
+            dataDir: tempDir.path,
+            deviceName: "AutoAccept Mac",
+            enableSystemObservers: false
+        )
+        XCTAssertEqual(reloaded.activeDevice?.deviceId, paired.deviceId)
+        XCTAssertFalse(reloaded.displayedTrustedAutoAccept)
+
+        // Incoming file offer event creates pending offer card
+        let offerEvent = CoreEvent(
+            eventId: 201,
+            timestampUnix: UInt64(Date().timeIntervalSince1970),
+            kind: .incomingFileOffer,
+            deviceId: paired.deviceId,
+            routeId: nil,
+            title: "report.pdf",
+            body: nil,
+            payloadJson: #"{"transfer_id":"xfer-offer-1","file_name":"report.pdf","file_size":204800,"expires_in_secs":60}"#
+        )
+        reloaded.processEngineEvent(offerEvent)
+        XCTAssertEqual(reloaded.pendingFileOffers.count, 1)
+        XCTAssertEqual(reloaded.pendingFileOffers.first?.transferId, "xfer-offer-1")
+        XCTAssertEqual(reloaded.pendingFileOffers.first?.fileName, "report.pdf")
+
+        // Responding removes pending offer immediately
+        reloaded.respondToFileOffer(transferId: "xfer-offer-1", accept: false)
+        XCTAssertTrue(reloaded.pendingFileOffers.isEmpty)
+    }
+
+    func testClipboardTogglePersistenceInboundGatingAndOfflinePending() async throws {
+        let suiteName = "com.brimdrop.tests.clip.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let bridge = CoreBridge(
+            dataDir: tempDir.path,
+            deviceName: "Clip Mac",
+            enableSystemObservers: false,
+            userDefaults: defaults
+        )
+        await bridge.start(localOnly: true)
+        defer { Task { await bridge.stop() } }
+
+        // Default autoSyncClipboard is true
+        XCTAssertTrue(bridge.autoSyncClipboard)
+        XCTAssertTrue(bridge.clipboardWatcher.isEnabled)
+
+        let offer = try bridge.createPairingQR(ttlSecs: 300)
+        let paired = try bridge.redeemPairingURI(offer.uri, deviceName: "Pixel 9")
+
+        // Sync while offline returns .pendingOffline, does NOT add history, sets waiting status
+        let outcome = await bridge.syncLocalClipboardToEngine(
+            mimeType: "text/plain",
+            text: "Offline draft note",
+            payloadB64: nil,
+            preview: "Offline draft note",
+            explicit: true,
+            deviceId: paired.deviceId
+        )
+        XCTAssertEqual(outcome, .pendingOffline)
+        XCTAssertTrue(bridge.clipboardHistory.isEmpty)
+        XCTAssertEqual(bridge.lastBannerMessage, "Will sync when Pixel 9 reconnects")
+
+        // Disabling autoSyncClipboard persists to UserDefaults & blocks inbound clipboardReceived
+        bridge.autoSyncClipboard = false
+        XCTAssertFalse(bridge.clipboardWatcher.isEnabled)
+
+        let inboundEvent = CoreEvent(
+            eventId: 301,
+            timestampUnix: UInt64(Date().timeIntervalSince1970),
+            kind: .clipboardReceived,
+            deviceId: paired.deviceId,
+            routeId: nil,
+            title: nil,
+            body: "Should be gated",
+            payloadJson: #"{"id":"c1","mime_type":"text/plain","has_binary":false}"#
+        )
+        bridge.processEngineEvent(inboundEvent)
+        XCTAssertTrue(bridge.clipboardHistory.isEmpty)
+
+        // New bridge with same UserDefaults reads persisted false
+        let secondBridge = CoreBridge(
+            dataDir: tempDir.path,
+            deviceName: "Clip Mac",
+            enableSystemObservers: false,
+            userDefaults: defaults
+        )
+        XCTAssertFalse(secondBridge.autoSyncClipboard)
+        XCTAssertFalse(secondBridge.clipboardWatcher.isEnabled)
+    }
+
+    func testNotificationUsesRealNotificationIdAndKeepsRowOnOfflineError() async throws {
+        let bridge = CoreBridge(
+            dataDir: tempDir.path,
+            deviceName: "Notif Mac",
+            enableSystemObservers: false
+        )
+        await bridge.start(localOnly: true)
+        defer { Task { await bridge.stop() } }
+
+        let offer = try bridge.createPairingQR(ttlSecs: 300)
+        let paired = try bridge.redeemPairingURI(offer.uri, deviceName: "Pixel 9")
+
+        let realId = "0|com.whatsapp|42|null|10234"
+        let notifEvent = CoreEvent(
+            eventId: 401,
+            timestampUnix: UInt64(Date().timeIntervalSince1970),
+            kind: .notificationReceived,
+            deviceId: paired.deviceId,
+            routeId: nil,
+            title: "WhatsApp: Alex",
+            body: "See you at 5!",
+            payloadJson: #"{"notification_id":"\#(realId)","app_name":"WhatsApp"}"#
+        )
+        bridge.processEngineEvent(notifEvent)
+
+        let item = try XCTUnwrap(bridge.notifications.first)
+        XCTAssertEqual(item.id, realId)
+        XCTAssertEqual(item.appName, "WhatsApp")
+
+        // Offline reply must fail with NotConnected and KEEP the notification row
+        do {
+            try await bridge.replyToNotification(id: realId, text: "On my way")
+            XCTFail("Expected offline reply to fail")
+        } catch {
+            XCTAssertNotNil(bridge.lastErrorMessage)
+            XCTAssertEqual(bridge.notifications.count, 1)
+            XCTAssertEqual(bridge.notifications.first?.id, realId)
+        }
+    }
+
+    func testTransferTerminalStatesDropLateProgressClearPrepIdAndReapStalled() async throws {
+        let bridge = CoreBridge(
+            dataDir: tempDir.path,
+            deviceName: "Transfer Mac",
+            enableSystemObservers: false
+        )
+
+        // 1. Two preparing rows with identical fileName must stay distinct by prep_id
+        let prep1 = CoreEvent(
+            eventId: 501,
+            timestampUnix: 1_700_000_000,
+            kind: .transferProgress,
+            deviceId: "peer-1",
+            routeId: "lan",
+            title: "photo.jpg",
+            body: nil,
+            payloadJson: #"{"transfer_id":"prep-1111aaaa","prep_id":"prep-1111aaaa","file_name":"photo.jpg","direction":"outbound","phase":"preparing","bytes_transferred":0,"total_bytes":1000,"throughput_mbps":0,"eta_secs":0}"#
+        )
+        let prep2 = CoreEvent(
+            eventId: 502,
+            timestampUnix: 1_700_000_000,
+            kind: .transferProgress,
+            deviceId: "peer-1",
+            routeId: "lan",
+            title: "photo.jpg",
+            body: nil,
+            payloadJson: #"{"transfer_id":"prep-2222bbbb","prep_id":"prep-2222bbbb","file_name":"photo.jpg","direction":"outbound","phase":"preparing","bytes_transferred":0,"total_bytes":2000,"throughput_mbps":0,"eta_secs":0}"#
+        )
+        bridge.processEngineEvent(prep1)
+        bridge.processEngineEvent(prep2)
+        XCTAssertEqual(bridge.transfers.count, 2)
+
+        // 2. Real transfer progress for prep-1111aaaa replaces ONLY prep-1111aaaa, keeping prep-2222bbbb
+        let prog1 = CoreEvent(
+            eventId: 503,
+            timestampUnix: 1_700_000_001,
+            kind: .transferProgress,
+            deviceId: "peer-1",
+            routeId: "lan",
+            title: "photo.jpg",
+            body: nil,
+            payloadJson: #"{"transfer_id":"xfer-real-1","prep_id":"prep-1111aaaa","file_name":"photo.jpg","direction":"outbound","phase":"transferring","bytes_transferred":500,"total_bytes":1000,"throughput_mbps":12.5,"eta_secs":1}"#
+        )
+        bridge.processEngineEvent(prog1)
+        XCTAssertEqual(bridge.transfers.count, 2)
+        XCTAssertTrue(bridge.transfers.contains(where: { $0.id == "xfer-real-1" }))
+        XCTAssertTrue(bridge.transfers.contains(where: { $0.id == "prep-2222bbbb" }))
+
+        // 3. FileSent transitions xfer-real-1 to .verified and marks it terminal
+        let sent1 = CoreEvent(
+            eventId: 504,
+            timestampUnix: 1_700_000_002,
+            kind: .fileSent,
+            deviceId: "peer-1",
+            routeId: "lan",
+            title: "photo.jpg",
+            body: nil,
+            payloadJson: #"{"transfer_id":"xfer-real-1","prep_id":"prep-1111aaaa","file_name":"photo.jpg","file_size":1000,"sha256_hex":"deadbeef","direction":"outbound"}"#
+        )
+        bridge.processEngineEvent(sent1)
+        XCTAssertEqual(bridge.transfers.first(where: { $0.id == "xfer-real-1" })?.status, .verified)
+
+        // 4. Late TransferProgress for xfer-real-1 MUST be dropped (never resurrects Sending 100%)
+        let lateProg1 = CoreEvent(
+            eventId: 505,
+            timestampUnix: 1_700_000_003,
+            kind: .transferProgress,
+            deviceId: "peer-1",
+            routeId: "lan",
+            title: "photo.jpg",
+            body: nil,
+            payloadJson: #"{"transfer_id":"xfer-real-1","prep_id":"prep-1111aaaa","file_name":"photo.jpg","direction":"outbound","phase":"transferring","bytes_transferred":1000,"total_bytes":1000,"throughput_mbps":15.0,"eta_secs":0}"#
+        )
+        bridge.processEngineEvent(lateProg1)
+        XCTAssertEqual(bridge.transfers.first(where: { $0.id == "xfer-real-1" })?.status, .verified)
+
+        // 5. TransferFailed for prep-2222bbbb clears preparing row and shows Interrupted if resumable
+        let failed2 = CoreEvent(
+            eventId: 506,
+            timestampUnix: 1_700_000_004,
+            kind: .transferFailed,
+            deviceId: "peer-1",
+            routeId: "lan",
+            title: "photo.jpg",
+            body: nil,
+            payloadJson: #"{"transfer_id":"prep-2222bbbb","prep_id":"prep-2222bbbb","file_name":"photo.jpg","direction":"outbound","reason":"connection reset","resumable":true}"#
+        )
+        bridge.processEngineEvent(failed2)
+        let failedRow = try XCTUnwrap(bridge.transfers.first(where: { $0.id == "prep-2222bbbb" }))
+        XCTAssertFalse(failedRow.isPreparing)
+        XCTAssertEqual(failedRow.status, .failed(reason: "Interrupted"))
+
+        // 6. Stalled transfer reaper marks stuck in-progress transfer after 30s
+        let stalledProg = CoreEvent(
+            eventId: 507,
+            timestampUnix: 1_700_000_010,
+            kind: .transferProgress,
+            deviceId: "peer-1",
+            routeId: "lan",
+            title: "video.mp4",
+            body: nil,
+            payloadJson: #"{"transfer_id":"xfer-stall-1","file_name":"video.mp4","direction":"inbound","phase":"transferring","bytes_transferred":100,"total_bytes":10000,"throughput_mbps":1.0,"eta_secs":10}"#
+        )
+        bridge.processEngineEvent(stalledProg)
+        XCTAssertTrue(bridge.transfers.first(where: { $0.id == "xfer-stall-1" })?.status.isInProgress == true)
+
+        bridge.reapStalledTransfers(now: Date().addingTimeInterval(35), timeout: 30)
+        XCTAssertEqual(
+            bridge.transfers.first(where: { $0.id == "xfer-stall-1" })?.status,
+            .failed(reason: "Stalled")
+        )
+
+        // 7. Queued status is never labeled Sent/Done
+        XCTAssertEqual(TransferItemStatus.queued.label, "Queued")
+        XCTAssertFalse(TransferItemStatus.queued.isTerminalSuccess)
     }
 }

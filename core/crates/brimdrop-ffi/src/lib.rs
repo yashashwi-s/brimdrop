@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use iroh::endpoint::Connection;
@@ -21,15 +21,16 @@ use brimdrop_core::route::{
 };
 use brimdrop_core::session::{DeviceRole, DeviceSession, RoutePermissions, ScopeKind, SessionStore};
 use brimdrop_core::transfer::{
-    prepare_batch, prepare_folder, FileSender, DEFAULT_CHUNK_SIZE, LARGE_CHUNK_SIZE,
+    prepare_batch, prepare_folder, FileManifest, FileSender, DEFAULT_CHUNK_SIZE, LARGE_CHUNK_SIZE,
 };
 use brimdrop_core::transport::{
     load_or_generate_secret_key, read_striped_offer_header, read_striped_worker_transfer_id,
-    recv_file_on_stream_after_tag, recv_file_striped_with_workers, recv_file_over_connection,
-    send_batch_over_connection, send_file_over_connection,
-    send_file_over_connection_with_controls, send_file_striped_over_connection_with_controls,
-    IrohTransport, TransferProgressCallback, TransportConfig, CONTROL_STREAM_PRIORITY,
-    WIRE_TAG_OFFER, WIRE_TAG_STRIPED_OFFER, WIRE_TAG_STRIPED_WORKER,
+    recv_file_on_stream_after_tag_with_gate, recv_file_over_connection,
+    recv_file_striped_with_workers_and_progress, send_batch_over_connection,
+    send_file_over_connection, send_file_over_connection_with_controls,
+    send_file_striped_over_connection_with_controls, IrohTransport, TransferProgressCallback,
+    TransferRecvProgressCallback, TransportConfig, CONTROL_STREAM_PRIORITY, WIRE_TAG_OFFER,
+    WIRE_TAG_STRIPED_OFFER, WIRE_TAG_STRIPED_WORKER, write_decline, FileAcceptGate,
 };
 
 uniffi::setup_scaffolding!();
@@ -83,6 +84,9 @@ pub enum FfiError {
     TransportError { message: String },
     #[error("storage error: {message}")]
     StorageError { message: String },
+    /// The device is paired but has no live connection right now. Nothing was sent.
+    #[error("not connected: {message}")]
+    NotConnected { message: String },
 }
 
 impl From<BrimdropError> for FfiError {
@@ -124,6 +128,9 @@ impl From<BrimdropError> for FfiError {
             },
             BrimdropError::Storage(_) | BrimdropError::Io(_) => FfiError::StorageError {
                 message: err.to_string(),
+            },
+            BrimdropError::TransferDeclined(reason) => FfiError::TransferError {
+                message: format!("Declined on phone/Mac ({reason})"),
             },
         }
     }
@@ -230,6 +237,199 @@ pub enum FfiEventKind {
     MediaPullRequested,
     NetworkChanged,
     SystemWake,
+    // ---- v1.0.4 append-only (never reorder) ----
+    /// payload `{"ringing":bool,"reason":str}`
+    RingStateChanged,
+    /// payload `{transfer_id, prep_id?, file_name, direction, reason, resumable}`
+    TransferFailed,
+    /// payload `{transfer_id, file_name, file_size, expires_in_secs}`
+    IncomingFileOffer,
+    /// payload `{device_id, route_id?}`
+    PeerConnected,
+    /// payload `{device_id}`
+    PeerDisconnected,
+}
+
+/// Result of [`BrimdropEngine::set_local_clipboard`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiClipboardSyncOutcome {
+    /// Delivered to the connected peer.
+    Sent,
+    /// Same content as the latest known clip (from either side), or older than it. Nothing sent.
+    Unchanged,
+    /// Stored as latest; it is pushed automatically when the peer reconnects.
+    PendingOffline,
+}
+
+/// Reconciled clipboard state for one paired device (content previews are in-memory only).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiClipboardState {
+    pub mime_type: String,
+    /// At most 120 characters of text, `"[image/png]"` for binary clips, or empty after a restart.
+    pub preview: String,
+    pub sha256_hex: String,
+    pub updated_at_ms: i64,
+    pub origin_is_local: bool,
+    pub peer_in_sync: bool,
+    pub last_synced_at_ms: Option<i64>,
+}
+
+/// Latest reconciled clip per device. Content lives in memory only; `clipboard_meta.json`
+/// persists only hash/timestamp/origin metadata.
+#[derive(Debug, Clone)]
+struct ClipLatest {
+    mime_type: String,
+    text: Option<String>,
+    payload_b64: Option<String>,
+    sha256_hex: String,
+    updated_at_ms: i64,
+    origin_local: bool,
+    origin_device_id: String,
+    peer_has: bool,
+    last_synced_at_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct ClipMeta {
+    sha256_hex: String,
+    updated_at_ms: i64,
+    /// `"local"` or `"remote"`.
+    origin: String,
+    #[serde(default)]
+    origin_device_id: String,
+    #[serde(default)]
+    mime_type: String,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+struct DevicePrefs {
+    #[serde(default)]
+    trusted_auto_accept: HashMap<String, bool>,
+}
+
+const FILE_OFFER_TIMEOUT_SECS: u64 = 60;
+const MAX_NOTIFICATION_ID_BYTES: usize = 256;
+
+fn now_millis_i64() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Content digest shared by both peers for echo prevention (mime + text + base64 payload).
+fn clip_sha256_hex(mime_type: &str, text: Option<&str>, payload_b64: Option<&str>) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(mime_type.as_bytes());
+    if let Some(t) = text {
+        hasher.update(t.as_bytes());
+    }
+    if let Some(b) = payload_b64 {
+        hasher.update(b.as_bytes());
+    }
+    hex::encode(hasher.finalize())
+}
+
+/// Newer `updated_at_ms` wins; on a tie the lexicographically larger origin device id wins.
+fn clip_is_newer(a_ms: i64, a_origin: &str, b_ms: i64, b_origin: &str) -> bool {
+    a_ms > b_ms || (a_ms == b_ms && a_origin > b_origin)
+}
+
+fn validate_clip_input(text: &Option<String>, payload_b64: &Option<String>) -> Result<(), FfiError> {
+    if let Some(ref t) = text {
+        if t.len() > MAX_CLIPBOARD_TEXT_BYTES {
+            return Err(FfiError::InvalidInput {
+                message: format!("clipboard text exceeds {MAX_CLIPBOARD_TEXT_BYTES} bytes"),
+            });
+        }
+    }
+    if let Some(ref b) = payload_b64 {
+        if b.len() > (MAX_CLIPBOARD_IMAGE_BYTES * 4 / 3 + 16) {
+            return Err(FfiError::InvalidInput {
+                message: format!("clipboard binary payload exceeds {MAX_CLIPBOARD_IMAGE_BYTES} bytes"),
+            });
+        }
+    }
+    if text.is_none() && payload_b64.is_none() {
+        return Err(FfiError::InvalidInput {
+            message: "clipboard item requires text or payload_b64".into(),
+        });
+    }
+    Ok(())
+}
+
+fn new_prep_id() -> String {
+    let bytes = brimdrop_core::pairing::generate_random_bytes::<4>()
+        .unwrap_or_else(|_| (now_millis_i64() as u32).to_be_bytes());
+    format!("prep-{}", hex::encode(bytes))
+}
+
+fn write_json_atomically<T: serde::Serialize>(path: &std::path::Path, value: &T) {
+    if let Ok(bytes) = serde_json::to_vec_pretty(value) {
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, bytes).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+}
+
+fn not_connected(device_id: &str) -> FfiError {
+    FfiError::NotConnected {
+        message: format!("device {device_id} is not connected"),
+    }
+}
+
+/// Duplicates a caller-owned descriptor so the caller may close its copy immediately.
+#[cfg(unix)]
+fn dup_caller_fd(fd: i32) -> Result<std::os::fd::OwnedFd, FfiError> {
+    use std::os::fd::BorrowedFd;
+    if fd < 0 {
+        return Err(FfiError::InvalidInput {
+            message: format!("invalid file descriptor {fd}"),
+        });
+    }
+    // SAFETY: the FFI contract requires `fd` to be open for the duration of this call. We only
+    // borrow it long enough to `dup` it into an `OwnedFd` that we close ourselves.
+    let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
+    borrowed
+        .try_clone_to_owned()
+        .map_err(|e| FfiError::InvalidInput {
+            message: format!("cannot duplicate file descriptor {fd}: {e}"),
+        })
+}
+
+/// A path that re-opens the descriptor's file with an independent offset, so the sender's
+/// parallel stripe readers can seek safely (no staging copy needed).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn reopenable_fd_path(fd: &std::os::fd::OwnedFd) -> Result<PathBuf, FfiError> {
+    use std::os::fd::AsRawFd;
+    Ok(PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd())))
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn reopenable_fd_path(fd: &std::os::fd::OwnedFd) -> Result<PathBuf, FfiError> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let mut buf = vec![0u8; libc::PATH_MAX as usize + 1];
+    // SAFETY: F_GETPATH writes at most PATH_MAX bytes plus a NUL into `buf`.
+    let rc = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) };
+    if rc == -1 {
+        return Err(FfiError::InvalidInput {
+            message: format!("cannot resolve file descriptor path: {}", std::io::Error::last_os_error()),
+        });
+    }
+    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(&buf[..len])))
+}
+
+#[cfg(all(
+    unix,
+    not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))
+))]
+fn reopenable_fd_path(_fd: &std::os::fd::OwnedFd) -> Result<PathBuf, FfiError> {
+    Err(FfiError::InvalidInput {
+        message: "send_file_fd is not supported on this platform".into(),
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -508,12 +708,17 @@ struct EngineState {
     active_transfer_progress: HashMap<String, TransferProgressRecord>,
     started_at_unix: u64,
     reconnect_samples_ms: Vec<u64>,
+    clipboard_latest: HashMap<String, ClipLatest>,
+    pending_file_offers: HashMap<String, tokio::sync::oneshot::Sender<bool>>,
+    event_cv: Arc<Condvar>,
+    idle_mode: bool,
 }
 
 #[derive(uniffi::Object)]
 pub struct BrimdropEngine {
     runtime: tokio::runtime::Runtime,
     state: Arc<Mutex<EngineState>>,
+    event_cv: Arc<Condvar>,
     next_event_id: Arc<AtomicU64>,
 }
 
@@ -530,8 +735,54 @@ impl BrimdropEngine {
         payload_json: Option<String>,
     ) {
         let id = counter.fetch_add(1, Ordering::Relaxed) + 1;
+        // Coalesce: a new progress event (or a terminal transfer event) supersedes every queued
+        // TransferProgress for the same transfer_id / prep_id, so slow pollers never replay stale
+        // progress after completion and the queue cannot fill up with progress spam.
+        if matches!(
+            kind,
+            FfiEventKind::TransferProgress
+                | FfiEventKind::FileSent
+                | FfiEventKind::FileReceived
+                | FfiEventKind::TransferFailed
+                | FfiEventKind::TransferCancelled
+        ) {
+            if let Some(v) = payload_json
+                .as_deref()
+                .and_then(|p| serde_json::from_str::<serde_json::Value>(p).ok())
+            {
+                let mut needles = Vec::new();
+                for key in ["transfer_id", "prep_id"] {
+                    if let Some(val) = v.get(key).and_then(|t| t.as_str()) {
+                        needles.push(format!(
+                            "\"transfer_id\":{}",
+                            serde_json::Value::String(val.to_string())
+                        ));
+                    }
+                }
+                if !needles.is_empty() {
+                    state.events.retain(|e| {
+                        !(e.kind == FfiEventKind::TransferProgress
+                            && e.payload_json
+                                .as_deref()
+                                .is_some_and(|p| needles.iter().any(|n| p.contains(n.as_str()))))
+                    });
+                }
+            }
+        }
         if state.events.len() >= MAX_EVENT_QUEUE {
-            state.events.pop_front();
+            // Evict the oldest progress event first so terminal events (FileReceived, Ring) survive.
+            match state
+                .events
+                .iter()
+                .position(|e| e.kind == FfiEventKind::TransferProgress)
+            {
+                Some(pos) => {
+                    state.events.remove(pos);
+                }
+                None => {
+                    state.events.pop_front();
+                }
+            }
         }
         state.events.push_back(CoreEvent {
             event_id: id,
@@ -543,6 +794,7 @@ impl BrimdropEngine {
             body,
             payload_json,
         });
+        state.event_cv.notify_all();
     }
 
     fn resolve_active_route_id(state: &EngineState, device_id: &str) -> Result<String, FfiError> {
@@ -613,6 +865,865 @@ impl BrimdropEngine {
             Ok::<(), BrimdropError>(())
         })?;
         Ok(())
+    }
+
+    fn lock_state(&self) -> Result<std::sync::MutexGuard<'_, EngineState>, FfiError> {
+        self.state.lock().map_err(|_| FfiError::TransportError {
+            message: "engine mutex poisoned".into(),
+        })
+    }
+
+    /// Returns the live (not closed) connection for `device_id`, if any.
+    fn live_conn_locked(state: &EngineState, device_id: &str) -> Option<Connection> {
+        state
+            .peer_connections
+            .get(device_id)
+            .filter(|c| c.close_reason().is_none())
+            .cloned()
+    }
+
+    /// Removes `device_id`'s connection if it is still the one identified by `stable_id`, resets
+    /// clipboard sync flags, updates the connection state and pushes `PeerDisconnected`.
+    fn drop_peer_connection_locked(
+        state: &mut EngineState,
+        counter: &AtomicU64,
+        device_id: &str,
+        stable_id: usize,
+    ) -> bool {
+        let matches = state
+            .peer_connections
+            .get(device_id)
+            .map(|c| c.stable_id() == stable_id)
+            .unwrap_or(false);
+        if !matches {
+            return false;
+        }
+        state.peer_connections.remove(device_id);
+        if let Some(latest) = state.clipboard_latest.get_mut(device_id) {
+            latest.peer_has = false;
+        }
+        if state.peer_connections.is_empty()
+            && state.connection_state != FfiConnectionState::Stopped
+        {
+            state.connection_state = FfiConnectionState::Idle;
+            state.active_device_id = None;
+            state.active_route_id = None;
+            state.active_route_kind = None;
+        }
+        Self::push_event_locked(
+            state,
+            counter,
+            FfiEventKind::PeerDisconnected,
+            Some(device_id.to_string()),
+            None,
+            Some("Peer disconnected".into()),
+            None,
+            Some(serde_json::json!({ "device_id": device_id }).to_string()),
+        );
+        true
+    }
+
+    /// Pushes `PeerConnected` and, when our latest clip has not reached the peer yet, returns a
+    /// sealed `ClipboardSync` envelope (plus its sha) for the caller to send on a new stream.
+    fn on_peer_established_locked(
+        state: &mut EngineState,
+        counter: &AtomicU64,
+        device_id: &str,
+        route_id: Option<String>,
+    ) -> Option<(WireEnvelope, String)> {
+        Self::push_event_locked(
+            state,
+            counter,
+            FfiEventKind::PeerConnected,
+            Some(device_id.to_string()),
+            route_id.clone(),
+            Some("Peer connected".into()),
+            None,
+            Some(serde_json::json!({ "device_id": device_id, "route_id": route_id }).to_string()),
+        );
+        let needs_push = state
+            .clipboard_latest
+            .get(device_id)
+            .map(|l| !l.peer_has && (l.text.is_some() || l.payload_b64.is_some()))
+            .unwrap_or(false);
+        if !needs_push {
+            return None;
+        }
+        let sha = state.clipboard_latest.get(device_id)?.sha256_hex.clone();
+        Self::clip_sync_envelope_locked(state, device_id).map(|env| (env, sha))
+    }
+
+    /// Seals our latest clip for `device_id` as a `ClipboardSync` frame (None without content).
+    fn clip_sync_envelope_locked(state: &mut EngineState, device_id: &str) -> Option<WireEnvelope> {
+        let latest = state.clipboard_latest.get(device_id)?.clone();
+        if latest.text.is_none() && latest.payload_b64.is_none() {
+            return None;
+        }
+        let (seq, token) = state.sessions.next_outgoing_seq(device_id).ok()?;
+        WireEnvelope::seal(
+            state.local_node_id.clone(),
+            &token,
+            seq,
+            now_unix_secs(),
+            WireFrame::ClipboardSync {
+                id: format!("clip-{seq}"),
+                mime_type: latest.mime_type,
+                text: latest.text,
+                payload_b64: latest.payload_b64,
+                sha256_hex: latest.sha256_hex,
+                updated_at_ms: latest.updated_at_ms,
+                origin_device_id: latest.origin_device_id,
+            },
+        )
+        .ok()
+    }
+
+    async fn send_envelope_async(
+        conn: &Connection,
+        envelope: &WireEnvelope,
+        label: &str,
+    ) -> Result<(), BrimdropError> {
+        let (mut send, _recv) = conn
+            .open_bi()
+            .await
+            .map_err(|e| BrimdropError::Transport(format!("open_bi {label}: {e}")))?;
+        let _ = send.set_priority(CONTROL_STREAM_PRIORITY);
+        write_envelope(&mut send, envelope).await?;
+        send.finish()
+            .map_err(|e| BrimdropError::Transport(format!("finish {label}: {e}")))?;
+        Ok(())
+    }
+
+    /// Background clipboard push used by reconnect reconciliation and older-incoming push-back.
+    async fn push_clip_task(
+        conn: Connection,
+        envelope: WireEnvelope,
+        state: Arc<Mutex<EngineState>>,
+        device_id: String,
+        sha: String,
+    ) {
+        if Self::send_envelope_async(&conn, &envelope, "clipboard_sync")
+            .await
+            .is_ok()
+        {
+            if let Ok(mut guard) = state.lock() {
+                if let Some(l) = guard.clipboard_latest.get_mut(&device_id) {
+                    if l.sha256_hex == sha {
+                        l.peer_has = true;
+                        l.last_synced_at_ms = Some(now_millis_i64());
+                    }
+                }
+            }
+        }
+    }
+
+    fn save_clipboard_meta_locked(state: &EngineState) {
+        let meta: HashMap<String, ClipMeta> = state
+            .clipboard_latest
+            .iter()
+            .map(|(dev, l)| {
+                (
+                    dev.clone(),
+                    ClipMeta {
+                        sha256_hex: l.sha256_hex.clone(),
+                        updated_at_ms: l.updated_at_ms,
+                        origin: if l.origin_local { "local" } else { "remote" }.into(),
+                        origin_device_id: l.origin_device_id.clone(),
+                        mime_type: l.mime_type.clone(),
+                    },
+                )
+            })
+            .collect();
+        write_json_atomically(&state.data_dir.join("clipboard_meta.json"), &meta);
+    }
+
+    fn load_clipboard_meta(dir: &std::path::Path) -> HashMap<String, ClipLatest> {
+        let Ok(raw) = std::fs::read(dir.join("clipboard_meta.json")) else {
+            return HashMap::new();
+        };
+        let meta: HashMap<String, ClipMeta> = serde_json::from_slice(&raw).unwrap_or_default();
+        meta.into_iter()
+            .map(|(dev, m)| {
+                (
+                    dev,
+                    ClipLatest {
+                        mime_type: m.mime_type,
+                        text: None,
+                        payload_b64: None,
+                        sha256_hex: m.sha256_hex,
+                        updated_at_ms: m.updated_at_ms,
+                        origin_local: m.origin == "local",
+                        origin_device_id: m.origin_device_id,
+                        peer_has: false,
+                        last_synced_at_ms: None,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn save_device_prefs_locked(state: &EngineState) {
+        let prefs = DevicePrefs {
+            trusted_auto_accept: state.trusted_auto_accept.clone(),
+        };
+        write_json_atomically(&state.data_dir.join("device_prefs.json"), &prefs);
+    }
+
+    fn load_device_prefs(dir: &std::path::Path) -> DevicePrefs {
+        std::fs::read(dir.join("device_prefs.json"))
+            .ok()
+            .and_then(|raw| serde_json::from_slice(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    /// Reconciles an incoming clip (newer wins, ties -> larger origin id). Returns our own newer
+    /// clip as an envelope when the incoming one is older, so the caller can push it back.
+    #[allow(clippy::too_many_arguments)]
+    fn apply_incoming_clip_locked(
+        state: &mut EngineState,
+        counter: &AtomicU64,
+        remote: &str,
+        id: &str,
+        mime_type: &str,
+        text: &Option<String>,
+        payload_b64: &Option<String>,
+        updated_at_ms: i64,
+        origin_device_id: &str,
+    ) -> Option<(WireEnvelope, String)> {
+        let sha = clip_sha256_hex(mime_type, text.as_deref(), payload_b64.as_deref());
+        let now = now_millis_i64();
+        enum Decision {
+            Same,
+            OursNewer,
+            Adopt,
+        }
+        let decision = match state.clipboard_latest.get(remote) {
+            Some(l) if l.sha256_hex == sha => Decision::Same,
+            Some(l)
+                if !clip_is_newer(updated_at_ms, origin_device_id, l.updated_at_ms, &l.origin_device_id) =>
+            {
+                Decision::OursNewer
+            }
+            _ => Decision::Adopt,
+        };
+        match decision {
+            Decision::Same => {
+                if let Some(l) = state.clipboard_latest.get_mut(remote) {
+                    l.peer_has = true;
+                    l.last_synced_at_ms = Some(now);
+                    if l.text.is_none() && l.payload_b64.is_none() {
+                        l.text = text.clone();
+                        l.payload_b64 = payload_b64.clone();
+                        l.mime_type = mime_type.to_string();
+                    }
+                }
+                None
+            }
+            Decision::OursNewer => {
+                let ours = state.clipboard_latest.get_mut(remote)?;
+                ours.peer_has = false;
+                let our_sha = ours.sha256_hex.clone();
+                Self::clip_sync_envelope_locked(state, remote).map(|env| (env, our_sha))
+            }
+            Decision::Adopt => {
+                state.clipboard_latest.insert(
+                    remote.to_string(),
+                    ClipLatest {
+                        mime_type: mime_type.to_string(),
+                        text: text.clone(),
+                        payload_b64: payload_b64.clone(),
+                        sha256_hex: sha.clone(),
+                        updated_at_ms,
+                        origin_local: false,
+                        origin_device_id: origin_device_id.to_string(),
+                        peer_has: true,
+                        last_synced_at_ms: Some(now),
+                    },
+                );
+                Self::save_clipboard_meta_locked(state);
+                let hist = state.clipboard_history.entry(remote.to_string()).or_default();
+                if hist.len() >= 10 {
+                    hist.pop_front();
+                }
+                hist.push_back(ClipboardHistoryRecord {
+                    id: id.to_string(),
+                    mime_type: mime_type.to_string(),
+                    text: text.clone(),
+                    payload_b64: payload_b64.clone(),
+                    sha256_hex: sha.clone(),
+                    timestamp_unix: (updated_at_ms.max(0) / 1000) as u64,
+                });
+                let payload_json = serde_json::json!({
+                    "id": id,
+                    "mime_type": mime_type,
+                    "sha256_hex": sha,
+                    "has_binary": payload_b64.is_some(),
+                    "updated_at_ms": updated_at_ms,
+                    "origin_device_id": origin_device_id,
+                })
+                .to_string();
+                Self::push_event_locked(
+                    state,
+                    counter,
+                    FfiEventKind::ClipboardReceived,
+                    Some(remote.to_string()),
+                    None,
+                    Some("Clipboard Sync".into()),
+                    text.clone().or_else(|| Some(format!("[{mime_type}]"))),
+                    Some(payload_json),
+                );
+                None
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_transfer_failed_locked(
+        state: &mut EngineState,
+        counter: &AtomicU64,
+        device_id: &str,
+        route_id: Option<String>,
+        transfer_id: &str,
+        prep_id: Option<&str>,
+        file_name: &str,
+        direction: &str,
+        reason: &str,
+        resumable: bool,
+    ) {
+        let payload_json = serde_json::json!({
+            "transfer_id": transfer_id,
+            "prep_id": prep_id,
+            "file_name": file_name,
+            "direction": direction,
+            "reason": reason,
+            "resumable": resumable,
+        })
+        .to_string();
+        Self::push_event_locked(
+            state,
+            counter,
+            FfiEventKind::TransferFailed,
+            Some(device_id.to_string()),
+            route_id,
+            Some(file_name.to_string()),
+            Some(reason.to_string()),
+            Some(payload_json),
+        );
+    }
+
+    fn failure_reason(err: &BrimdropError) -> (String, bool) {
+        match err {
+            BrimdropError::TransferDeclined(r) => (r.clone(), false),
+            BrimdropError::FileHashMismatch { .. } => (err.to_string(), false),
+            _ => (err.to_string(), true),
+        }
+    }
+
+    /// Accept gate for incoming files: auto-accepts when `trusted_auto_accept` is on (default),
+    /// otherwise pushes `IncomingFileOffer` and waits up to 60 s for `respond_to_file_offer`.
+    fn make_accept_gate(
+        state: Arc<Mutex<EngineState>>,
+        counter: Arc<AtomicU64>,
+        remote: String,
+        seen: Arc<Mutex<Option<(String, String)>>>,
+    ) -> FileAcceptGate {
+        Box::new(move |manifest: FileManifest| {
+            Box::pin(async move {
+                if let Ok(mut slot) = seen.lock() {
+                    *slot = Some((manifest.transfer_id.clone(), manifest.file_name.clone()));
+                }
+                let rx = {
+                    let mut guard = state
+                        .lock()
+                        .map_err(|_| "engine mutex poisoned".to_string())?;
+                    if guard.trusted_auto_accept.get(&remote).copied().unwrap_or(true) {
+                        return Ok(());
+                    }
+                    let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
+                    guard
+                        .pending_file_offers
+                        .insert(manifest.transfer_id.clone(), tx);
+                    let payload_json = serde_json::json!({
+                        "transfer_id": manifest.transfer_id,
+                        "file_name": manifest.file_name,
+                        "file_size": manifest.file_size,
+                        "expires_in_secs": FILE_OFFER_TIMEOUT_SECS,
+                    })
+                    .to_string();
+                    Self::push_event_locked(
+                        &mut guard,
+                        &counter,
+                        FfiEventKind::IncomingFileOffer,
+                        Some(remote.clone()),
+                        None,
+                        Some(manifest.file_name.clone()),
+                        Some(format!("{} bytes", manifest.file_size)),
+                        Some(payload_json),
+                    );
+                    rx
+                };
+                let decision =
+                    tokio::time::timeout(Duration::from_secs(FILE_OFFER_TIMEOUT_SECS), rx).await;
+                if let Ok(mut guard) = state.lock() {
+                    guard.pending_file_offers.remove(&manifest.transfer_id);
+                }
+                match decision {
+                    Ok(Ok(true)) => Ok(()),
+                    Ok(_) => Err("declined".to_string()),
+                    Err(_) => Err("timeout".to_string()),
+                }
+            })
+        })
+    }
+
+    /// Seals `frame_for_seq(seq)` and dispatches it on the live connection. Returns
+    /// `NotConnected` (without consuming a sequence number) when the peer is offline.
+    fn send_control_frame(
+        &self,
+        device_id: &str,
+        scope: Option<ScopeKind>,
+        label: &'static str,
+        frame_for_seq: impl FnOnce(u64) -> WireFrame,
+    ) -> Result<Option<String>, FfiError> {
+        let (envelope, conn, route_id) = {
+            let mut guard = self.lock_state()?;
+            guard.sessions.get_active(device_id)?;
+            let route_id = match scope {
+                Some(scope) => {
+                    let rid = Self::resolve_active_route_id(&guard, device_id)?;
+                    guard.routes.check_permission(device_id, &rid, scope)?;
+                    Some(rid)
+                }
+                None => None,
+            };
+            let conn =
+                Self::live_conn_locked(&guard, device_id).ok_or_else(|| not_connected(device_id))?;
+            let (seq, session_token) = guard.sessions.next_outgoing_seq(device_id)?;
+            let env = WireEnvelope::seal(
+                guard.local_node_id.clone(),
+                &session_token,
+                seq,
+                now_unix_secs(),
+                frame_for_seq(seq),
+            )?;
+            (env, conn, route_id)
+        };
+        self.dispatch_on(device_id, conn, envelope, label)?;
+        Ok(route_id)
+    }
+
+    /// Dispatches on `conn`; when the connection turns out to be closed, drops it and returns
+    /// `NotConnected` instead of a generic transport error.
+    fn dispatch_on(
+        &self,
+        device_id: &str,
+        conn: Connection,
+        envelope: WireEnvelope,
+        label: &'static str,
+    ) -> Result<(), FfiError> {
+        match self.dispatch_control_envelope(conn.clone(), envelope, label) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                if conn.close_reason().is_some() {
+                    if let Ok(mut guard) = self.state.lock() {
+                        Self::drop_peer_connection_locked(
+                            &mut guard,
+                            &self.next_event_id,
+                            device_id,
+                            conn.stable_id(),
+                        );
+                    }
+                    Err(not_connected(device_id))
+                } else {
+                    Err(e)
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn send_notification_impl(
+        &self,
+        device_id: String,
+        notification_id: Option<String>,
+        app_name: String,
+        title: String,
+        body: String,
+        is_sensitive_otp: bool,
+    ) -> Result<(), FfiError> {
+        // Explicit OTP guard: Android blocks sensitive OTP notifications; Brimdrop strictly refuses to forward them.
+        enforce_otp_policy(&title, &body, is_sensitive_otp)?;
+        let now = now_unix_secs();
+        let (a, t, b) = (app_name.clone(), title.clone(), body.clone());
+        let route_id = self.send_control_frame(
+            &device_id,
+            Some(ScopeKind::Notifications),
+            "notif",
+            move |seq| WireFrame::NotificationEvent {
+                id: notification_id.unwrap_or_else(|| format!("notif-{seq}")),
+                app_name: a,
+                title: t,
+                body: b,
+                timestamp_unix: now,
+                is_sensitive_otp: false,
+            },
+        )?;
+        let mut guard = self.lock_state()?;
+        Self::push_event_locked(
+            &mut guard,
+            &self.next_event_id,
+            FfiEventKind::NotificationSent,
+            Some(device_id),
+            route_id,
+            Some(format!("{app_name}: {title}")),
+            Some(body),
+            None,
+        );
+        Ok(())
+    }
+
+    /// Makes sure the peer holds our latest clip (manual "Sync now" path).
+    fn ensure_clip_pushed(&self, device_id: &str) -> Result<(), FfiError> {
+        let (conn, env, sha) = {
+            let mut guard = self.lock_state()?;
+            let Some(latest) = guard.clipboard_latest.get(device_id) else {
+                return Ok(());
+            };
+            if latest.peer_has {
+                return Ok(());
+            }
+            let sha = latest.sha256_hex.clone();
+            let conn =
+                Self::live_conn_locked(&guard, device_id).ok_or_else(|| not_connected(device_id))?;
+            let Some(env) = Self::clip_sync_envelope_locked(&mut guard, device_id) else {
+                return Ok(());
+            };
+            (conn, env, sha)
+        };
+        self.dispatch_on(device_id, conn, env, "clipboard")?;
+        if let Ok(mut guard) = self.state.lock() {
+            if let Some(l) = guard.clipboard_latest.get_mut(device_id) {
+                if l.sha256_hex == sha {
+                    l.peer_has = true;
+                    l.last_synced_at_ms = Some(now_millis_i64());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Requires a live connection (checked before any expensive prepare work).
+    fn require_files_route(&self, device_id: &str) -> Result<(String, Connection), FfiError> {
+        let guard = self.lock_state()?;
+        guard.sessions.get_active(device_id)?;
+        let route_id = Self::resolve_active_route_id(&guard, device_id)?;
+        guard
+            .routes
+            .check_permission(device_id, &route_id, ScopeKind::Files)?;
+        let conn = Self::live_conn_locked(&guard, device_id).ok_or_else(|| not_connected(device_id))?;
+        Ok((route_id, conn))
+    }
+
+    fn send_file_impl(
+        &self,
+        device_id: String,
+        path: PathBuf,
+        display_name: Option<String>,
+    ) -> Result<TransferReceipt, FfiError> {
+        let (route_id, conn) = self.require_files_route(&device_id)?;
+
+        let meta = std::fs::metadata(&path).ok();
+        if display_name.is_some() && !meta.as_ref().map(|m| m.is_file()).unwrap_or(false) {
+            return Err(FfiError::InvalidInput {
+                message: "descriptor is not a seekable regular file; stage a copy instead".into(),
+            });
+        }
+        let file_len = meta.map(|m| m.len()).unwrap_or(0);
+        let raw_name = display_name.clone().unwrap_or_else(|| {
+            path.file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("file")
+                .to_string()
+        });
+        let prep_id = new_prep_id();
+        if file_len >= 4 * 1024 * 1024 {
+            if let Ok(mut guard) = self.state.lock() {
+                let payload_json = serde_json::json!({
+                    "transfer_id": prep_id,
+                    "prep_id": prep_id,
+                    "file_name": raw_name,
+                    "direction": "outbound",
+                    "phase": "preparing",
+                    "bytes_transferred": 0u64,
+                    "total_bytes": file_len,
+                    "throughput_mbps": 0.0,
+                    "eta_secs": 0u64,
+                })
+                .to_string();
+                Self::push_event_locked(
+                    &mut guard,
+                    &self.next_event_id,
+                    FfiEventKind::TransferProgress,
+                    Some(device_id.clone()),
+                    Some(route_id.clone()),
+                    Some(raw_name.clone()),
+                    Some("Preparing".into()),
+                    Some(payload_json),
+                );
+            }
+        }
+        let chunk_size = if file_len >= 4 * 1024 * 1024 {
+            LARGE_CHUNK_SIZE
+        } else {
+            DEFAULT_CHUNK_SIZE
+        };
+        let prepared = match display_name.as_deref() {
+            Some(name) => FileSender::prepare_with_display_name(&path, chunk_size, name),
+            None => FileSender::prepare(&path, chunk_size, None),
+        };
+        let sender = match prepared {
+            Ok(s) => s,
+            Err(e) => {
+                if let Ok(mut guard) = self.state.lock() {
+                    Self::push_transfer_failed_locked(
+                        &mut guard,
+                        &self.next_event_id,
+                        &device_id,
+                        Some(route_id.clone()),
+                        &prep_id,
+                        Some(&prep_id),
+                        &raw_name,
+                        "outbound",
+                        &e.to_string(),
+                        false,
+                    );
+                }
+                return Err(e.into());
+            }
+        };
+        let transfer_id = sender.manifest.transfer_id.clone();
+        let file_name = sender.manifest.file_name.clone();
+        let total_bytes = sender.manifest.file_size;
+
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        if let Ok(mut guard) = self.state.lock() {
+            guard
+                .active_transfer_cancels
+                .insert(transfer_id.clone(), Arc::clone(&cancel_flag));
+            guard.active_transfer_progress.insert(
+                transfer_id.clone(),
+                TransferProgressRecord {
+                    transfer_id: transfer_id.clone(),
+                    device_id: device_id.clone(),
+                    file_name: file_name.clone(),
+                    bytes_transferred: 0,
+                    total_bytes,
+                    throughput_mbps: 0.0,
+                    eta_secs: 0,
+                    cancelled: false,
+                },
+            );
+        }
+
+        let state_cb = Arc::clone(&self.state);
+        let counter_cb = Arc::clone(&self.next_event_id);
+        let tid_cb = transfer_id.clone();
+        let prep_cb = prep_id.clone();
+        let dev_cb = device_id.clone();
+        let route_cb = route_id.clone();
+        let fname_cb = file_name.clone();
+        let last_emit = Arc::new(Mutex::new(Instant::now() - Duration::from_secs(1)));
+        let progress_cb: TransferProgressCallback = Arc::new(move |done, total, mbps| {
+            let should_emit = if done == 0 || done >= total {
+                true
+            } else if let Ok(mut ts) = last_emit.lock() {
+                if ts.elapsed() >= Duration::from_millis(250) {
+                    *ts = Instant::now();
+                    true
+                } else {
+                    false
+                }
+            } else {
+                true
+            };
+            if !should_emit {
+                return;
+            }
+            let remaining_mb = total.saturating_sub(done) as f64 / 1_000_000.0;
+            let eta_secs = if mbps > 0.01 {
+                (remaining_mb / mbps).ceil() as u64
+            } else {
+                0
+            };
+            if let Ok(mut guard) = state_cb.lock() {
+                guard.active_transfer_progress.insert(
+                    tid_cb.clone(),
+                    TransferProgressRecord {
+                        transfer_id: tid_cb.clone(),
+                        device_id: dev_cb.clone(),
+                        file_name: fname_cb.clone(),
+                        bytes_transferred: done,
+                        total_bytes: total,
+                        throughput_mbps: mbps,
+                        eta_secs,
+                        cancelled: false,
+                    },
+                );
+                let payload_json = serde_json::json!({
+                    "transfer_id": tid_cb,
+                    "prep_id": prep_cb,
+                    "file_name": fname_cb,
+                    "direction": "outbound",
+                    "phase": "transferring",
+                    "bytes_transferred": done,
+                    "total_bytes": total,
+                    "throughput_mbps": (mbps * 10.0).round() / 10.0,
+                    "eta_secs": eta_secs,
+                })
+                .to_string();
+                Self::push_event_locked(
+                    &mut guard,
+                    &counter_cb,
+                    FfiEventKind::TransferProgress,
+                    Some(dev_cb.clone()),
+                    Some(route_cb.clone()),
+                    Some(fname_cb.clone()),
+                    Some(format!("{:.1} MB/s", mbps)),
+                    Some(payload_json),
+                );
+            }
+        });
+
+        let send_res = if file_len >= 4 * 1024 * 1024 {
+            self.runtime
+                .block_on(send_file_striped_over_connection_with_controls(
+                    &conn,
+                    &sender,
+                    4,
+                    None,
+                    false,
+                    Some(Arc::clone(&cancel_flag)),
+                    Some(progress_cb),
+                ))
+        } else {
+            self.runtime
+                .block_on(send_file_over_connection_with_controls(
+                    &conn,
+                    &sender,
+                    None,
+                    false,
+                    Some(Arc::clone(&cancel_flag)),
+                    Some(progress_cb),
+                ))
+        };
+        let was_cancelled = cancel_flag.load(Ordering::Relaxed);
+        let mut guard = self.lock_state()?;
+        guard.active_transfer_cancels.remove(&transfer_id);
+        guard.active_transfer_progress.remove(&transfer_id);
+
+        let delivered = match send_res {
+            Err(e) => {
+                let (reason, resumable) = Self::failure_reason(&e);
+                let conn_closed = conn.close_reason().is_some();
+                if conn_closed {
+                    Self::drop_peer_connection_locked(
+                        &mut guard,
+                        &self.next_event_id,
+                        &device_id,
+                        conn.stable_id(),
+                    );
+                }
+                Self::push_transfer_failed_locked(
+                    &mut guard,
+                    &self.next_event_id,
+                    &device_id,
+                    Some(route_id.clone()),
+                    &transfer_id,
+                    Some(&prep_id),
+                    &file_name,
+                    "outbound",
+                    &reason,
+                    resumable,
+                );
+                if conn_closed {
+                    return Err(not_connected(&device_id));
+                }
+                return Err(e.into());
+            }
+            Ok(outcome) if outcome.completed => {
+                let payload_json = serde_json::json!({
+                    "transfer_id": transfer_id,
+                    "prep_id": prep_id,
+                    "file_name": file_name,
+                    "file_size": sender.manifest.file_size,
+                    "sha256_hex": sender.manifest.file_sha256_hex,
+                    "direction": "outbound",
+                })
+                .to_string();
+                Self::push_event_locked(
+                    &mut guard,
+                    &self.next_event_id,
+                    FfiEventKind::FileSent,
+                    Some(device_id.clone()),
+                    Some(route_id.clone()),
+                    Some(file_name.clone()),
+                    Some(format!(
+                        "{} bytes (SHA-256 {}...)",
+                        sender.manifest.file_size,
+                        &sender.manifest.file_sha256_hex[..12]
+                    )),
+                    Some(payload_json),
+                );
+                true
+            }
+            Ok(_) if was_cancelled => {
+                Self::push_event_locked(
+                    &mut guard,
+                    &self.next_event_id,
+                    FfiEventKind::TransferCancelled,
+                    Some(device_id.clone()),
+                    Some(route_id.clone()),
+                    Some(file_name.clone()),
+                    Some("Transfer paused — checkpoint retained for instant resume".into()),
+                    Some(
+                        serde_json::json!({
+                            "transfer_id": transfer_id,
+                            "prep_id": prep_id,
+                            "file_name": file_name,
+                            "direction": "outbound",
+                        })
+                        .to_string(),
+                    ),
+                );
+                false
+            }
+            Ok(_) => {
+                Self::push_transfer_failed_locked(
+                    &mut guard,
+                    &self.next_event_id,
+                    &device_id,
+                    Some(route_id.clone()),
+                    &transfer_id,
+                    Some(&prep_id),
+                    &file_name,
+                    "outbound",
+                    "interrupted",
+                    true,
+                );
+                false
+            }
+        };
+        drop(guard);
+
+        Ok(TransferReceipt {
+            transfer_id: sender.manifest.transfer_id,
+            file_name: sender.manifest.file_name,
+            file_size: sender.manifest.file_size,
+            total_chunks: sender.manifest.total_chunks,
+            sha256_hex: sender.manifest.file_sha256_hex,
+            route_id,
+            delivered,
+        })
     }
 
     fn handle_incoming_connection(
@@ -686,13 +1797,88 @@ impl BrimdropEngine {
                         else {
                             return;
                         };
+                        let gate = Self::make_accept_gate(
+                            Arc::clone(&state_clone),
+                            Arc::clone(&counter_clone),
+                            remote_clone.clone(),
+                            Arc::new(Mutex::new(None)),
+                        );
+                        if let Err(reason) = gate(manifest.clone()).await {
+                            let _ = write_decline(&mut send, &reason).await;
+                            if let Ok(mut guard) = state_clone.lock() {
+                                Self::push_transfer_failed_locked(
+                                    &mut guard,
+                                    &counter_clone,
+                                    &remote_clone,
+                                    None,
+                                    &manifest.transfer_id,
+                                    None,
+                                    &manifest.file_name,
+                                    "inbound",
+                                    &reason,
+                                    false,
+                                );
+                            }
+                            return;
+                        }
                         let tid = manifest.transfer_id.clone();
+                        let tid_name = manifest.file_name.clone();
                         let (w_tx, w_rx) = tokio::sync::mpsc::channel(stripe_count.max(1));
                         if let Ok(mut map) = workers_map.lock() {
                             map.insert(tid.clone(), w_tx);
                         }
 
-                        let res = recv_file_striped_with_workers(
+                        let state_recv_cb = Arc::clone(&state_clone);
+                        let counter_recv_cb = Arc::clone(&counter_clone);
+                        let remote_recv_cb = remote_clone.clone();
+                        let recv_cb: TransferRecvProgressCallback =
+                            Arc::new(move |t_id, f_name, done, total, mbps| {
+                                let remaining_mb =
+                                    total.saturating_sub(done) as f64 / 1_000_000.0;
+                                let eta_secs = if mbps > 0.01 {
+                                    (remaining_mb / mbps).ceil() as u64
+                                } else {
+                                    0
+                                };
+                                if let Ok(mut guard) = state_recv_cb.lock() {
+                                    guard.active_transfer_progress.insert(
+                                        t_id.to_string(),
+                                        TransferProgressRecord {
+                                            transfer_id: t_id.to_string(),
+                                            device_id: remote_recv_cb.clone(),
+                                            file_name: f_name.to_string(),
+                                            bytes_transferred: done,
+                                            total_bytes: total,
+                                            throughput_mbps: mbps,
+                                            eta_secs,
+                                            cancelled: false,
+                                        },
+                                    );
+                                    let payload_json = serde_json::json!({
+                                        "transfer_id": t_id,
+                                        "file_name": f_name,
+                                        "direction": "inbound",
+                                        "phase": "transferring",
+                                        "bytes_transferred": done,
+                                        "total_bytes": total,
+                                        "throughput_mbps": (mbps * 10.0).round() / 10.0,
+                                        "eta_secs": eta_secs,
+                                    })
+                                    .to_string();
+                                    Self::push_event_locked(
+                                        &mut guard,
+                                        &counter_recv_cb,
+                                        FfiEventKind::TransferProgress,
+                                        Some(remote_recv_cb.clone()),
+                                        None,
+                                        Some(f_name.to_string()),
+                                        Some(format!("{:.1} MB/s", mbps)),
+                                        Some(payload_json),
+                                    );
+                                }
+                            });
+
+                        let res = recv_file_striped_with_workers_and_progress(
                             send,
                             recv,
                             stripe_count,
@@ -700,10 +1886,14 @@ impl BrimdropEngine {
                             w_rx,
                             &dirs.0,
                             &dirs.1,
+                            Some(recv_cb),
                         )
                         .await;
                         if let Ok(mut map) = workers_map.lock() {
                             map.remove(&tid);
+                        }
+                        if let Ok(mut guard) = state_clone.lock() {
+                            guard.active_transfer_progress.remove(&tid);
                         }
 
                         match res {
@@ -736,9 +1926,39 @@ impl BrimdropEngine {
                                     );
                                 }
                             }
-                            Ok(_) => {}
+                            Ok(outcome) => {
+                                if let Ok(mut guard) = state_clone.lock() {
+                                    Self::push_transfer_failed_locked(
+                                        &mut guard,
+                                        &counter_clone,
+                                        &remote_clone,
+                                        None,
+                                        &outcome.manifest.transfer_id,
+                                        None,
+                                        &outcome.manifest.file_name,
+                                        "inbound",
+                                        "interrupted",
+                                        true,
+                                    );
+                                }
+                            }
                             Err(e) => {
                                 tracing::warn!(remote = %remote_clone, error = %e, "incoming striped file receive failed");
+                                let (reason, resumable) = Self::failure_reason(&e);
+                                if let Ok(mut guard) = state_clone.lock() {
+                                    Self::push_transfer_failed_locked(
+                                        &mut guard,
+                                        &counter_clone,
+                                        &remote_clone,
+                                        None,
+                                        &tid,
+                                        None,
+                                        &tid_name,
+                                        "inbound",
+                                        &reason,
+                                        resumable,
+                                    );
+                                }
                             }
                         }
                         return;
@@ -769,7 +1989,83 @@ impl BrimdropEngine {
                             )
                         };
 
-                        match recv_file_on_stream_after_tag(send, recv, &dirs.0, &dirs.1).await {
+                        let state_recv_cb = Arc::clone(&state_clone);
+                        let counter_recv_cb = Arc::clone(&counter_clone);
+                        let remote_recv_cb = remote_clone.clone();
+                        let last_tid = Arc::new(Mutex::new(None::<String>));
+                        let last_tid_cb = Arc::clone(&last_tid);
+                        let recv_cb: TransferRecvProgressCallback =
+                            Arc::new(move |t_id, f_name, done, total, mbps| {
+                                if let Ok(mut slot) = last_tid_cb.lock() {
+                                    *slot = Some(t_id.to_string());
+                                }
+                                let remaining_mb =
+                                    total.saturating_sub(done) as f64 / 1_000_000.0;
+                                let eta_secs = if mbps > 0.01 {
+                                    (remaining_mb / mbps).ceil() as u64
+                                } else {
+                                    0
+                                };
+                                if let Ok(mut guard) = state_recv_cb.lock() {
+                                    guard.active_transfer_progress.insert(
+                                        t_id.to_string(),
+                                        TransferProgressRecord {
+                                            transfer_id: t_id.to_string(),
+                                            device_id: remote_recv_cb.clone(),
+                                            file_name: f_name.to_string(),
+                                            bytes_transferred: done,
+                                            total_bytes: total,
+                                            throughput_mbps: mbps,
+                                            eta_secs,
+                                            cancelled: false,
+                                        },
+                                    );
+                                    let payload_json = serde_json::json!({
+                                        "transfer_id": t_id,
+                                        "file_name": f_name,
+                                        "direction": "inbound",
+                                        "phase": "transferring",
+                                        "bytes_transferred": done,
+                                        "total_bytes": total,
+                                        "throughput_mbps": (mbps * 10.0).round() / 10.0,
+                                        "eta_secs": eta_secs,
+                                    })
+                                    .to_string();
+                                    Self::push_event_locked(
+                                        &mut guard,
+                                        &counter_recv_cb,
+                                        FfiEventKind::TransferProgress,
+                                        Some(remote_recv_cb.clone()),
+                                        None,
+                                        Some(f_name.to_string()),
+                                        Some(format!("{:.1} MB/s", mbps)),
+                                        Some(payload_json),
+                                    );
+                                }
+                            });
+
+                        let seen = Arc::new(Mutex::new(None::<(String, String)>));
+                        let gate = Self::make_accept_gate(
+                            Arc::clone(&state_clone),
+                            Arc::clone(&counter_clone),
+                            remote_clone.clone(),
+                            Arc::clone(&seen),
+                        );
+                        let single_res = recv_file_on_stream_after_tag_with_gate(
+                            send,
+                            recv,
+                            &dirs.0,
+                            &dirs.1,
+                            Some(recv_cb),
+                            Some(gate),
+                        )
+                        .await;
+                        if let (Ok(slot), Ok(mut guard)) = (last_tid.lock(), state_clone.lock()) {
+                            if let Some(ref tid_done) = *slot {
+                                guard.active_transfer_progress.remove(tid_done);
+                            }
+                        }
+                        match single_res {
                             Ok(outcome) if outcome.completed => {
                                 let saved_path_str = outcome
                                     .final_path
@@ -798,9 +2094,42 @@ impl BrimdropEngine {
                                     );
                                 }
                             }
-                            Ok(_) => {}
+                            Ok(outcome) => {
+                                if let Ok(mut guard) = state_clone.lock() {
+                                    Self::push_transfer_failed_locked(
+                                        &mut guard,
+                                        &counter_clone,
+                                        &remote_clone,
+                                        None,
+                                        &outcome.manifest.transfer_id,
+                                        None,
+                                        &outcome.manifest.file_name,
+                                        "inbound",
+                                        "interrupted",
+                                        true,
+                                    );
+                                }
+                            }
                             Err(e) => {
                                 tracing::warn!(remote = %remote_clone, error = %e, "incoming file receive failed");
+                                let seen_offer = seen.lock().ok().and_then(|s| s.clone());
+                                if let Some((tid, name)) = seen_offer {
+                                    let (reason, resumable) = Self::failure_reason(&e);
+                                    if let Ok(mut guard) = state_clone.lock() {
+                                        Self::push_transfer_failed_locked(
+                                            &mut guard,
+                                            &counter_clone,
+                                            &remote_clone,
+                                            None,
+                                            &tid,
+                                            None,
+                                            &name,
+                                            "inbound",
+                                            &reason,
+                                            resumable,
+                                        );
+                                    }
+                                }
                             }
                         }
                         return;
@@ -859,6 +2188,12 @@ impl BrimdropEngine {
                                             guard.active_route_kind = Some(first_route.kind.into());
                                         }
                                         let active_rid = guard.active_route_id.clone();
+                                        let _ = Self::on_peer_established_locked(
+                                            &mut guard,
+                                            &counter_clone,
+                                            &sess.device_id,
+                                            active_rid.clone(),
+                                        );
                                         Self::push_event_locked(
                                             &mut guard,
                                             &counter_clone,
@@ -951,6 +2286,21 @@ impl BrimdropEngine {
                                         guard.active_route_id = Some(first_route.route_id.clone());
                                         guard.active_route_kind = Some(first_route.kind.into());
                                     }
+                                    let active_rid = guard.active_route_id.clone();
+                                    if let Some((clip_env, clip_sha)) = Self::on_peer_established_locked(
+                                        &mut guard,
+                                        &counter_clone,
+                                        &remote_clone,
+                                        active_rid,
+                                    ) {
+                                        tokio::spawn(Self::push_clip_task(
+                                            conn_clone.clone(),
+                                            clip_env,
+                                            Arc::clone(&state_clone),
+                                            remote_clone.clone(),
+                                            clip_sha,
+                                        ));
+                                    }
                                     WireEnvelope::seal(
                                         local_id,
                                         session_token,
@@ -1003,6 +2353,7 @@ impl BrimdropEngine {
                                             .insert(remote_clone.clone(), conn_clone.clone());
                                         match &env.frame {
                                             WireFrame::NotificationEvent {
+                                                id,
                                                 app_name,
                                                 title,
                                                 body,
@@ -1024,7 +2375,13 @@ impl BrimdropEngine {
                                                         None,
                                                         Some(format!("{app_name}: {title}")),
                                                         Some(body.clone()),
-                                                        None,
+                                                        Some(
+                                                            serde_json::json!({
+                                                                "notification_id": id,
+                                                                "app_name": app_name,
+                                                            })
+                                                            .to_string(),
+                                                        ),
                                                     );
                                                 }
                                                 None
@@ -1034,40 +2391,95 @@ impl BrimdropEngine {
                                                 mime_type,
                                                 text,
                                                 payload_b64,
-                                                sha256_hex,
                                                 timestamp_unix,
+                                                ..
                                             } => {
-                                                let hist = guard
-                                                    .clipboard_history
-                                                    .entry(remote_clone.clone())
-                                                    .or_default();
-                                                if hist.len() >= 10 {
-                                                    hist.pop_front();
+                                                // Legacy peers: map seconds to ms, origin = sender.
+                                                let ts_ms = (*timestamp_unix as i64).saturating_mul(1000);
+                                                if let Some((clip_env, clip_sha)) =
+                                                    Self::apply_incoming_clip_locked(
+                                                        &mut guard,
+                                                        &counter_clone,
+                                                        &remote_clone,
+                                                        id,
+                                                        mime_type,
+                                                        text,
+                                                        payload_b64,
+                                                        ts_ms,
+                                                        &remote_clone,
+                                                    )
+                                                {
+                                                    tokio::spawn(Self::push_clip_task(
+                                                        conn_clone.clone(),
+                                                        clip_env,
+                                                        Arc::clone(&state_clone),
+                                                        remote_clone.clone(),
+                                                        clip_sha,
+                                                    ));
                                                 }
-                                                hist.push_back(ClipboardHistoryRecord {
-                                                    id: id.clone(),
-                                                    mime_type: mime_type.clone(),
-                                                    text: text.clone(),
-                                                    payload_b64: payload_b64.clone(),
-                                                    sha256_hex: sha256_hex.clone(),
-                                                    timestamp_unix: *timestamp_unix,
-                                                });
+                                                None
+                                            }
+                                            WireFrame::ClipboardSync {
+                                                id,
+                                                mime_type,
+                                                text,
+                                                payload_b64,
+                                                updated_at_ms,
+                                                origin_device_id,
+                                                ..
+                                            } => {
+                                                let text_ok = text
+                                                    .as_ref()
+                                                    .map(|t| t.len() <= MAX_CLIPBOARD_TEXT_BYTES)
+                                                    .unwrap_or(true);
+                                                let bin_ok = payload_b64
+                                                    .as_ref()
+                                                    .map(|b| b.len() <= MAX_CLIPBOARD_IMAGE_BYTES * 4 / 3 + 16)
+                                                    .unwrap_or(true);
+                                                if text_ok && bin_ok && (text.is_some() || payload_b64.is_some()) {
+                                                    if let Some((clip_env, clip_sha)) =
+                                                        Self::apply_incoming_clip_locked(
+                                                            &mut guard,
+                                                            &counter_clone,
+                                                            &remote_clone,
+                                                            id,
+                                                            mime_type,
+                                                            text,
+                                                            payload_b64,
+                                                            *updated_at_ms,
+                                                            origin_device_id,
+                                                        )
+                                                    {
+                                                        tokio::spawn(Self::push_clip_task(
+                                                            conn_clone.clone(),
+                                                            clip_env,
+                                                            Arc::clone(&state_clone),
+                                                            remote_clone.clone(),
+                                                            clip_sha,
+                                                        ));
+                                                    }
+                                                }
+                                                None
+                                            }
+                                            WireFrame::RingState { ringing, reason } => {
+                                                let reason: String = reason.chars().take(64).collect();
                                                 let payload_json = serde_json::json!({
-                                                    "id": id,
-                                                    "mime_type": mime_type,
-                                                    "sha256_hex": sha256_hex,
-                                                    "has_binary": payload_b64.is_some(),
+                                                    "ringing": ringing,
+                                                    "reason": reason,
                                                 })
                                                 .to_string();
                                                 Self::push_event_locked(
                                                     &mut guard,
                                                     &counter_clone,
-                                                    FfiEventKind::ClipboardReceived,
+                                                    FfiEventKind::RingStateChanged,
                                                     Some(remote_clone.clone()),
                                                     None,
-                                                    Some("Clipboard Sync".into()),
-                                                    text.clone()
-                                                        .or_else(|| Some(format!("[{mime_type}]"))),
+                                                    Some(if *ringing {
+                                                        "Ringing".into()
+                                                    } else {
+                                                        "Stopped ringing".into()
+                                                    }),
+                                                    Some(reason),
                                                     Some(payload_json),
                                                 );
                                                 None
@@ -1320,6 +2732,20 @@ impl BrimdropEngine {
                     }
                 });
             }
+            // The connection is gone (peer closed, idle timeout, or network loss): drop it from
+            // `peer_connections` (only if it is still the registered one) and tell the UI.
+            let stable = conn.stable_id();
+            if let Ok(mut guard) = state.lock() {
+                let devices: Vec<String> = guard
+                    .peer_connections
+                    .iter()
+                    .filter(|(_, c)| c.stable_id() == stable)
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                for dev in devices {
+                    Self::drop_peer_connection_locked(&mut guard, &counter, &dev, stable);
+                }
+            }
         });
     }
 }
@@ -1347,13 +2773,34 @@ impl BrimdropEngine {
         let sessions = SessionStore::load_or_create(dir.join("sessions.json"))?;
         let routes = RouteManager::load_or_create(dir.join("routes.json"))?;
 
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .map_err(|e| FfiError::TransportError {
-                message: format!("failed to create tokio runtime: {e}"),
-            })?;
+        let runtime = {
+            #[cfg(target_os = "android")]
+            {
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .max_blocking_threads(8)
+                    .thread_keep_alive(Duration::from_secs(5))
+                    .enable_all()
+                    .build()
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                let workers = std::thread::available_parallelism()
+                    .map(|n| n.get().clamp(2, 4))
+                    .unwrap_or(4);
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(workers)
+                    .enable_all()
+                    .build()
+            }
+        }
+        .map_err(|e| FfiError::TransportError {
+            message: format!("failed to create tokio runtime: {e}"),
+        })?;
+
+        let clipboard_latest = Self::load_clipboard_meta(&dir);
+        let device_prefs = Self::load_device_prefs(&dir);
+        let event_cv = Arc::new(Condvar::new());
 
         let state = EngineState {
             data_dir: dir,
@@ -1375,16 +2822,21 @@ impl BrimdropEngine {
             telemetry: HashMap::new(),
             recent_media: HashMap::new(),
             clipboard_history: HashMap::new(),
-            trusted_auto_accept: HashMap::new(),
+            trusted_auto_accept: device_prefs.trusted_auto_accept,
             active_transfer_cancels: HashMap::new(),
             active_transfer_progress: HashMap::new(),
             started_at_unix: now_unix_secs(),
             reconnect_samples_ms: Vec::new(),
+            clipboard_latest,
+            pending_file_offers: HashMap::new(),
+            event_cv: Arc::clone(&event_cv),
+            idle_mode: false,
         };
 
         Ok(Arc::new(Self {
             runtime,
             state: Arc::new(Mutex::new(state)),
+            event_cv,
             next_event_id: Arc::new(AtomicU64::new(0)),
         }))
     }
@@ -1501,6 +2953,7 @@ impl BrimdropEngine {
             let plan = guard.routes.plan_connection_attempts(&device_id)?;
             let candidates = plan.ordered_all();
             let (seq, tok) = guard.sessions.next_outgoing_seq(&device_id)?;
+            guard.idle_mode = false;
             guard.connection_state = FfiConnectionState::Connecting;
             (
                 transport,
@@ -1653,12 +3106,26 @@ impl BrimdropEngine {
                         Some(elapsed_ms as f64),
                         now_unix_secs(),
                     )?;
-                    guard.peer_connections.insert(device_id.clone(), conn);
+                    guard.peer_connections.insert(device_id.clone(), conn.clone());
                     guard.connection_state = FfiConnectionState::Connected;
                     guard.active_device_id = Some(device_id.clone());
                     guard.active_route_id = Some(active_entry.route_id.clone());
                     guard.active_route_kind = Some(active_entry.kind.into());
                     Self::record_reconnect_sample_locked(&mut guard, elapsed_ms);
+                    if let Some((clip_env, clip_sha)) = Self::on_peer_established_locked(
+                        &mut guard,
+                        &self.next_event_id,
+                        &device_id,
+                        Some(active_entry.route_id.clone()),
+                    ) {
+                        self.runtime.spawn(Self::push_clip_task(
+                            conn,
+                            clip_env,
+                            Arc::clone(&self.state),
+                            device_id.clone(),
+                            clip_sha,
+                        ));
+                    }
                     Self::push_event_locked(
                         &mut guard,
                         &self.next_event_id,
@@ -1707,6 +3174,13 @@ impl BrimdropEngine {
                 message: "engine mutex poisoned".into(),
             })?;
             guard.peer_connections.clear();
+            guard.pending_file_offers.clear();
+            guard.idle_mode = false;
+            for latest in guard.clipboard_latest.values_mut() {
+                latest.peer_has = false;
+            }
+            let _ = guard.sessions.flush();
+            let _ = guard.routes.flush();
             guard.connection_state = FfiConnectionState::Stopped;
             guard.active_device_id = None;
             guard.active_route_id = None;
@@ -1721,6 +3195,7 @@ impl BrimdropEngine {
                 None,
                 None,
             );
+            guard.event_cv.notify_all();
             (guard.transport.take(), guard.accept_task.take())
         };
 
@@ -2063,16 +3538,31 @@ impl BrimdropEngine {
                 Arc::clone(&self.state),
                 Arc::clone(&self.next_event_id),
             );
-            guard.peer_connections.insert(session.device_id.clone(), conn);
+            guard.peer_connections.insert(session.device_id.clone(), conn.clone());
             guard.connection_state = FfiConnectionState::Connected;
             Self::record_reconnect_sample_locked(&mut guard, elapsed_ms);
-            if let Some(rid) = guard.active_route_id.clone() {
+            let active_rid = guard.active_route_id.clone();
+            if let Some(ref rid) = active_rid {
                 let _ = guard.routes.set_active_route(
                     &session.device_id,
-                    &rid,
+                    rid,
                     Some(elapsed_ms as f64),
                     now,
                 );
+            }
+            if let Some((clip_env, clip_sha)) = Self::on_peer_established_locked(
+                &mut guard,
+                &self.next_event_id,
+                &session.device_id,
+                active_rid,
+            ) {
+                self.runtime.spawn(Self::push_clip_task(
+                    conn,
+                    clip_env,
+                    Arc::clone(&self.state),
+                    session.device_id.clone(),
+                    clip_sha,
+                ));
             }
         }
 
@@ -2333,53 +3823,181 @@ impl BrimdropEngine {
         body: String,
         is_sensitive_otp: bool,
     ) -> Result<(), FfiError> {
-        // Explicit OTP guard: Android blocks sensitive OTP notifications; Brimdrop strictly refuses to forward them.
-        enforce_otp_policy(&title, &body, is_sensitive_otp)?;
+        self.send_notification_impl(device_id, None, app_name, title, body, is_sensitive_otp)
+    }
 
-        let (envelope, conn_opt) = {
-            let mut guard = self.state.lock().map_err(|_| FfiError::TransportError {
-                message: "engine mutex poisoned".into(),
-            })?;
+    /// Forwards a phone notification using the platform's own key (e.g. Android `sbn.key`, <= 256 B)
+    /// so inline reply & dismiss events from Mac round-trip with the exact same ID.
+    pub fn send_notification_with_id(
+        &self,
+        device_id: String,
+        notification_id: String,
+        app_name: String,
+        title: String,
+        body: String,
+        is_sensitive_otp: bool,
+    ) -> Result<(), FfiError> {
+        let trimmed = notification_id.trim();
+        if trimmed.is_empty() || trimmed.len() > MAX_NOTIFICATION_ID_BYTES {
+            return Err(FfiError::InvalidInput {
+                message: format!(
+                    "notification_id must be 1..={MAX_NOTIFICATION_ID_BYTES} bytes"
+                ),
+            });
+        }
+        self.send_notification_impl(
+            device_id,
+            Some(trimmed.to_string()),
+            app_name,
+            title,
+            body,
+            is_sensitive_otp,
+        )
+    }
+
+    /// Updates local clipboard state for `device_id` with echo prevention & offline queueing.
+    /// Returns `Unchanged` when the content hash matches the latest known clip (local or remote),
+    /// `Sent` when delivered immediately, or `PendingOffline` when stored for push on reconnect.
+    pub fn set_local_clipboard(
+        &self,
+        device_id: String,
+        mime_type: String,
+        text: Option<String>,
+        payload_b64: Option<String>,
+        updated_at_ms: i64,
+    ) -> Result<FfiClipboardSyncOutcome, FfiError> {
+        validate_clip_input(&text, &payload_b64)?;
+        let sha = clip_sha256_hex(&mime_type, text.as_deref(), payload_b64.as_deref());
+        let ts_ms = if updated_at_ms <= 0 {
+            now_millis_i64()
+        } else {
+            updated_at_ms
+        };
+
+        let (conn_opt, env_opt, route_id, clip_id) = {
+            let mut guard = self.lock_state()?;
             guard.sessions.get_active(&device_id)?;
             let route_id = Self::resolve_active_route_id(&guard, &device_id)?;
             guard
                 .routes
-                .check_permission(&device_id, &route_id, ScopeKind::Notifications)?;
+                .check_permission(&device_id, &route_id, ScopeKind::Clipboard)?;
 
-            let (seq, session_token) = guard.sessions.next_outgoing_seq(&device_id)?;
-            let now = now_unix_secs();
-            let env = WireEnvelope::seal(
-                guard.local_node_id.clone(),
-                &session_token,
-                seq,
-                now,
-                WireFrame::NotificationEvent {
-                    id: format!("notif-{seq}"),
-                    app_name: app_name.clone(),
-                    title: title.clone(),
-                    body: body.clone(),
-                    timestamp_unix: now,
-                    is_sensitive_otp: false,
+            if let Some(existing) = guard.clipboard_latest.get_mut(&device_id) {
+                if existing.sha256_hex == sha {
+                    // Hydrate in-memory content if loaded from `clipboard_meta.json` after restart.
+                    if existing.text.is_none() && existing.payload_b64.is_none() {
+                        existing.text = text;
+                        existing.payload_b64 = payload_b64;
+                        existing.mime_type = mime_type;
+                    }
+                    return Ok(FfiClipboardSyncOutcome::Unchanged);
+                }
+            }
+
+            let local_origin = guard.local_node_id.clone();
+            guard.clipboard_latest.insert(
+                device_id.clone(),
+                ClipLatest {
+                    mime_type: mime_type.clone(),
+                    text: text.clone(),
+                    payload_b64: payload_b64.clone(),
+                    sha256_hex: sha.clone(),
+                    updated_at_ms: ts_ms,
+                    origin_local: true,
+                    origin_device_id: local_origin.clone(),
+                    peer_has: false,
+                    last_synced_at_ms: None,
                 },
-            )?;
-            let conn_opt = guard.peer_connections.get(&device_id).cloned();
-            Self::push_event_locked(
-                &mut guard,
-                &self.next_event_id,
-                FfiEventKind::NotificationSent,
-                Some(device_id.clone()),
-                Some(route_id),
-                Some(format!("{app_name}: {title}")),
-                Some(body),
-                None,
             );
-            (env, conn_opt)
+            Self::save_clipboard_meta_locked(&guard);
+
+            let conn_opt = Self::live_conn_locked(&guard, &device_id);
+            if conn_opt.is_some() {
+                let (seq, session_token) = guard.sessions.next_outgoing_seq(&device_id)?;
+                let clip_id = format!("clip-{seq}");
+                let env = WireEnvelope::seal(
+                    guard.local_node_id.clone(),
+                    &session_token,
+                    seq,
+                    now_unix_secs(),
+                    WireFrame::ClipboardSync {
+                        id: clip_id.clone(),
+                        mime_type: mime_type.clone(),
+                        text: text.clone(),
+                        payload_b64: payload_b64.clone(),
+                        sha256_hex: sha.clone(),
+                        updated_at_ms: ts_ms,
+                        origin_device_id: local_origin,
+                    },
+                )?;
+                (conn_opt, Some(env), route_id, clip_id)
+            } else {
+                (None, None, route_id, String::new())
+            }
         };
 
-        if let Some(conn) = conn_opt {
-            self.dispatch_control_envelope(conn, envelope, "notif")?;
+        let Some((conn, env)) = conn_opt.zip(env_opt) else {
+            return Ok(FfiClipboardSyncOutcome::PendingOffline);
+        };
+
+        match self.dispatch_on(&device_id, conn, env, "clipboard") {
+            Ok(()) => {
+                let synced_at = now_millis_i64();
+                if let Ok(mut guard) = self.state.lock() {
+                    if let Some(l) = guard.clipboard_latest.get_mut(&device_id) {
+                        if l.sha256_hex == sha {
+                            l.peer_has = true;
+                            l.last_synced_at_ms = Some(synced_at);
+                        }
+                    }
+                    let hist = guard.clipboard_history.entry(device_id.clone()).or_default();
+                    if hist.len() >= 10 {
+                        hist.pop_front();
+                    }
+                    hist.push_back(ClipboardHistoryRecord {
+                        id: clip_id,
+                        mime_type: mime_type.clone(),
+                        text: text.clone(),
+                        payload_b64,
+                        sha256_hex: sha,
+                        timestamp_unix: (ts_ms.max(0) / 1000) as u64,
+                    });
+                    Self::push_event_locked(
+                        &mut guard,
+                        &self.next_event_id,
+                        FfiEventKind::ClipboardSent,
+                        Some(device_id),
+                        Some(route_id),
+                        Some("Clipboard synced".into()),
+                        text.or_else(|| Some(format!("[{mime_type}]"))),
+                        None,
+                    );
+                }
+                Ok(FfiClipboardSyncOutcome::Sent)
+            }
+            Err(FfiError::NotConnected { .. }) => Ok(FfiClipboardSyncOutcome::PendingOffline),
+            Err(e) => Err(e),
         }
-        Ok(())
+    }
+
+    /// Returns the reconciled clipboard status for `device_id`, if any clip has been seen.
+    pub fn clipboard_state(&self, device_id: String) -> Option<FfiClipboardState> {
+        let guard = self.state.lock().ok()?;
+        let latest = guard.clipboard_latest.get(&device_id)?;
+        let preview = match (&latest.text, &latest.payload_b64) {
+            (Some(t), _) => t.chars().take(120).collect(),
+            (None, Some(_)) => format!("[{}]", latest.mime_type),
+            (None, None) => String::new(),
+        };
+        Some(FfiClipboardState {
+            mime_type: latest.mime_type.clone(),
+            preview,
+            sha256_hex: latest.sha256_hex.clone(),
+            updated_at_ms: latest.updated_at_ms,
+            origin_is_local: latest.origin_local,
+            peer_in_sync: latest.peer_has,
+            last_synced_at_ms: latest.last_synced_at_ms,
+        })
     }
 
     pub fn send_clipboard(&self, device_id: String, text: String) -> Result<(), FfiError> {
@@ -2393,92 +4011,29 @@ impl BrimdropEngine {
         text: Option<String>,
         payload_b64: Option<String>,
     ) -> Result<(), FfiError> {
-        if let Some(ref t) = text {
-            if t.len() > MAX_CLIPBOARD_TEXT_BYTES {
-                return Err(FfiError::InvalidInput {
-                    message: format!("clipboard text exceeds {MAX_CLIPBOARD_TEXT_BYTES} bytes"),
-                });
+        match self.set_local_clipboard(
+            device_id.clone(),
+            mime_type,
+            text,
+            payload_b64,
+            now_millis_i64(),
+        )? {
+            FfiClipboardSyncOutcome::Sent => Ok(()),
+            FfiClipboardSyncOutcome::PendingOffline => Err(not_connected(&device_id)),
+            FfiClipboardSyncOutcome::Unchanged => {
+                // If already known, still verify we are connected and push if peer missed it.
+                let is_connected = self
+                    .state
+                    .lock()
+                    .ok()
+                    .and_then(|g| Self::live_conn_locked(&g, &device_id))
+                    .is_some();
+                if !is_connected {
+                    return Err(not_connected(&device_id));
+                }
+                self.ensure_clip_pushed(&device_id)
             }
         }
-        if let Some(ref b) = payload_b64 {
-            if b.len() > (MAX_CLIPBOARD_IMAGE_BYTES * 4 / 3 + 16) {
-                return Err(FfiError::InvalidInput {
-                    message: format!("clipboard binary payload exceeds {MAX_CLIPBOARD_IMAGE_BYTES} bytes"),
-                });
-            }
-        }
-        if text.is_none() && payload_b64.is_none() {
-            return Err(FfiError::InvalidInput {
-                message: "clipboard item requires text or payload_b64".into(),
-            });
-        }
-        let mut hasher = Sha256::new();
-        hasher.update(mime_type.as_bytes());
-        if let Some(ref t) = text {
-            hasher.update(t.as_bytes());
-        }
-        if let Some(ref b) = payload_b64 {
-            hasher.update(b.as_bytes());
-        }
-        let sha256_hex = hex::encode(hasher.finalize());
-
-        let (envelope, conn_opt) = {
-            let mut guard = self.state.lock().map_err(|_| FfiError::TransportError {
-                message: "engine mutex poisoned".into(),
-            })?;
-            guard.sessions.get_active(&device_id)?;
-            let route_id = Self::resolve_active_route_id(&guard, &device_id)?;
-            guard
-                .routes
-                .check_permission(&device_id, &route_id, ScopeKind::Clipboard)?;
-
-            let (seq, session_token) = guard.sessions.next_outgoing_seq(&device_id)?;
-            let now = now_unix_secs();
-            let clip_id = format!("clip-{seq}");
-            let env = WireEnvelope::seal(
-                guard.local_node_id.clone(),
-                &session_token,
-                seq,
-                now,
-                WireFrame::ClipboardEvent {
-                    id: clip_id.clone(),
-                    mime_type: mime_type.clone(),
-                    text: text.clone(),
-                    payload_b64: payload_b64.clone(),
-                    sha256_hex: sha256_hex.clone(),
-                    timestamp_unix: now,
-                },
-            )?;
-            let hist = guard.clipboard_history.entry(device_id.clone()).or_default();
-            if hist.len() >= 10 {
-                hist.pop_front();
-            }
-            hist.push_back(ClipboardHistoryRecord {
-                id: clip_id,
-                mime_type: mime_type.clone(),
-                text: text.clone(),
-                payload_b64,
-                sha256_hex,
-                timestamp_unix: now,
-            });
-            let conn_opt = guard.peer_connections.get(&device_id).cloned();
-            Self::push_event_locked(
-                &mut guard,
-                &self.next_event_id,
-                FfiEventKind::ClipboardSent,
-                Some(device_id),
-                Some(route_id),
-                Some("Clipboard synced".into()),
-                text.or_else(|| Some(format!("[{mime_type}]"))),
-                None,
-            );
-            (env, conn_opt)
-        };
-
-        if let Some(conn) = conn_opt {
-            self.dispatch_control_envelope(conn, envelope, "clipboard")?;
-        }
-        Ok(())
     }
 
     pub fn clipboard_history(&self, device_id: String) -> Vec<ClipboardHistoryRecord> {
@@ -2496,37 +4051,23 @@ impl BrimdropEngine {
         notification_id: String,
         reply_text: String,
     ) -> Result<(), FfiError> {
-        if notification_id.trim().is_empty() || reply_text.trim().is_empty() || reply_text.len() > MAX_REPLY_BYTES {
+        if notification_id.trim().is_empty()
+            || reply_text.trim().is_empty()
+            || reply_text.len() > MAX_REPLY_BYTES
+        {
             return Err(FfiError::InvalidInput {
                 message: "invalid notification_id or reply_text".into(),
             });
         }
-        let (envelope, conn_opt) = {
-            let mut guard = self.state.lock().map_err(|_| FfiError::TransportError {
-                message: "engine mutex poisoned".into(),
-            })?;
-            guard.sessions.get_active(&device_id)?;
-            let route_id = Self::resolve_active_route_id(&guard, &device_id)?;
-            guard
-                .routes
-                .check_permission(&device_id, &route_id, ScopeKind::Notifications)?;
-            let (seq, session_token) = guard.sessions.next_outgoing_seq(&device_id)?;
-            let env = WireEnvelope::seal(
-                guard.local_node_id.clone(),
-                &session_token,
-                seq,
-                now_unix_secs(),
-                WireFrame::NotificationReply {
-                    notification_id: notification_id.clone(),
-                    reply_text: reply_text.clone(),
-                },
-            )?;
-            let conn_opt = guard.peer_connections.get(&device_id).cloned();
-            (env, conn_opt)
-        };
-        if let Some(conn) = conn_opt {
-            self.dispatch_control_envelope(conn, envelope, "reply")?;
-        }
+        self.send_control_frame(
+            &device_id,
+            Some(ScopeKind::Notifications),
+            "reply",
+            move |_| WireFrame::NotificationReply {
+                notification_id,
+                reply_text,
+            },
+        )?;
         Ok(())
     }
 
@@ -2540,31 +4081,12 @@ impl BrimdropEngine {
                 message: "notification_id must not be empty".into(),
             });
         }
-        let (envelope, conn_opt) = {
-            let mut guard = self.state.lock().map_err(|_| FfiError::TransportError {
-                message: "engine mutex poisoned".into(),
-            })?;
-            guard.sessions.get_active(&device_id)?;
-            let route_id = Self::resolve_active_route_id(&guard, &device_id)?;
-            guard
-                .routes
-                .check_permission(&device_id, &route_id, ScopeKind::Notifications)?;
-            let (seq, session_token) = guard.sessions.next_outgoing_seq(&device_id)?;
-            let env = WireEnvelope::seal(
-                guard.local_node_id.clone(),
-                &session_token,
-                seq,
-                now_unix_secs(),
-                WireFrame::NotificationDismiss {
-                    notification_id: notification_id.clone(),
-                },
-            )?;
-            let conn_opt = guard.peer_connections.get(&device_id).cloned();
-            (env, conn_opt)
-        };
-        if let Some(conn) = conn_opt {
-            self.dispatch_control_envelope(conn, envelope, "dismiss")?;
-        }
+        self.send_control_frame(
+            &device_id,
+            Some(ScopeKind::Notifications),
+            "dismiss",
+            move |_| WireFrame::NotificationDismiss { notification_id },
+        )?;
         Ok(())
     }
 
@@ -2584,31 +4106,36 @@ impl BrimdropEngine {
                 telemetry.updated_at_unix
             },
         };
-        let (envelope, conn_opt) = {
-            let mut guard = self.state.lock().map_err(|_| FfiError::TransportError {
-                message: "engine mutex poisoned".into(),
-            })?;
+        let (envelope_opt, conn_opt) = {
+            let mut guard = self.lock_state()?;
             guard.sessions.get_active(&device_id)?;
-            let (seq, session_token) = guard.sessions.next_outgoing_seq(&device_id)?;
             guard.telemetry.insert(device_id.clone(), clamped.clone());
-            let env = WireEnvelope::seal(
-                guard.local_node_id.clone(),
-                &session_token,
-                seq,
-                now_unix_secs(),
-                WireFrame::DeviceTelemetry {
-                    battery_percent: clamped.battery_percent,
-                    is_charging: clamped.is_charging,
-                    network_type: clamped.network_type,
-                    free_storage_mb: clamped.free_storage_mb,
-                    updated_at_unix: clamped.updated_at_unix,
-                },
-            )?;
-            let conn_opt = guard.peer_connections.get(&device_id).cloned();
-            (env, conn_opt)
+            if let Some(conn) = Self::live_conn_locked(&guard, &device_id) {
+                let (seq, session_token) = guard.sessions.next_outgoing_seq(&device_id)?;
+                let env = WireEnvelope::seal(
+                    guard.local_node_id.clone(),
+                    &session_token,
+                    seq,
+                    now_unix_secs(),
+                    WireFrame::DeviceTelemetry {
+                        battery_percent: clamped.battery_percent,
+                        is_charging: clamped.is_charging,
+                        network_type: clamped.network_type,
+                        free_storage_mb: clamped.free_storage_mb,
+                        updated_at_unix: clamped.updated_at_unix,
+                    },
+                )?;
+                (Some(env), Some(conn))
+            } else {
+                (None, None)
+            }
         };
-        if let Some(conn) = conn_opt {
-            self.dispatch_control_envelope(conn, envelope, "telemetry")?;
+        if let (Some(conn), Some(envelope)) = (conn_opt, envelope_opt) {
+            if let Err(e) = self.dispatch_on(&device_id, conn, envelope, "telemetry") {
+                if !matches!(e, FfiError::NotConnected { .. }) {
+                    return Err(e);
+                }
+            }
         }
         Ok(())
     }
@@ -2627,28 +4154,34 @@ impl BrimdropEngine {
         stop: bool,
     ) -> Result<(), FfiError> {
         let clamped_secs = duration_secs.clamp(1, MAX_RING_SECS);
-        let (envelope, conn_opt) = {
-            let mut guard = self.state.lock().map_err(|_| FfiError::TransportError {
-                message: "engine mutex poisoned".into(),
-            })?;
-            guard.sessions.get_active(&device_id)?;
-            let (seq, session_token) = guard.sessions.next_outgoing_seq(&device_id)?;
-            let env = WireEnvelope::seal(
-                guard.local_node_id.clone(),
-                &session_token,
-                seq,
-                now_unix_secs(),
-                WireFrame::RingPhone {
-                    duration_secs: clamped_secs,
-                    stop,
-                },
-            )?;
-            let conn_opt = guard.peer_connections.get(&device_id).cloned();
-            (env, conn_opt)
-        };
-        if let Some(conn) = conn_opt {
-            self.dispatch_control_envelope(conn, envelope, "ring")?;
+        self.send_control_frame(&device_id, None, "ring", move |_| WireFrame::RingPhone {
+            duration_secs: clamped_secs,
+            stop,
+        })?;
+        Ok(())
+    }
+
+    /// Reports live phone ring status back to the Mac (`started` | `stopped_on_phone` |
+    /// `stopped_from_mac` | `timeout` | `error`). Returns `NotConnected` when offline.
+    pub fn report_ring_state(
+        &self,
+        device_id: String,
+        ringing: bool,
+        reason: String,
+    ) -> Result<(), FfiError> {
+        let trimmed = reason.trim();
+        if trimmed.is_empty() {
+            return Err(FfiError::InvalidInput {
+                message: "reason must not be empty".into(),
+            });
         }
+        let reason_clamped: String = trimmed.chars().take(64).collect();
+        self.send_control_frame(&device_id, None, "ring_state", move |_| {
+            WireFrame::RingState {
+                ringing,
+                reason: reason_clamped,
+            }
+        })?;
         Ok(())
     }
 
@@ -2656,27 +4189,10 @@ impl BrimdropEngine {
         let safe_url = validate_open_url(&url).map_err(|e| FfiError::InvalidInput {
             message: e.to_string(),
         })?;
-        let (envelope, conn_opt) = {
-            let mut guard = self.state.lock().map_err(|_| FfiError::TransportError {
-                message: "engine mutex poisoned".into(),
-            })?;
-            guard.sessions.get_active(&device_id)?;
-            let (seq, session_token) = guard.sessions.next_outgoing_seq(&device_id)?;
-            let env = WireEnvelope::seal(
-                guard.local_node_id.clone(),
-                &session_token,
-                seq,
-                now_unix_secs(),
-                WireFrame::OpenUrl {
-                    url: safe_url.clone(),
-                },
-            )?;
-            let conn_opt = guard.peer_connections.get(&device_id).cloned();
-            (env, conn_opt)
-        };
-        if let Some(conn) = conn_opt {
-            self.dispatch_control_envelope(conn, envelope, "url")?;
-        }
+        let url_wire = safe_url.clone();
+        self.send_control_frame(&device_id, None, "url", move |_| WireFrame::OpenUrl {
+            url: url_wire,
+        })?;
         Ok(safe_url)
     }
 
@@ -2685,27 +4201,11 @@ impl BrimdropEngine {
         device_id: String,
         action: FfiMediaAction,
     ) -> Result<(), FfiError> {
-        let (envelope, conn_opt) = {
-            let mut guard = self.state.lock().map_err(|_| FfiError::TransportError {
-                message: "engine mutex poisoned".into(),
-            })?;
-            guard.sessions.get_active(&device_id)?;
-            let (seq, session_token) = guard.sessions.next_outgoing_seq(&device_id)?;
-            let env = WireEnvelope::seal(
-                guard.local_node_id.clone(),
-                &session_token,
-                seq,
-                now_unix_secs(),
-                WireFrame::MediaControl {
-                    action: action.into(),
-                },
-            )?;
-            let conn_opt = guard.peer_connections.get(&device_id).cloned();
-            (env, conn_opt)
-        };
-        if let Some(conn) = conn_opt {
-            self.dispatch_control_envelope(conn, envelope, "media")?;
-        }
+        self.send_control_frame(&device_id, None, "media", move |_| {
+            WireFrame::MediaControl {
+                action: action.into(),
+            }
+        })?;
         Ok(())
     }
 
@@ -2714,33 +4214,19 @@ impl BrimdropEngine {
         device_id: String,
         items: Vec<RecentMediaRecord>,
     ) -> Result<(), FfiError> {
-        let entries: Vec<RecentMediaEntry> = items.iter().cloned().map(RecentMediaEntry::from).collect();
+        let entries: Vec<RecentMediaEntry> =
+            items.iter().cloned().map(RecentMediaEntry::from).collect();
         validate_recent_media(&entries).map_err(|e| FfiError::InvalidInput {
             message: e.to_string(),
         })?;
-        let (envelope, conn_opt) = {
-            let mut guard = self.state.lock().map_err(|_| FfiError::TransportError {
-                message: "engine mutex poisoned".into(),
-            })?;
-            guard.sessions.get_active(&device_id)?;
-            let route_id = Self::resolve_active_route_id(&guard, &device_id)?;
-            guard
-                .routes
-                .check_permission(&device_id, &route_id, ScopeKind::Files)?;
-            guard.recent_media.insert(device_id.clone(), items);
-            let (seq, session_token) = guard.sessions.next_outgoing_seq(&device_id)?;
-            let env = WireEnvelope::seal(
-                guard.local_node_id.clone(),
-                &session_token,
-                seq,
-                now_unix_secs(),
-                WireFrame::RecentMediaPublish { items: entries },
-            )?;
-            let conn_opt = guard.peer_connections.get(&device_id).cloned();
-            (env, conn_opt)
-        };
-        if let Some(conn) = conn_opt {
-            self.dispatch_control_envelope(conn, envelope, "recent_media")?;
+        self.send_control_frame(
+            &device_id,
+            Some(ScopeKind::Files),
+            "recent_media",
+            move |_| WireFrame::RecentMediaPublish { items: entries },
+        )?;
+        if let Ok(mut guard) = self.state.lock() {
+            guard.recent_media.insert(device_id, items);
         }
         Ok(())
     }
@@ -2763,38 +4249,20 @@ impl BrimdropEngine {
                 message: "media_id must not be empty".into(),
             });
         }
-        let (envelope, conn_opt) = {
-            let mut guard = self.state.lock().map_err(|_| FfiError::TransportError {
-                message: "engine mutex poisoned".into(),
-            })?;
-            guard.sessions.get_active(&device_id)?;
-            let route_id = Self::resolve_active_route_id(&guard, &device_id)?;
-            guard
-                .routes
-                .check_permission(&device_id, &route_id, ScopeKind::Files)?;
-            let (seq, session_token) = guard.sessions.next_outgoing_seq(&device_id)?;
-            let env = WireEnvelope::seal(
-                guard.local_node_id.clone(),
-                &session_token,
-                seq,
-                now_unix_secs(),
-                WireFrame::MediaPullRequest { media_id },
-            )?;
-            let conn_opt = guard.peer_connections.get(&device_id).cloned();
-            (env, conn_opt)
-        };
-        if let Some(conn) = conn_opt {
-            self.dispatch_control_envelope(conn, envelope, "media_pull")?;
-        }
+        self.send_control_frame(
+            &device_id,
+            Some(ScopeKind::Files),
+            "media_pull",
+            move |_| WireFrame::MediaPullRequest { media_id },
+        )?;
         Ok(())
     }
 
     pub fn set_trusted_auto_accept(&self, device_id: String, enabled: bool) -> Result<(), FfiError> {
-        let mut guard = self.state.lock().map_err(|_| FfiError::TransportError {
-            message: "engine mutex poisoned".into(),
-        })?;
+        let mut guard = self.lock_state()?;
         guard.sessions.get_active(&device_id)?;
         guard.trusted_auto_accept.insert(device_id, enabled);
+        Self::save_device_prefs_locked(&guard);
         Ok(())
     }
 
@@ -2804,6 +4272,20 @@ impl BrimdropEngine {
             .ok()
             .and_then(|g| g.trusted_auto_accept.get(&device_id).copied())
             .unwrap_or(true)
+    }
+
+    /// Accepts or declines a pending `IncomingFileOffer` gated when auto-accept is disabled.
+    /// Returns `true` if a waiting offer was resolved, `false` if it already expired or finished.
+    pub fn respond_to_file_offer(&self, transfer_id: String, accept: bool) -> bool {
+        let tx = self
+            .state
+            .lock()
+            .ok()
+            .and_then(|mut g| g.pending_file_offers.remove(&transfer_id));
+        match tx {
+            Some(sender) => sender.send(accept).is_ok(),
+            None => false,
+        }
     }
 
     /// Exports opt-in zero-PII diagnostics JSON (contains ZERO notification text, ZERO clipboard
@@ -2865,181 +4347,33 @@ impl BrimdropEngine {
         device_id: String,
         file_path: String,
     ) -> Result<TransferReceipt, FfiError> {
-        let (route_id, conn_opt) = {
-            let guard = self.state.lock().map_err(|_| FfiError::TransportError {
-                message: "engine mutex poisoned".into(),
-            })?;
-            guard.sessions.get_active(&device_id)?;
-            let route_id = Self::resolve_active_route_id(&guard, &device_id)?;
-            guard
-                .routes
-                .check_permission(&device_id, &route_id, ScopeKind::Files)?;
-            (route_id, guard.peer_connections.get(&device_id).cloned())
-        };
+        self.send_file_impl(device_id, PathBuf::from(file_path), None)
+    }
 
-        let file_len = std::fs::metadata(&file_path).map(|m| m.len()).unwrap_or(0);
-        let chunk_size = if file_len >= 4 * 1024 * 1024 {
-            LARGE_CHUNK_SIZE
-        } else {
-            DEFAULT_CHUNK_SIZE
-        };
-        let sender = FileSender::prepare(&file_path, chunk_size, None)?;
-        let transfer_id = sender.manifest.transfer_id.clone();
-        let file_name = sender.manifest.file_name.clone();
-        let total_bytes = sender.manifest.file_size;
-
-        let cancel_flag = Arc::new(AtomicBool::new(false));
-        if let Ok(mut guard) = self.state.lock() {
-            guard
-                .active_transfer_cancels
-                .insert(transfer_id.clone(), Arc::clone(&cancel_flag));
-            guard.active_transfer_progress.insert(
-                transfer_id.clone(),
-                TransferProgressRecord {
-                    transfer_id: transfer_id.clone(),
-                    device_id: device_id.clone(),
-                    file_name: file_name.clone(),
-                    bytes_transferred: 0,
-                    total_bytes,
-                    throughput_mbps: 0.0,
-                    eta_secs: 0,
-                    cancelled: false,
-                },
-            );
+    /// Sends a seekable file directly from an open Unix file descriptor (e.g. an Android SAF
+    /// `ParcelFileDescriptor`) without a staging copy. Duplicates `fd` internally so the caller
+    /// retains ownership of its descriptor.
+    pub fn send_file_fd(
+        &self,
+        device_id: String,
+        fd: i32,
+        display_name: String,
+    ) -> Result<TransferReceipt, FfiError> {
+        #[cfg(unix)]
+        {
+            let owned = dup_caller_fd(fd)?;
+            let path = reopenable_fd_path(&owned)?;
+            let res = self.send_file_impl(device_id, path, Some(display_name));
+            drop(owned);
+            res
         }
-
-        let state_cb = Arc::clone(&self.state);
-        let counter_cb = Arc::clone(&self.next_event_id);
-        let tid_cb = transfer_id.clone();
-        let dev_cb = device_id.clone();
-        let route_cb = route_id.clone();
-        let fname_cb = file_name.clone();
-        let progress_cb: TransferProgressCallback = Arc::new(move |done, total, mbps| {
-            let remaining_mib = total.saturating_sub(done) as f64 / (1024.0 * 1024.0);
-            let eta_secs = if mbps > 0.01 {
-                (remaining_mib / mbps).ceil() as u64
-            } else {
-                0
-            };
-            if let Ok(mut guard) = state_cb.lock() {
-                guard.active_transfer_progress.insert(
-                    tid_cb.clone(),
-                    TransferProgressRecord {
-                        transfer_id: tid_cb.clone(),
-                        device_id: dev_cb.clone(),
-                        file_name: fname_cb.clone(),
-                        bytes_transferred: done,
-                        total_bytes: total,
-                        throughput_mbps: mbps,
-                        eta_secs,
-                        cancelled: false,
-                    },
-                );
-                let payload_json = serde_json::json!({
-                    "transfer_id": tid_cb,
-                    "file_name": fname_cb,
-                    "bytes_transferred": done,
-                    "total_bytes": total,
-                    "throughput_mbps": (mbps * 10.0).round() / 10.0,
-                    "eta_secs": eta_secs,
-                })
-                .to_string();
-                Self::push_event_locked(
-                    &mut guard,
-                    &counter_cb,
-                    FfiEventKind::TransferProgress,
-                    Some(dev_cb.clone()),
-                    Some(route_cb.clone()),
-                    Some(fname_cb.clone()),
-                    Some(format!("{:.1} MB/s", mbps)),
-                    Some(payload_json),
-                );
-            }
-        });
-
-        let delivered = if let Some(conn) = conn_opt {
-            let send_res = if file_len >= 4 * 1024 * 1024 {
-                self.runtime
-                    .block_on(send_file_striped_over_connection_with_controls(
-                        &conn,
-                        &sender,
-                        4,
-                        None,
-                        false,
-                        Some(Arc::clone(&cancel_flag)),
-                        Some(progress_cb),
-                    ))
-            } else {
-                self.runtime
-                    .block_on(send_file_over_connection_with_controls(
-                        &conn,
-                        &sender,
-                        None,
-                        false,
-                        Some(Arc::clone(&cancel_flag)),
-                        Some(progress_cb),
-                    ))
-            };
-            if let Ok(mut guard) = self.state.lock() {
-                guard.active_transfer_cancels.remove(&transfer_id);
-                guard.active_transfer_progress.remove(&transfer_id);
-            }
-            let outcome = send_res?;
-            outcome.completed
-        } else {
-            if let Ok(mut guard) = self.state.lock() {
-                guard.active_transfer_cancels.remove(&transfer_id);
-                guard.active_transfer_progress.remove(&transfer_id);
-            }
-            false
-        };
-
-        let was_cancelled = cancel_flag.load(Ordering::Relaxed);
-        if let Ok(mut guard) = self.state.lock() {
-            if was_cancelled && !delivered {
-                Self::push_event_locked(
-                    &mut guard,
-                    &self.next_event_id,
-                    FfiEventKind::TransferCancelled,
-                    Some(device_id),
-                    Some(route_id.clone()),
-                    Some(sender.manifest.file_name.clone()),
-                    Some("Transfer paused — checkpoint retained for instant resume".into()),
-                    Some(
-                        serde_json::json!({
-                            "transfer_id": sender.manifest.transfer_id,
-                            "file_name": sender.manifest.file_name,
-                        })
-                        .to_string(),
-                    ),
-                );
-            } else {
-                Self::push_event_locked(
-                    &mut guard,
-                    &self.next_event_id,
-                    FfiEventKind::FileSent,
-                    Some(device_id),
-                    Some(route_id.clone()),
-                    Some(sender.manifest.file_name.clone()),
-                    Some(format!(
-                        "{} bytes (SHA-256 {}...)",
-                        sender.manifest.file_size,
-                        &sender.manifest.file_sha256_hex[..12]
-                    )),
-                    None,
-                );
-            }
+        #[cfg(not(unix))]
+        {
+            let _ = (device_id, fd, display_name);
+            Err(FfiError::InvalidInput {
+                message: "send_file_fd is only supported on Unix platforms".into(),
+            })
         }
-
-        Ok(TransferReceipt {
-            transfer_id: sender.manifest.transfer_id,
-            file_name: sender.manifest.file_name,
-            file_size: sender.manifest.file_size,
-            total_chunks: sender.manifest.total_chunks,
-            sha256_hex: sender.manifest.file_sha256_hex,
-            route_id,
-            delivered,
-        })
     }
 
     /// Signals an active transfer to pause/cancel cleanly while preserving its resume checkpoint.
@@ -3072,27 +4406,27 @@ impl BrimdropEngine {
         device_id: String,
         folder_path: String,
     ) -> Result<BatchTransferReceipt, FfiError> {
-        let (route_id, conn_opt) = {
-            let guard = self.state.lock().map_err(|_| FfiError::TransportError {
-                message: "engine mutex poisoned".into(),
-            })?;
-            guard.sessions.get_active(&device_id)?;
-            let route_id = Self::resolve_active_route_id(&guard, &device_id)?;
-            guard
-                .routes
-                .check_permission(&device_id, &route_id, ScopeKind::Files)?;
-            (route_id, guard.peer_connections.get(&device_id).cloned())
-        };
-
+        let (route_id, conn) = self.require_files_route(&device_id)?;
         let (batch, senders) = prepare_folder(&folder_path, DEFAULT_CHUNK_SIZE)?;
-
-        let (delivered_files, corrupt_files) = if let Some(conn) = conn_opt {
-            let summary = self
-                .runtime
-                .block_on(send_batch_over_connection(&conn, &batch, &senders, 6))?;
-            (summary.files_completed, summary.corrupt_files)
-        } else {
-            (0, 0)
+        let summary = match self
+            .runtime
+            .block_on(send_batch_over_connection(&conn, &batch, &senders, 6))
+        {
+            Ok(s) => s,
+            Err(e) => {
+                if conn.close_reason().is_some() {
+                    if let Ok(mut guard) = self.state.lock() {
+                        Self::drop_peer_connection_locked(
+                            &mut guard,
+                            &self.next_event_id,
+                            &device_id,
+                            conn.stable_id(),
+                        );
+                    }
+                    return Err(not_connected(&device_id));
+                }
+                return Err(e.into());
+            }
         };
 
         if let Ok(mut guard) = self.state.lock() {
@@ -3115,8 +4449,8 @@ impl BrimdropEngine {
             batch_id: batch.batch_id,
             total_files: batch.total_files,
             total_bytes: batch.total_bytes,
-            delivered_files,
-            corrupt_files,
+            delivered_files: summary.files_completed,
+            corrupt_files: summary.corrupt_files,
             route_id,
         })
     }
@@ -3126,28 +4460,28 @@ impl BrimdropEngine {
         device_id: String,
         file_paths: Vec<String>,
     ) -> Result<BatchTransferReceipt, FfiError> {
-        let (route_id, conn_opt) = {
-            let guard = self.state.lock().map_err(|_| FfiError::TransportError {
-                message: "engine mutex poisoned".into(),
-            })?;
-            guard.sessions.get_active(&device_id)?;
-            let route_id = Self::resolve_active_route_id(&guard, &device_id)?;
-            guard
-                .routes
-                .check_permission(&device_id, &route_id, ScopeKind::Files)?;
-            (route_id, guard.peer_connections.get(&device_id).cloned())
-        };
-
+        let (route_id, conn) = self.require_files_route(&device_id)?;
         let paths: Vec<PathBuf> = file_paths.into_iter().map(PathBuf::from).collect();
         let (batch, senders) = prepare_batch(&paths, DEFAULT_CHUNK_SIZE)?;
-
-        let (delivered_files, corrupt_files) = if let Some(conn) = conn_opt {
-            let summary = self
-                .runtime
-                .block_on(send_batch_over_connection(&conn, &batch, &senders, 6))?;
-            (summary.files_completed, summary.corrupt_files)
-        } else {
-            (0, 0)
+        let summary = match self
+            .runtime
+            .block_on(send_batch_over_connection(&conn, &batch, &senders, 6))
+        {
+            Ok(s) => s,
+            Err(e) => {
+                if conn.close_reason().is_some() {
+                    if let Ok(mut guard) = self.state.lock() {
+                        Self::drop_peer_connection_locked(
+                            &mut guard,
+                            &self.next_event_id,
+                            &device_id,
+                            conn.stable_id(),
+                        );
+                    }
+                    return Err(not_connected(&device_id));
+                }
+                return Err(e.into());
+            }
         };
 
         if let Ok(mut guard) = self.state.lock() {
@@ -3157,7 +4491,7 @@ impl BrimdropEngine {
                 FfiEventKind::BatchCompleted,
                 Some(device_id),
                 Some(route_id.clone()),
-                Some(format!("Batch {} prepared", batch.batch_id)),
+                Some(format!("Batch {} transferred", batch.batch_id)),
                 Some(format!(
                     "{} files, {} bytes",
                     batch.total_files, batch.total_bytes
@@ -3170,8 +4504,8 @@ impl BrimdropEngine {
             batch_id: batch.batch_id,
             total_files: batch.total_files,
             total_bytes: batch.total_bytes,
-            delivered_files,
-            corrupt_files,
+            delivered_files: summary.files_completed,
+            corrupt_files: summary.corrupt_files,
             route_id,
         })
     }
@@ -3181,6 +4515,68 @@ impl BrimdropEngine {
             .lock()
             .map(|mut g| g.events.drain(..).collect())
             .unwrap_or_default()
+    }
+
+    /// Blocks until at least one event is queued, the engine stops, or `timeout_ms` elapses
+    /// (capped at 60,000 ms). Sleeps in the OS futex at ~0% CPU when idle and wakes in <1 ms on
+    /// any pushed event.
+    pub fn wait_for_events(&self, timeout_ms: u64) -> Vec<CoreEvent> {
+        let clamped_ms = timeout_ms.min(60_000);
+        let Ok(mut guard) = self.state.lock() else {
+            return Vec::new();
+        };
+        if guard.events.is_empty()
+            && clamped_ms > 0
+            && guard.connection_state != FfiConnectionState::Stopped
+        {
+            match self.event_cv.wait_timeout_while(
+                guard,
+                Duration::from_millis(clamped_ms),
+                |g| g.events.is_empty() && g.connection_state != FfiConnectionState::Stopped,
+            ) {
+                Ok((g, _)) => guard = g,
+                Err(poisoned) => guard = poisoned.into_inner().0,
+            }
+        }
+        guard.events.drain(..).collect()
+    }
+
+    /// Enters low-power idle mode (e.g. Android screen off with no active transfer): gracefully
+    /// closes idle QUIC peer connections so 5s per-path keepalives stop waking the mobile radio,
+    /// flushes pending persistence, and leaves paired state clean for instant reconnect.
+    /// No-op if any transfer or pending file offer is currently in flight.
+    pub fn enter_idle_mode(&self) {
+        let Ok(mut guard) = self.state.lock() else {
+            return;
+        };
+        if !guard.active_transfer_progress.is_empty() || !guard.pending_file_offers.is_empty() {
+            return;
+        }
+        guard.idle_mode = true;
+        let conns: Vec<Connection> = guard.peer_connections.drain().map(|(_, c)| c).collect();
+        for latest in guard.clipboard_latest.values_mut() {
+            latest.peer_has = false;
+        }
+        if guard.connection_state != FfiConnectionState::Stopped {
+            guard.connection_state = FfiConnectionState::Idle;
+            guard.active_device_id = None;
+            guard.active_route_id = None;
+            guard.active_route_kind = None;
+        }
+        let _ = guard.sessions.flush();
+        let _ = guard.routes.flush();
+        drop(guard);
+        for conn in conns {
+            conn.close(0u32.into(), b"idle");
+        }
+    }
+
+    /// Exits low-power idle mode so the app/service can immediately reconnect on screen wake or
+    /// user interaction.
+    pub fn exit_idle_mode(&self) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.idle_mode = false;
+        }
     }
 
     pub fn connection_status(&self) -> ConnectionStatus {
@@ -3269,7 +4665,7 @@ impl BrimdropEngine {
             let transfer_start = Instant::now();
             let send_outcome = send_file_over_connection(&conn, &sender, None, true).await?;
             let elapsed_secs = transfer_start.elapsed().as_secs_f64().max(1e-6);
-            let throughput_mbps = (payload_bytes as f64 / (1024.0 * 1024.0)) / elapsed_secs;
+            let throughput_mbps = (payload_bytes as f64 / 1_000_000.0) / elapsed_secs;
             conn.close(0u32.into(), b"selftest-drop");
 
             let recv_outcome = accept_h
@@ -3373,16 +4769,28 @@ mod tests {
         );
         assert!(matches!(otp_err, Err(FfiError::OtpBlocked { .. })));
 
-        // Non-OTP notification succeeds
-        engine
-            .send_notification(
+        // Offline control sends MUST honestly return NotConnected (no silent success)!
+        assert!(matches!(
+            engine.send_notification(
                 dev.device_id.clone(),
                 "Slack".into(),
                 "Design Review".into(),
                 "Starts at 2pm".into(),
                 false,
-            )
-            .unwrap();
+            ),
+            Err(FfiError::NotConnected { .. })
+        ));
+        assert!(matches!(
+            engine.send_notification_with_id(
+                dev.device_id.clone(),
+                "0|com.slack|1|null|100".into(),
+                "Slack".into(),
+                "Design Review".into(),
+                "Starts at 2pm".into(),
+                false,
+            ),
+            Err(FfiError::NotConnected { .. })
+        ));
 
         // Mark LAN route unreachable -> skipped & moved to end
         let routes = engine.list_routes(dev.device_id.clone());
@@ -3399,14 +4807,16 @@ mod tests {
         let after_skip = engine.list_routes(dev.device_id.clone());
         assert_eq!(after_skip.last().unwrap().route_id, lan_id);
 
-        // Verify killer features: inline reply, dismiss, battery telemetry, ring phone, safe open_url,
-        // media control, recent photos strip, clipboard history, trusted auto-accept, and zero-PII diagnostics!
-        engine
-            .reply_notification(dev.device_id.clone(), "notif-1".into(), "On my way!".into())
-            .unwrap();
-        engine
-            .dismiss_notification(dev.device_id.clone(), "notif-1".into())
-            .unwrap();
+        // Verify offline control sends return NotConnected while telemetry stays Ok offline,
+        // invalid inputs still return InvalidInput, and set_local_clipboard returns PendingOffline/Unchanged.
+        assert!(matches!(
+            engine.reply_notification(dev.device_id.clone(), "notif-1".into(), "On my way!".into()),
+            Err(FfiError::NotConnected { .. })
+        ));
+        assert!(matches!(
+            engine.dismiss_notification(dev.device_id.clone(), "notif-1".into()),
+            Err(FfiError::NotConnected { .. })
+        ));
         engine
             .update_device_telemetry(
                 dev.device_id.clone(),
@@ -3423,19 +4833,28 @@ mod tests {
             engine.get_device_telemetry(dev.device_id.clone()).unwrap().battery_percent,
             84
         );
-        engine.ring_phone(dev.device_id.clone(), 15, false).unwrap();
-        assert_eq!(
-            engine.open_url(dev.device_id.clone(), "https://brimdrop.app".into()).unwrap(),
-            "https://brimdrop.app/"
-        );
-        assert!(engine
-            .open_url(dev.device_id.clone(), "javascript:alert(1)".into())
-            .is_err());
-        engine
-            .send_media_control(dev.device_id.clone(), FfiMediaAction::PlayPause)
-            .unwrap();
-        engine
-            .publish_recent_media(
+        assert!(matches!(
+            engine.ring_phone(dev.device_id.clone(), 15, false),
+            Err(FfiError::NotConnected { .. })
+        ));
+        assert!(matches!(
+            engine.report_ring_state(dev.device_id.clone(), false, "timeout".into()),
+            Err(FfiError::NotConnected { .. })
+        ));
+        assert!(matches!(
+            engine.open_url(dev.device_id.clone(), "https://brimdrop.app".into()),
+            Err(FfiError::NotConnected { .. })
+        ));
+        assert!(matches!(
+            engine.open_url(dev.device_id.clone(), "javascript:alert(1)".into()),
+            Err(FfiError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            engine.send_media_control(dev.device_id.clone(), FfiMediaAction::PlayPause),
+            Err(FfiError::NotConnected { .. })
+        ));
+        assert!(matches!(
+            engine.publish_recent_media(
                 dev.device_id.clone(),
                 vec![RecentMediaRecord {
                     media_id: "img-42".into(),
@@ -3445,18 +4864,46 @@ mod tests {
                     captured_at_unix: 1_700_000_000,
                     thumbnail_b64: "AAAA".into(),
                 }],
-            )
-            .unwrap();
-        assert_eq!(engine.list_recent_media(dev.device_id.clone()).len(), 1);
-        engine
-            .request_media_pull(dev.device_id.clone(), "img-42".into())
-            .unwrap();
-        engine
-            .send_clipboard(dev.device_id.clone(), "SECRET_CLIPBOARD_TOKEN_XYZ".into())
-            .unwrap();
-        assert_eq!(engine.clipboard_history(dev.device_id.clone()).len(), 1);
-        engine.set_trusted_auto_accept(dev.device_id.clone(), true).unwrap();
-        assert!(engine.is_trusted_auto_accept(dev.device_id.clone()));
+            ),
+            Err(FfiError::NotConnected { .. })
+        ));
+        assert!(matches!(
+            engine.request_media_pull(dev.device_id.clone(), "img-42".into()),
+            Err(FfiError::NotConnected { .. })
+        ));
+        assert!(matches!(
+            engine.send_file(dev.device_id.clone(), "/nonexistent/not_prepared.bin".into()),
+            Err(FfiError::NotConnected { .. })
+        ));
+        assert!(matches!(
+            engine.send_clipboard(dev.device_id.clone(), "SECRET_CLIPBOARD_TOKEN_XYZ".into()),
+            Err(FfiError::NotConnected { .. })
+        ));
+        // Second identical set_local_clipboard is Unchanged (echo/dup prevention)
+        assert_eq!(
+            engine
+                .set_local_clipboard(
+                    dev.device_id.clone(),
+                    "text/plain".into(),
+                    Some("SECRET_CLIPBOARD_TOKEN_XYZ".into()),
+                    None,
+                    1_700_000_000_000,
+                )
+                .unwrap(),
+            FfiClipboardSyncOutcome::Unchanged
+        );
+        let clip_st = engine.clipboard_state(dev.device_id.clone()).unwrap();
+        assert!(!clip_st.peer_in_sync);
+        assert!(clip_st.origin_is_local);
+        assert_eq!(clip_st.preview, "SECRET_CLIPBOARD_TOKEN_XYZ");
+        // History is NOT polluted while offline
+        assert_eq!(engine.clipboard_history(dev.device_id.clone()).len(), 0);
+        // Persisted trusted_auto_accept + clipboard_meta survive restart
+        engine.set_trusted_auto_accept(dev.device_id.clone(), false).unwrap();
+        assert!(!engine.is_trusted_auto_accept(dev.device_id.clone()));
+        assert!(dir.path().join("device_prefs.json").exists());
+        let meta_raw = std::fs::read_to_string(dir.path().join("clipboard_meta.json")).unwrap();
+        assert!(!meta_raw.contains("SECRET_CLIPBOARD_TOKEN_XYZ"));
 
         // Zero-PII diagnostics must NEVER contain notification bodies, clipboard secrets, or filenames!
         let diag = engine.export_diagnostics_json();
@@ -3745,6 +5192,446 @@ mod tests {
         assert!(mac
             .ring_phone(phone_id, 5, false)
             .is_err());
+
+        mac.stop().unwrap();
+        phone.stop().unwrap();
+    }
+
+    fn pair_two_engines(
+        dir_mac: &std::path::Path,
+        dir_phone: &std::path::Path,
+    ) -> (Arc<BrimdropEngine>, Arc<BrimdropEngine>, String, String) {
+        let mac = BrimdropEngine::new(
+            dir_mac.to_string_lossy().into_owned(),
+            "Test Mac".into(),
+            FfiDeviceRole::MacHost,
+        )
+        .unwrap();
+        let phone = BrimdropEngine::new(
+            dir_phone.to_string_lossy().into_owned(),
+            "Test Phone".into(),
+            FfiDeviceRole::AndroidCompanion,
+        )
+        .unwrap();
+        mac.start_with_options(vec![], true).unwrap();
+        phone.start_with_options(vec![], true).unwrap();
+        let offer = mac.create_pairing_qr(300, vec![], None).unwrap();
+        phone
+            .redeem_pairing_uri(offer.uri, "Test Mac".into())
+            .unwrap();
+        let ev = wait_for_event(&mac, FfiEventKind::DevicePaired, Duration::from_secs(3))
+            .expect("Mac should receive DevicePaired");
+        let phone_id = ev.device_id.unwrap();
+        let mac_id = mac.local_node_id();
+        // Drain initial events
+        let _ = mac.poll_events();
+        let _ = phone.poll_events();
+        (mac, phone, mac_id, phone_id)
+    }
+
+    #[test]
+    fn two_engines_ring_state_and_notification_id_roundtrip() {
+        let dir_mac = tempdir().unwrap();
+        let dir_phone = tempdir().unwrap();
+        let (mac, phone, mac_id, _phone_id) = pair_two_engines(dir_mac.path(), dir_phone.path());
+
+        // Phone reports RingState(false, "timeout") -> Mac emits RingStateChanged
+        phone
+            .report_ring_state(mac_id.clone(), false, "timeout".into())
+            .unwrap();
+        let ring_ev = wait_for_event(&mac, FfiEventKind::RingStateChanged, Duration::from_secs(3))
+            .expect("Mac must receive RingStateChanged");
+        let meta: serde_json::Value =
+            serde_json::from_str(ring_ev.payload_json.as_deref().unwrap()).unwrap();
+        assert_eq!(meta["ringing"], serde_json::json!(false));
+        assert_eq!(meta["reason"], serde_json::json!("timeout"));
+
+        // Phone forwards notification with explicit Android sbn.key -> Mac payload preserves it
+        let sbn_key = "0|com.whatsapp|99|null|10234";
+        phone
+            .send_notification_with_id(
+                mac_id,
+                sbn_key.into(),
+                "WhatsApp".into(),
+                "Alex".into(),
+                "See you at 5".into(),
+                false,
+            )
+            .unwrap();
+        let notif_ev =
+            wait_for_event(&mac, FfiEventKind::NotificationReceived, Duration::from_secs(3))
+                .expect("Mac must receive NotificationReceived");
+        let nmeta: serde_json::Value =
+            serde_json::from_str(notif_ev.payload_json.as_deref().unwrap()).unwrap();
+        assert_eq!(nmeta["notification_id"], serde_json::json!(sbn_key));
+        assert_eq!(nmeta["app_name"], serde_json::json!("WhatsApp"));
+
+        mac.stop().unwrap();
+        phone.stop().unwrap();
+    }
+
+    #[test]
+    fn two_engines_clipboard_echo_newer_wins_and_reconnect_reconcile() {
+        let dir_mac = tempdir().unwrap();
+        let dir_phone = tempdir().unwrap();
+        let (mac, phone, mac_id, phone_id) = pair_two_engines(dir_mac.path(), dir_phone.path());
+
+        // 1. Live send + echo prevention
+        let outcome = mac
+            .set_local_clipboard(
+                phone_id.clone(),
+                "text/plain".into(),
+                Some("hello from mac".into()),
+                None,
+                1_000,
+            )
+            .unwrap();
+        assert_eq!(outcome, FfiClipboardSyncOutcome::Sent);
+        let rx_ev = wait_for_event(&phone, FfiEventKind::ClipboardReceived, Duration::from_secs(3))
+            .expect("Phone must receive ClipboardReceived");
+        assert_eq!(rx_ev.body.as_deref(), Some("hello from mac"));
+
+        // Phone echoes same content -> Unchanged (no loop!)
+        let echo = phone
+            .set_local_clipboard(
+                mac_id.clone(),
+                "text/plain".into(),
+                Some("hello from mac".into()),
+                None,
+                1_005,
+            )
+            .unwrap();
+        assert_eq!(echo, FfiClipboardSyncOutcome::Unchanged);
+        assert!(phone.clipboard_state(mac_id.clone()).unwrap().peer_in_sync);
+
+        // 2. Disconnect phone -> verify Mac emits PeerDisconnected
+        phone.stop().unwrap();
+        let disc = wait_for_event(&mac, FfiEventKind::PeerDisconnected, Duration::from_secs(3))
+            .expect("Mac must emit PeerDisconnected when phone stops");
+        assert_eq!(disc.device_id.as_deref(), Some(phone_id.as_str()));
+        assert_eq!(mac.connection_status().state, FfiConnectionState::Idle);
+
+        // 3. Offline divergence: Mac sets older clip (2000), Phone restarts and sets newer clip (3000)
+        assert_eq!(
+            mac.set_local_clipboard(
+                phone_id.clone(),
+                "text/plain".into(),
+                Some("older mac clip".into()),
+                None,
+                2_000,
+            )
+            .unwrap(),
+            FfiClipboardSyncOutcome::PendingOffline
+        );
+
+        let phone2 = BrimdropEngine::new(
+            dir_phone.path().to_string_lossy().into_owned(),
+            "Test Phone".into(),
+            FfiDeviceRole::AndroidCompanion,
+        )
+        .unwrap();
+        // After restart, metadata from clipboard_meta.json keeps old text Unchanged!
+        assert_eq!(
+            phone2
+                .set_local_clipboard(
+                    mac_id.clone(),
+                    "text/plain".into(),
+                    Some("hello from mac".into()),
+                    None,
+                    1_006,
+                )
+                .unwrap(),
+            FfiClipboardSyncOutcome::Unchanged
+        );
+        // Set newer clip while offline
+        assert_eq!(
+            phone2
+                .set_local_clipboard(
+                    mac_id.clone(),
+                    "text/plain".into(),
+                    Some("newer phone clip".into()),
+                    None,
+                    3_000,
+                )
+                .unwrap(),
+            FfiClipboardSyncOutcome::PendingOffline
+        );
+
+        phone2.start_with_options(vec![], true).unwrap();
+        phone2.connect_device(mac_id.clone()).unwrap();
+
+        // Both sides emit PeerConnected and Mac converges on "newer phone clip"
+        wait_for_event(&phone2, FfiEventKind::PeerConnected, Duration::from_secs(3))
+            .expect("Phone2 should emit PeerConnected");
+        let mac_clip =
+            wait_for_event(&mac, FfiEventKind::ClipboardReceived, Duration::from_secs(3))
+                .expect("Mac should receive newer clip on reconnect");
+        assert_eq!(mac_clip.body.as_deref(), Some("newer phone clip"));
+        assert_eq!(
+            mac.clipboard_state(phone_id.clone()).unwrap().preview,
+            "newer phone clip"
+        );
+        assert!(mac.clipboard_state(phone_id).unwrap().peer_in_sync);
+
+        mac.stop().unwrap();
+        phone2.stop().unwrap();
+    }
+
+    #[test]
+    fn two_engines_auto_accept_off_decline_accept_and_send_file_fd() {
+        let dir_mac = tempdir().unwrap();
+        let dir_phone = tempdir().unwrap();
+        let src_dir = tempdir().unwrap();
+        let (mac, phone, _mac_id, phone_id) = pair_two_engines(dir_mac.path(), dir_phone.path());
+
+        let src_file = src_dir.path().join("proposal.pdf");
+        let payload = vec![0x42u8; 128 * 1024];
+        std::fs::write(&src_file, &payload).unwrap();
+
+        // Disable auto-accept on phone (and confirm persistence across engine reload)
+        phone.set_trusted_auto_accept(_mac_id.clone(), false).unwrap();
+        assert!(!phone.is_trusted_auto_accept(_mac_id.clone()));
+
+        // 1. Decline flow
+        let mac_c = Arc::clone(&mac);
+        let pid_c = phone_id.clone();
+        let path_c = src_file.to_string_lossy().into_owned();
+        let send_thread = std::thread::spawn(move || mac_c.send_file(pid_c, path_c));
+
+        let offer_ev = wait_for_event(
+            &phone,
+            FfiEventKind::IncomingFileOffer,
+            Duration::from_secs(4),
+        )
+        .expect("Phone must emit IncomingFileOffer when auto-accept is OFF");
+        let offer_meta: serde_json::Value =
+            serde_json::from_str(offer_ev.payload_json.as_deref().unwrap()).unwrap();
+        let offer_tid = offer_meta["transfer_id"].as_str().unwrap().to_string();
+        assert_eq!(offer_meta["file_name"], serde_json::json!("proposal.pdf"));
+        assert_eq!(offer_meta["expires_in_secs"], serde_json::json!(60));
+        assert!(phone.respond_to_file_offer(offer_tid, false));
+
+        let send_err = send_thread.join().unwrap().unwrap_err();
+        assert!(
+            matches!(send_err, FfiError::TransferError { ref message } if message.contains("Declined")),
+            "expected Declined TransferError, got {send_err:?}"
+        );
+        let fail_ev = wait_for_event(&mac, FfiEventKind::TransferFailed, Duration::from_secs(3))
+            .expect("Mac must emit TransferFailed on decline");
+        let fail_meta: serde_json::Value =
+            serde_json::from_str(fail_ev.payload_json.as_deref().unwrap()).unwrap();
+        assert_eq!(fail_meta["direction"], serde_json::json!("outbound"));
+        assert_eq!(fail_meta["resumable"], serde_json::json!(false));
+
+        // 2. Accept flow + verify FileSent payload carries transfer_id & prep_id
+        let mac_c = Arc::clone(&mac);
+        let pid_c = phone_id.clone();
+        let path_c = src_file.to_string_lossy().into_owned();
+        let send_thread = std::thread::spawn(move || mac_c.send_file(pid_c, path_c));
+
+        let offer_ev2 = wait_for_event(
+            &phone,
+            FfiEventKind::IncomingFileOffer,
+            Duration::from_secs(4),
+        )
+        .expect("Phone must emit second IncomingFileOffer");
+        let offer_meta2: serde_json::Value =
+            serde_json::from_str(offer_ev2.payload_json.as_deref().unwrap()).unwrap();
+        let offer_tid2 = offer_meta2["transfer_id"].as_str().unwrap().to_string();
+        assert!(phone.respond_to_file_offer(offer_tid2, true));
+
+        let receipt = send_thread.join().unwrap().unwrap();
+        assert!(receipt.delivered);
+        let sent_ev = wait_for_event(&mac, FfiEventKind::FileSent, Duration::from_secs(3))
+            .expect("Mac must emit FileSent");
+        let sent_meta: serde_json::Value =
+            serde_json::from_str(sent_ev.payload_json.as_deref().unwrap()).unwrap();
+        assert_eq!(sent_meta["transfer_id"], serde_json::json!(receipt.transfer_id));
+        assert!(sent_meta["prep_id"].as_str().unwrap().starts_with("prep-"));
+        assert_eq!(sent_meta["direction"], serde_json::json!("outbound"));
+
+        let recv_ev = wait_for_event(&phone, FfiEventKind::FileReceived, Duration::from_secs(4))
+            .expect("Phone must emit FileReceived after accept");
+        let saved = PathBuf::from(recv_ev.body.unwrap());
+        assert_eq!(std::fs::read(saved).unwrap(), payload);
+
+        // 3. send_file_fd (zero-staging-copy Unix FD send)
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            phone.set_trusted_auto_accept(_mac_id, true).unwrap();
+            let fd_file = std::fs::File::open(&src_file).unwrap();
+            let fd_receipt = mac
+                .send_file_fd(phone_id, fd_file.as_raw_fd(), "saf_picked.pdf".into())
+                .unwrap();
+            assert!(fd_receipt.delivered);
+            assert_eq!(fd_receipt.file_name, "saf_picked.pdf");
+            let fd_ev = wait_for_event(&phone, FfiEventKind::FileReceived, Duration::from_secs(4))
+                .expect("Phone must receive file sent via send_file_fd");
+            assert_eq!(fd_ev.title.as_deref(), Some("saf_picked.pdf"));
+            assert_eq!(std::fs::read(fd_ev.body.unwrap()).unwrap(), payload);
+        }
+
+        mac.stop().unwrap();
+        phone.stop().unwrap();
+    }
+
+    #[test]
+    fn two_engines_inbound_interrupt_emits_transfer_failed_and_progress_coalesces() {
+        let dir_mac = tempdir().unwrap();
+        let dir_phone = tempdir().unwrap();
+        let src_dir = tempdir().unwrap();
+        let (mac, phone, _mac_id, phone_id) = pair_two_engines(dir_mac.path(), dir_phone.path());
+
+        // Interrupt a real 1 MiB file mid-transfer by sending only 1 of 4 chunks without DONE.
+        let src_file = src_dir.path().join("interrupted.bin");
+        std::fs::write(&src_file, vec![0x5Au8; 1024 * 1024]).unwrap();
+        let sender = FileSender::prepare(&src_file, DEFAULT_CHUNK_SIZE, None).unwrap();
+        let conn = {
+            let guard = mac.state.lock().unwrap();
+            guard.peer_connections.get(&phone_id).cloned().unwrap()
+        };
+        let outcome = mac
+            .runtime
+            .block_on(send_file_over_connection(&conn, &sender, Some(1), false))
+            .unwrap();
+        assert!(!outcome.completed);
+
+        let fail_ev = wait_for_event(&phone, FfiEventKind::TransferFailed, Duration::from_secs(4))
+            .expect("Phone must emit TransferFailed when inbound transfer is interrupted");
+        let meta: serde_json::Value =
+            serde_json::from_str(fail_ev.payload_json.as_deref().unwrap()).unwrap();
+        assert_eq!(meta["transfer_id"], serde_json::json!(sender.manifest.transfer_id));
+        assert_eq!(meta["direction"], serde_json::json!("inbound"));
+        assert_eq!(meta["resumable"], serde_json::json!(true));
+
+        // Verify progress coalescing in push_event_locked: 100 updates for one tid collapse to 1,
+        // and a terminal FileSent clears that queued progress event.
+        {
+            let mut guard = mac.state.lock().unwrap();
+            guard.events.clear();
+            for i in 1..=100u64 {
+                BrimdropEngine::push_event_locked(
+                    &mut guard,
+                    &mac.next_event_id,
+                    FfiEventKind::TransferProgress,
+                    None,
+                    None,
+                    Some("big.bin".into()),
+                    None,
+                    Some(
+                        serde_json::json!({
+                            "transfer_id": "tid-coalesce",
+                            "bytes_transferred": i * 1000,
+                        })
+                        .to_string(),
+                    ),
+                );
+            }
+            assert_eq!(guard.events.len(), 1, "TransferProgress must coalesce by transfer_id");
+            BrimdropEngine::push_event_locked(
+                &mut guard,
+                &mac.next_event_id,
+                FfiEventKind::FileSent,
+                None,
+                None,
+                Some("big.bin".into()),
+                None,
+                Some(serde_json::json!({ "transfer_id": "tid-coalesce" }).to_string()),
+            );
+            assert_eq!(guard.events.len(), 1);
+            assert_eq!(guard.events[0].kind, FfiEventKind::FileSent);
+        }
+
+        mac.stop().unwrap();
+        phone.stop().unwrap();
+    }
+
+    #[test]
+    fn wait_for_events_wakes_immediately_and_times_out_cleanly() {
+        let dir = tempdir().unwrap();
+        let engine = BrimdropEngine::new(
+            dir.path().to_string_lossy().into_owned(),
+            "Power Test Mac".into(),
+            FfiDeviceRole::MacHost,
+        )
+        .unwrap();
+        engine.start_with_options(vec![], true).unwrap();
+        let _ = engine.poll_events();
+
+        // 1. Short timeout returns empty without blocking past the bound
+        let t0 = Instant::now();
+        let empty = engine.wait_for_events(40);
+        assert!(empty.is_empty());
+        assert!(t0.elapsed() >= Duration::from_millis(30));
+
+        // 2. Event pushed from another thread wakes a 10s waiter in well under 500ms
+        let eng_clone = Arc::clone(&engine);
+        let waiter = std::thread::spawn(move || {
+            let start = Instant::now();
+            let evs = eng_clone.wait_for_events(10_000);
+            (evs, start.elapsed())
+        });
+        std::thread::sleep(Duration::from_millis(25));
+        {
+            let mut guard = engine.state.lock().unwrap();
+            BrimdropEngine::push_event_locked(
+                &mut guard,
+                &engine.next_event_id,
+                FfiEventKind::NetworkChanged,
+                None,
+                None,
+                Some("Wake!".into()),
+                None,
+                None,
+            );
+        }
+        let (evs, waited) = waiter.join().unwrap();
+        assert_eq!(evs.len(), 1);
+        assert_eq!(evs[0].kind, FfiEventKind::NetworkChanged);
+        assert!(
+            waited < Duration::from_millis(500),
+            "wait_for_events should wake immediately on event push, took {waited:?}"
+        );
+
+        // 3. stop() wakes any blocked waiter immediately
+        let eng_clone = Arc::clone(&engine);
+        let waiter2 = std::thread::spawn(move || {
+            let start = Instant::now();
+            let evs = eng_clone.wait_for_events(10_000);
+            (evs, start.elapsed())
+        });
+        std::thread::sleep(Duration::from_millis(25));
+        engine.stop().unwrap();
+        let (evs2, waited2) = waiter2.join().unwrap();
+        assert!(evs2.iter().any(|e| e.kind == FfiEventKind::EngineStopped));
+        assert!(
+            waited2 < Duration::from_millis(500),
+            "wait_for_events should wake immediately on stop(), took {waited2:?}"
+        );
+    }
+
+    #[test]
+    fn enter_and_exit_idle_mode_closes_idle_connections_without_spurious_disconnect() {
+        let dir_mac = tempdir().unwrap();
+        let dir_phone = tempdir().unwrap();
+        let (mac, phone, mac_id, _phone_id) = pair_two_engines(dir_mac.path(), dir_phone.path());
+
+        assert_eq!(phone.connection_status().state, FfiConnectionState::Connected);
+        phone.enter_idle_mode();
+        assert_eq!(phone.connection_status().state, FfiConnectionState::Idle);
+        // Phone itself should NOT emit spurious PeerDisconnected errors when entering idle mode
+        assert!(
+            !phone
+                .poll_events()
+                .iter()
+                .any(|e| e.kind == FfiEventKind::PeerDisconnected),
+            "enter_idle_mode must not emit spurious PeerDisconnected locally"
+        );
+        // Reconnecting after exit_idle_mode works cleanly
+        phone.exit_idle_mode();
+        phone.connect_device(mac_id).unwrap();
+        assert_eq!(phone.connection_status().state, FfiConnectionState::Connected);
 
         mac.stop().unwrap();
         phone.stop().unwrap();

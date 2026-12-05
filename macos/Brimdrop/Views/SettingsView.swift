@@ -41,13 +41,7 @@ private struct GeneralSettingsView: View {
     var body: some View {
         Form {
             Section("Sync") {
-                Toggle(
-                    "Share clipboard automatically",
-                    isOn: Binding(
-                        get: { bridge.clipboardWatcher.isEnabled },
-                        set: { bridge.clipboardWatcher.isEnabled = $0 }
-                    )
-                )
+                Toggle("Share clipboard automatically", isOn: $bridge.autoSyncClipboard)
 
                 Toggle(
                     "Accept files from your phone without asking",

@@ -58,6 +58,7 @@ fun SettingsScreen(
     onPairDifferentMac: () -> Unit,
     onForgetMac: (String) -> Unit,
     onToggleNotificationMirroring: (Boolean) -> Unit,
+    onToggleAutoSyncClipboard: (Boolean) -> Unit,
     onToggleTrustedAutoAccept: (Boolean) -> Unit,
     onSyncRecentPhotos: () -> Unit,
     onOpenSetup: () -> Unit,
@@ -174,10 +175,27 @@ fun SettingsScreen(
 
             ListItem(
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+                headlineContent = { Text("Auto-sync clipboard") },
+                supportingContent = {
+                    Text(
+                        text = "Mac → phone is automatic. Phone → Mac syncs when Brimdrop is open, on reconnect, or via quick sync (Android limits background clipboard reads).",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                trailingContent = {
+                    Switch(
+                        checked = coreState.autoSyncClipboard,
+                        onCheckedChange = onToggleAutoSyncClipboard,
+                    )
+                },
+            )
+
+            ListItem(
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
                 headlineContent = { Text("Accept files automatically") },
                 supportingContent = {
                     Text(
-                        text = "Save files from this Mac without asking each time.",
+                        text = "Save files from this Mac straight to Downloads/Brimdrop without asking each time. Turn off to approve each file.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 },

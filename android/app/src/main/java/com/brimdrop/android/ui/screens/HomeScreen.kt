@@ -1,6 +1,5 @@
 package com.brimdrop.android.ui.screens
 
-import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -28,7 +27,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Settings
@@ -44,9 +45,11 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -66,12 +69,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.brimdrop.android.bridge.ActiveTransferProgress
 import com.brimdrop.android.bridge.CoreUiState
+import com.brimdrop.android.bridge.IncomingFileOfferItem
 import com.brimdrop.android.bridge.TransferHistoryItem
 import com.brimdrop.android.transfer.FileTransferManager
 import com.brimdrop.android.ui.MainActionState
 import com.brimdrop.android.ui.screens.onboarding.isSetupIncomplete
 import com.brimdrop.android.ui.theme.LocalBrimdropColors
+import uniffi.brimdrop_ffi.FfiClipboardState
 import uniffi.brimdrop_ffi.FfiConnectionState
 import uniffi.brimdrop_ffi.FfiRouteKind
 
@@ -82,9 +88,12 @@ fun HomeScreen(
     actionState: MainActionState,
     onConnectSelectedDevice: () -> Unit,
     onStopRinging: (Context) -> Unit,
-    onSendClipboard: (String) -> Unit,
+    onSyncClipboardNow: () -> Unit,
     onSendSingleFile: (Uri) -> Unit,
     onSendPhotoBatch: (List<Uri>) -> Unit,
+    onCancelTransfer: (String) -> Unit,
+    onRespondToFileOffer: (String, Boolean) -> Unit,
+    onOpenReceivedFile: (TransferHistoryItem) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSetup: () -> Unit,
     modifier: Modifier = Modifier,
@@ -210,6 +219,18 @@ fun HomeScreen(
                 }
             }
 
+            // 1b. Pending incoming file offers (when auto-accept is OFF)
+            if (coreState.pendingFileOffers.isNotEmpty()) {
+                items(coreState.pendingFileOffers, key = { "offer-${it.transferId}" }) { offer ->
+                    IncomingFileOfferCard(
+                        offer = offer,
+                        macName = macName,
+                        onAccept = { onRespondToFileOffer(offer.transferId, true) },
+                        onDecline = { onRespondToFileOffer(offer.transferId, false) },
+                    )
+                }
+            }
+
             // 2. Borderless status header
             item(key = "status") {
                 Row(
@@ -291,7 +312,7 @@ fun HomeScreen(
                 }
             }
 
-            // 4. Send action row: Photos, Files, Clipboard
+            // 4. Send action row: Photos, Files (require active connection — A9)
             item(key = "send_actions") {
                 Row(
                     modifier = Modifier
@@ -302,7 +323,7 @@ fun HomeScreen(
                     SendActionTile(
                         icon = Icons.Outlined.PhotoLibrary,
                         label = "Photos",
-                        enabled = !actionState.isTransferBusy && selectedDevice != null,
+                        enabled = isConnected && !actionState.isTransferBusy && selectedDevice != null,
                         onClick = {
                             photoBatchPicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
@@ -313,32 +334,35 @@ fun HomeScreen(
                     SendActionTile(
                         icon = Icons.Outlined.UploadFile,
                         label = "Files",
-                        enabled = !actionState.isTransferBusy && selectedDevice != null,
+                        enabled = isConnected && !actionState.isTransferBusy && selectedDevice != null,
                         onClick = { singleFilePicker.launch(arrayOf("*/*")) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    SendActionTile(
-                        icon = Icons.Outlined.ContentPaste,
-                        label = "Clipboard",
-                        enabled = selectedDevice != null,
-                        onClick = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            val clip = clipboard?.primaryClip
-                            val clipText = if (clip != null && clip.itemCount > 0) {
-                                clip.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                            } else {
-                                ""
-                            }
-                            onSendClipboard(clipText)
-                        },
                         modifier = Modifier.weight(1f),
                     )
                 }
             }
 
-            // 5. Active transfer progress row
-            if (actionState.isTransferBusy) {
-                item(key = "active_transfer") {
+            // 4b. Clipboard sync status row + one-tap "Sync now" (A3)
+            item(key = "clipboard_status") {
+                ClipboardStatusRow(
+                    autoSyncEnabled = coreState.autoSyncClipboard,
+                    clipboardState = coreState.clipboardState,
+                    isConnected = isConnected,
+                    macName = macName,
+                    enabled = selectedDevice != null,
+                    onSyncNow = onSyncClipboardNow,
+                )
+            }
+
+            // 5. Live active transfers (both Sending and Receiving with real % and MB/s)
+            if (coreState.activeTransfers.isNotEmpty()) {
+                items(coreState.activeTransfers, key = { "active-${it.id}" }) { transfer ->
+                    ActiveTransferRow(
+                        transfer = transfer,
+                        onCancel = { onCancelTransfer(transfer.id) },
+                    )
+                }
+            } else if (actionState.isTransferBusy) {
+                item(key = "active_transfer_fallback") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -380,7 +404,10 @@ fun HomeScreen(
                 }
             } else {
                 items(coreState.transferHistory, key = { it.id }) { item ->
-                    ActivityTransferRow(item = item)
+                    ActivityTransferRow(
+                        item = item,
+                        onOpen = { onOpenReceivedFile(item) },
+                    )
                     HorizontalDivider(
                         color = semantics.hairline,
                         modifier = Modifier.padding(start = 56.dp),
@@ -388,6 +415,171 @@ fun HomeScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun IncomingFileOfferCard(
+    offer: IncomingFileOfferItem,
+    macName: String,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit,
+) {
+    val context = LocalContext.current
+    val sizeText = Formatter.formatShortFileSize(context, offer.fileSize)
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.Download,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Incoming file from $macName",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Text(
+                        text = offer.fileName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "$sizeText · Save to Downloads/Brimdrop",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            ) {
+                OutlinedButton(onClick = onDecline) {
+                    Text("Decline")
+                }
+                Button(onClick = onAccept) {
+                    Text("Accept")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClipboardStatusRow(
+    autoSyncEnabled: Boolean,
+    clipboardState: FfiClipboardState?,
+    isConnected: Boolean,
+    macName: String,
+    enabled: Boolean,
+    onSyncNow: () -> Unit,
+) {
+    val statusLine = remember(autoSyncEnabled, clipboardState, isConnected, macName) {
+        formatClipboardStatusLine(
+            autoSyncEnabled = autoSyncEnabled,
+            state = clipboardState,
+            isConnected = isConnected,
+            macName = macName,
+        )
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ContentPaste,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Clipboard",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Text(
+                        text = statusLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            TextButton(
+                onClick = onSyncNow,
+                enabled = enabled,
+            ) {
+                Text("Sync now")
+            }
+        }
+    }
+}
+
+private fun formatClipboardStatusLine(
+    autoSyncEnabled: Boolean,
+    state: FfiClipboardState?,
+    isConnected: Boolean,
+    macName: String,
+): String {
+    if (!autoSyncEnabled && state == null) return "Auto-sync off"
+    if (state == null) {
+        return if (isConnected) "Ready to sync with $macName" else "Waiting for $macName…"
+    }
+    if (!state.peerInSync) {
+        return "Waiting for $macName…"
+    }
+    val preview = state.preview.replace('\n', ' ').trim()
+    val relTime = formatRelativeMillis(state.lastSyncedAtMs ?: state.updatedAtMs)
+    return if (preview.isNotEmpty()) {
+        val clipped = if (preview.length > 28) "${preview.take(28)}…" else preview
+        "Synced · '$clipped' · $relTime"
+    } else {
+        "Synced · $relTime"
+    }
+}
+
+private fun formatRelativeMillis(timestampMs: Long): String {
+    val diffMs = (System.currentTimeMillis() - timestampMs).coerceAtLeast(0L)
+    val secs = diffMs / 1000L
+    return when {
+        secs < 45L -> "just now"
+        secs < 3600L -> "${(secs / 60L).coerceAtLeast(1L)}m ago"
+        secs < 86_400L -> "${secs / 3600L}h ago"
+        else -> "${secs / 86_400L}d ago"
     }
 }
 
@@ -426,14 +618,103 @@ private fun SendActionTile(
 }
 
 @Composable
-private fun ActivityTransferRow(item: TransferHistoryItem) {
+private fun ActiveTransferRow(
+    transfer: ActiveTransferProgress,
+    onCancel: () -> Unit,
+) {
+    val context = LocalContext.current
+    val semantics = LocalBrimdropColors.current
+    val verb = when {
+        transfer.isPreparing -> "Preparing"
+        transfer.isInbound -> "Receiving"
+        else -> "Sending"
+    }
+    val doneStr = Formatter.formatShortFileSize(context, transfer.bytesTransferred)
+    val totalStr = Formatter.formatShortFileSize(context, transfer.totalBytes)
+    val speedStr = if (!transfer.isPreparing && transfer.throughputMbps >= 0.1) {
+        " · %.1f MB/s".format(transfer.throughputMbps)
+    } else {
+        ""
+    }
+    val detail = if (transfer.totalBytes > 0L) {
+        "$verb · $doneStr of $totalStr · ${transfer.percent}%$speedStr"
+    } else {
+        "$verb…"
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = transfer.fileName,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (!transfer.isPreparing && !transfer.isInbound) {
+                    IconButton(onClick = onCancel) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Cancel",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            if (transfer.totalBytes > 0L) {
+                LinearProgressIndicator(
+                    progress = { transfer.progress },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = semantics.accentDisplay,
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = semantics.accentDisplay,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivityTransferRow(
+    item: TransferHistoryItem,
+    onOpen: () -> Unit,
+) {
     val context = LocalContext.current
     val sizeText = Formatter.formatShortFileSize(context, item.totalBytes)
     val directionText = if (item.isInbound) "Received" else "Sent"
-    val supporting = if (item.isBatch && item.totalFiles > 1) {
-        "$directionText · ${item.deliveredFiles} items · $sizeText"
-    } else {
-        "$directionText · $sizeText"
+    val canOpen = item.isInbound && (!item.exportedUri.isNullOrBlank() || !item.savedPath.isNullOrBlank())
+    val supporting = when {
+        item.isBatch && item.totalFiles > 1 -> "$directionText · ${item.deliveredFiles} items · $sizeText"
+        canOpen -> "$directionText · $sizeText · Tap to open"
+        else -> "$directionText · $sizeText"
     }
 
     ListItem(
@@ -458,6 +739,18 @@ private fun ActivityTransferRow(item: TransferHistoryItem) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         },
+        trailingContent = if (canOpen) {
+            {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Open file",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            null
+        },
+        modifier = if (canOpen) Modifier.clickable(onClick = onOpen) else Modifier,
     )
 }
 

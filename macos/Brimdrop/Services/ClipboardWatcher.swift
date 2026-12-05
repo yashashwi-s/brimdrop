@@ -145,6 +145,9 @@ public final class ClipboardWatcher {
     /// so the watcher never echoes it back to Android.
     @discardableResult
     public func applyRemoteClipboard(_ text: String) -> Bool {
+        guard isEnabled else {
+            return false
+        }
         guard !text.isEmpty, text.utf8.count <= Self.maxClipboardBytes else {
             return false
         }
@@ -164,6 +167,9 @@ public final class ClipboardWatcher {
     /// with SHA-256 echo-loop prevention.
     @discardableResult
     public func applyRemoteClipboardImage(_ pngData: Data) -> Bool {
+        guard isEnabled else {
+            return false
+        }
         guard !pngData.isEmpty, pngData.count <= Self.maxImageBytes else {
             return false
         }
@@ -283,5 +289,25 @@ public final class ClipboardWatcher {
         let digest = "img:" + Self.sha256Hex(of: pngData)
         lastSentDigest = digest
         lastObservedChangeCount = pasteboard.changeCount
+    }
+
+    /// Clears `lastSentDigest` when an offline/failed sync did not deliver, so the digest is never burned.
+    public func clearLastSentDigest(ifMatchesText text: String? = nil) {
+        if let text {
+            let digest = Self.sha256Hex(of: text)
+            if lastSentDigest == digest {
+                lastSentDigest = nil
+            }
+        } else {
+            lastSentDigest = nil
+        }
+    }
+
+    /// Clears `lastSentDigest` for an image payload when an offline/failed sync did not deliver.
+    public func clearLastSentDigest(ifMatchesImage pngData: Data) {
+        let digest = "img:" + Self.sha256Hex(of: pngData)
+        if lastSentDigest == digest {
+            lastSentDigest = nil
+        }
     }
 }

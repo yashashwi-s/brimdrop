@@ -172,6 +172,32 @@ final class ClipboardWatcherTests: XCTestCase {
         XCTAssertFalse(watcher.pollOnce())
     }
 
+    func testDisabledWatcherGatesInboundAndClearLastSentDigestDoesNotBurnOfflineCopy() {
+        let pasteboard = MockPasteboardClient()
+        var sentItems: [String] = []
+        let watcher = ClipboardWatcher(
+            pasteboard: pasteboard,
+            canSyncClipboard: { true },
+            onLocalClipboardChanged: { sentItems.append($0) }
+        )
+
+        // Disabled watcher gates both outbound and inbound clipboard sync
+        watcher.isEnabled = false
+        XCTAssertFalse(watcher.applyRemoteClipboard("From phone while off"))
+        XCTAssertNil(pasteboard.storedString)
+
+        // Re-enabled watcher: if offline send clears digest, re-copying same string is not suppressed
+        watcher.isEnabled = true
+        pasteboard.simulateLocalUserCopy("Offline copy")
+        XCTAssertTrue(watcher.pollOnce())
+        XCTAssertEqual(sentItems, ["Offline copy"])
+
+        watcher.clearLastSentDigest(ifMatchesText: "Offline copy")
+        pasteboard.simulateLocalUserCopy("Offline copy")
+        XCTAssertTrue(watcher.pollOnce())
+        XCTAssertEqual(sentItems, ["Offline copy", "Offline copy"])
+    }
+
     func testNotificationSmartLinkExtractionEnforcesStrictAllowlist() {
         let safe = NotificationFeedItem(
             appName: "Messages",

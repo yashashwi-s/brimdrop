@@ -58,6 +58,45 @@ public struct NotificationFeedItem: Identifiable, Equatable, Hashable, Sendable 
     }
 }
 
+public enum RingState: Equatable, Hashable, Sendable {
+    case idle
+    case ringing(since: Date)
+    case stopping
+
+    public var isRinging: Bool {
+        if case .ringing = self { return true }
+        return false
+    }
+}
+
+public struct PendingFileOffer: Identifiable, Equatable, Hashable, Sendable {
+    public let transferId: String
+    public let fileName: String
+    public let fileSize: UInt64
+    public let expiresAt: Date
+    public var expiredMessage: String?
+
+    public var id: String { transferId }
+
+    public init(
+        transferId: String,
+        fileName: String,
+        fileSize: UInt64,
+        expiresAt: Date,
+        expiredMessage: String? = nil
+    ) {
+        self.transferId = transferId
+        self.fileName = fileName
+        self.fileSize = fileSize
+        self.expiresAt = expiresAt
+        self.expiredMessage = expiredMessage
+    }
+
+    public var formattedSize: String {
+        ByteCountFormatter.string(fromByteCount: Int64(clamping: fileSize), countStyle: .file)
+    }
+}
+
 public enum TransferDirection: String, Equatable, Hashable, Sendable {
     case outbound = "Sent"
     case inbound = "Received"
@@ -77,8 +116,10 @@ public enum TransferItemStatus: Equatable, Hashable, Sendable {
             return "\(Int(progress * 100))%"
         case .interrupted:
             return "Cancelled"
-        case .verified, .queued:
+        case .verified:
             return "Done"
+        case .queued:
+            return "Queued"
         case .blocked(let reason):
             return reason
         case .failed(let reason):
@@ -93,7 +134,7 @@ public enum TransferItemStatus: Equatable, Hashable, Sendable {
 
     public var isTerminalSuccess: Bool {
         switch self {
-        case .verified, .queued:
+        case .verified:
             return true
         default:
             return false
@@ -103,6 +144,7 @@ public enum TransferItemStatus: Equatable, Hashable, Sendable {
 
 public struct TransferFeedItem: Identifiable, Equatable, Hashable, Sendable {
     public let id: String
+    public let prepId: String?
     public let fileName: String
     public let fileSize: UInt64
     public let totalChunks: UInt32
@@ -112,10 +154,15 @@ public struct TransferFeedItem: Identifiable, Equatable, Hashable, Sendable {
     public let direction: TransferDirection
     public var status: TransferItemStatus
     public let savedFilePath: String?
+    public let bytesTransferred: UInt64
+    public let throughputMbps: Double
+    public let isPreparing: Bool
     public let timestamp: Date
+    public let lastUpdatedAt: Date
 
     public init(
         id: String = UUID().uuidString,
+        prepId: String? = nil,
         fileName: String,
         fileSize: UInt64,
         totalChunks: UInt32,
@@ -125,9 +172,14 @@ public struct TransferFeedItem: Identifiable, Equatable, Hashable, Sendable {
         direction: TransferDirection = .outbound,
         status: TransferItemStatus,
         savedFilePath: String? = nil,
-        timestamp: Date = Date()
+        bytesTransferred: UInt64 = 0,
+        throughputMbps: Double = 0,
+        isPreparing: Bool = false,
+        timestamp: Date = Date(),
+        lastUpdatedAt: Date? = nil
     ) {
         self.id = id
+        self.prepId = prepId
         self.fileName = fileName
         self.fileSize = fileSize
         self.totalChunks = totalChunks
@@ -137,7 +189,11 @@ public struct TransferFeedItem: Identifiable, Equatable, Hashable, Sendable {
         self.direction = direction
         self.status = status
         self.savedFilePath = savedFilePath
+        self.bytesTransferred = bytesTransferred
+        self.throughputMbps = throughputMbps
+        self.isPreparing = isPreparing
         self.timestamp = timestamp
+        self.lastUpdatedAt = lastUpdatedAt ?? timestamp
     }
 
     public var shortHash: String {
@@ -146,6 +202,10 @@ public struct TransferFeedItem: Identifiable, Equatable, Hashable, Sendable {
 
     public var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: Int64(clamping: fileSize), countStyle: .file)
+    }
+
+    public var formattedTransferred: String {
+        ByteCountFormatter.string(fromByteCount: Int64(clamping: bytesTransferred), countStyle: .file)
     }
 }
 
@@ -278,6 +338,7 @@ extension FfiError {
         case .TransferError(let message): return "Transfer failed: \(message)"
         case .TransportError(let message): return "Connection error: \(message)"
         case .StorageError(let message): return "Couldn't save file: \(message)"
+        case .NotConnected(let message): return message.isEmpty ? "Phone isn't connected." : message
         }
     }
 }

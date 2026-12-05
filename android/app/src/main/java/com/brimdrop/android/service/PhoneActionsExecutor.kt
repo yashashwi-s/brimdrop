@@ -11,6 +11,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -38,7 +39,7 @@ object PhoneActionsExecutor {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var stopRunnable: Runnable? = null
     @Volatile
-    private var onStoppedCallback: (() -> Unit)? = null
+    private var onStoppedCallback: ((String) -> Unit)? = null
 
     data class TelemetrySnapshot(
         val batteryPercent: Int,
@@ -81,15 +82,21 @@ object PhoneActionsExecutor {
         context: Context,
         durationSecs: Int,
         stop: Boolean,
-        onStopped: (() -> Unit)? = null,
+        onStopped: ((String) -> Unit)? = null,
     ): Boolean {
         if (stop) {
-            stopRinging()
+            stopRinging(reason = "stopped_from_mac")
             return true
         }
         val clampedSecs = durationSecs.coerceIn(1, 120)
         return try {
-            stopRinging()
+            // Silence any previous ringtone without invoking stale callback before starting a fresh ring.
+            stopRunnable?.let { mainHandler.removeCallbacks(it) }
+            stopRunnable = null
+            onStoppedCallback = null
+            runCatching { activeRingtone?.stop() }
+            activeRingtone = null
+
             val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
             val ringtone = RingtoneManager.getRingtone(context.applicationContext, uri)
@@ -97,11 +104,14 @@ object PhoneActionsExecutor {
                 .setUsage(AudioAttributes.USAGE_ALARM)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                ringtone?.isLooping = true
+            }
             activeRingtone = ringtone
             onStoppedCallback = onStopped
             isRinging = true
             ringtone?.play()
-            val task = Runnable { stopRinging() }
+            val task = Runnable { stopRinging(reason = "timeout") }
             stopRunnable = task
             mainHandler.postDelayed(task, clampedSecs * 1000L)
             true
@@ -113,7 +123,7 @@ object PhoneActionsExecutor {
         }
     }
 
-    fun stopRinging() {
+    fun stopRinging(reason: String = "stopped_on_phone") {
         stopRunnable?.let { mainHandler.removeCallbacks(it) }
         stopRunnable = null
         try {
@@ -126,7 +136,7 @@ object PhoneActionsExecutor {
         val cb = onStoppedCallback
         onStoppedCallback = null
         if (wasRinging) {
-            cb?.invoke()
+            cb?.invoke(reason)
         }
     }
 

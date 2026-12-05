@@ -47,6 +47,8 @@ fun QrScannerView(
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var decodedOnce by remember { mutableStateOf(false) }
+    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var isDisposed by remember { mutableStateOf(false) }
 
     val qrReader = remember {
         MultiFormatReader().apply {
@@ -56,6 +58,9 @@ fun QrScannerView(
 
     DisposableEffect(Unit) {
         onDispose {
+            isDisposed = true
+            runCatching { cameraProvider?.unbindAll() }
+            cameraProvider = null
             analysisExecutor.shutdown()
         }
     }
@@ -82,6 +87,11 @@ fun QrScannerView(
                         {
                             try {
                                 val provider = cameraProviderFuture.get()
+                                if (isDisposed) {
+                                    provider.unbindAll()
+                                    return@addListener
+                                }
+                                cameraProvider = provider
                                 val preview = Preview.Builder().build().also {
                                     it.surfaceProvider = previewView.surfaceProvider
                                 }

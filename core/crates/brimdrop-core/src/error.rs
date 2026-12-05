@@ -72,6 +72,9 @@ pub enum BrimdropError {
     #[error("storage error: {0}")]
     Storage(String),
 
+    #[error("transfer declined by receiver: {0}")]
+    TransferDeclined(String),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

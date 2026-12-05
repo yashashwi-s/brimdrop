@@ -4,30 +4,38 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Log
+import android.util.Size
 import androidx.core.content.ContextCompat
 import com.brimdrop.android.bridge.CoreRepository
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.brimdrop_ffi.RecentMediaRecord
 import uniffi.brimdrop_ffi.TransferReceipt
 
 /**
- * Real Android [MediaStore] Recent Photos provider for Brimdrop's Instant Recent Photos Strip.
+ * Change-fingerprinted, event-driven Android [MediaStore] Recent Photos provider.
  *
- * - Queries up to [MAX_RECENT_PHOTOS] (12) recent images from `MediaStore.Images.Media.EXTERNAL_CONTENT_URI`.
- * - Gracefully returns empty when photo read permission is not granted (never crashes).
- * - Encodes compact <=160px JPEG thumbnails (<=32 KB) and caches `mediaId -> contentUri` in memory.
- * - Handles Mac-initiated `MEDIA_PULL_REQUESTED` events by staging the full-res original via
- *   [FileTransferManager.sendSingleUri] (which streams over SHA-256 verified QUIC and cleans cache in `finally`).
+ * - Never runs on a blind 60s timer: triggered only on `PEER_CONNECTED`, manual tap, or a
+ *   10s-debounced [ContentObserver] registered strictly while connected and screen-on.
+ * - Fingerprints `(id, dateModified)` before decoding any bitmap so unchanged galleries cost ~0 CPU.
+ * - Uses `contentResolver.loadThumbnail` on API 29+ to reuse OS-cached thumbnails instead of
+ *   double-decoding 48MP photos.
  */
 class RecentMediaScanner(
     private val context: Context,
@@ -39,6 +47,7 @@ class RecentMediaScanner(
         const val MAX_RECENT_PHOTOS = 12
         const val THUMBNAIL_MAX_PX = 160
         const val MAX_THUMBNAIL_BYTES = 32 * 1024
+        private const val OBSERVER_DEBOUNCE_MS = 10_000L
 
         private val JSON_MEDIA_ID_REGEX = Regex(""""media_id"\s*:\s*"([^"]+)"""")
 
@@ -83,29 +92,93 @@ class RecentMediaScanner(
     }
 
     private val uriByMediaId = ConcurrentHashMap<String, Uri>()
+    private val lastPublishedFingerprintByDevice = ConcurrentHashMap<String, String>()
+    private val observerLock = Any()
+    private var mediaObserver: ContentObserver? = null
+    private var debounceJob: Job? = null
+    private var observedDeviceId: String? = null
 
     /**
-     * Scans up to [limit] most recent photos (capped at 12) and publishes compact thumbnails to the
-     * paired Mac via [CoreRepository.publishRecentMedia]. Returns `Result.success(0)` gracefully if
-     * media permission has not been granted.
+     * Registers a 10s-debounced [ContentObserver] on `MediaStore.Images.Media.EXTERNAL_CONTENT_URI`.
+     * Call ONLY while connected & screen-on; call [stopObserving] on disconnect or screen-off.
+     */
+    fun startObserving(deviceId: String, scope: CoroutineScope) {
+        if (!hasMediaReadPermission(context)) return
+        synchronized(observerLock) {
+            if (mediaObserver != null && observedDeviceId == deviceId) return
+            stopObservingLocked()
+            observedDeviceId = deviceId
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    debounceJob?.cancel()
+                    debounceJob = scope.launch(Dispatchers.IO) {
+                        delay(OBSERVER_DEBOUNCE_MS)
+                        scanAndPublish(deviceId)
+                    }
+                }
+            }
+            try {
+                context.contentResolver.registerContentObserver(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    true,
+                    observer,
+                )
+                mediaObserver = observer
+            } catch (t: Throwable) {
+                Log.w(TAG, "Unable to register MediaStore observer: ${t.message}")
+                observedDeviceId = null
+            }
+        }
+    }
+
+    fun stopObserving() {
+        synchronized(observerLock) {
+            stopObservingLocked()
+        }
+    }
+
+    private fun stopObservingLocked() {
+        debounceJob?.cancel()
+        debounceJob = null
+        mediaObserver?.let { obs ->
+            runCatching { context.contentResolver.unregisterContentObserver(obs) }
+        }
+        mediaObserver = null
+        observedDeviceId = null
+    }
+
+    /**
+     * Fingerprints up to [limit] most recent photos and publishes thumbnails ONLY if changed
+     * (or [force] is true). Returns `Result.success(0)` cleanly when unchanged or unpermitted.
      */
     suspend fun scanAndPublish(
         deviceId: String,
         limit: Int = MAX_RECENT_PHOTOS,
+        force: Boolean = false,
     ): Result<Int> = withContext(Dispatchers.IO) {
         if (!hasMediaReadPermission(context)) {
             return@withContext Result.success(0)
         }
-        val items = scanRecentPhotos(clampPhotoLimit(limit))
+        val clamped = clampPhotoLimit(limit)
+        val fingerprint = queryGalleryFingerprint(clamped)
+        if (fingerprint.isNullOrEmpty()) {
+            return@withContext Result.success(0)
+        }
+        if (!force && fingerprint == lastPublishedFingerprintByDevice[deviceId]) {
+            return@withContext Result.success(0)
+        }
+        val items = scanRecentPhotos(clamped)
         if (items.isEmpty()) {
             return@withContext Result.success(0)
         }
-        repository.publishRecentMedia(deviceId, items)
+        repository.publishRecentMedia(deviceId, items).onSuccess {
+            lastPublishedFingerprintByDevice[deviceId] = fingerprint
+        }
     }
 
     /**
      * Resolves a Mac-requested `mediaId` to its MediaStore content URI and transmits the full-res
-     * original via [FileTransferManager.sendSingleUri] (with automatic cache cleanup).
+     * original via [FileTransferManager.sendSingleUri].
      */
     suspend fun handleMediaPullRequest(
         deviceId: String,
@@ -122,6 +195,41 @@ class RecentMediaScanner(
         uriByMediaId[mediaId]?.let { return it }
         val numericId = mediaId.removePrefix("photo-").toLongOrNull() ?: return null
         return ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, numericId)
+    }
+
+    private fun queryGalleryFingerprint(limit: Int): String? {
+        val projection = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.DATE_MODIFIED,
+        )
+        val sortOrder = "${MediaStore.Images.Media.DATE_MODIFIED} DESC"
+        return try {
+            val sb = StringBuilder()
+            context.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                null,
+                null,
+                sortOrder,
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                val modCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_MODIFIED)
+                var count = 0
+                while (cursor.moveToNext() && count < limit) {
+                    val id = cursor.getLong(idCol)
+                    val mod = if (modCol >= 0) cursor.getLong(modCol) else 0L
+                    if (count > 0) sb.append('|')
+                    sb.append(id).append(':').append(mod)
+                    count++
+                }
+            }
+            sb.toString()
+        } catch (_: SecurityException) {
+            null
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to fingerprint MediaStore: ${t.message}")
+            null
+        }
     }
 
     private fun scanRecentPhotos(limit: Int): List<RecentMediaRecord> {
@@ -181,6 +289,23 @@ class RecentMediaScanner(
     }
 
     private fun encodeCompactThumbnailBase64(uri: Uri): String? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val osThumb = runCatching {
+                context.contentResolver.loadThumbnail(uri, Size(THUMBNAIL_MAX_PX, THUMBNAIL_MAX_PX), null)
+            }.getOrNull()
+            if (osThumb != null) {
+                val scaled = scaleToMaxDimension(osThumb, THUMBNAIL_MAX_PX)
+                if (scaled !== osThumb) osThumb.recycle()
+                try {
+                    val jpegBytes = compressWithinLimit(scaled, MAX_THUMBNAIL_BYTES)
+                    if (jpegBytes != null) {
+                        return Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+                    }
+                } finally {
+                    scaled.recycle()
+                }
+            }
+        }
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { input ->

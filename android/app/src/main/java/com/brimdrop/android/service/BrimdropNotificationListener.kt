@@ -73,6 +73,9 @@ class BrimdropNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         activeInstance = this
+        (application as? BrimdropApplication)
+            ?.repository
+            ?.syncNotificationMirroringDefaultFromPermission(applicationContext)
     }
 
     override fun onListenerDisconnected() {
@@ -145,6 +148,7 @@ class BrimdropNotificationListener : NotificationListenerService() {
         }
 
         val appLabel = resolveAppLabel(sbn.packageName)
+        val notificationKey = sbn.key
         scope.launch {
             repo.forwardNotification(
                 deviceId = targetDeviceId,
@@ -153,6 +157,7 @@ class BrimdropNotificationListener : NotificationListenerService() {
                 title = title.ifEmpty { appLabel },
                 body = body,
                 isFlaggedSensitive = false,
+                notificationId = notificationKey,
             )
         }
     }

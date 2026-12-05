@@ -1,6 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +19,10 @@ pub const SESSION_INACTIVITY_WINDOW_SECS: u64 = 30 * 24 * 3600;
 pub const REPLAY_WINDOW_SIZE: u64 = 128;
 /// Maximum number of recent nonces retained per session for duplicate-nonce detection.
 const MAX_TRACKED_NONCES: usize = 512;
+/// Pre-allocated outgoing sequence stride persisted upfront so normal packets never rewrite disk.
+const SEQ_PERSIST_STRIDE: u64 = 1_000;
+/// Minimum interval between routine `last_seen` / replay-window disk flushes.
+const ROUTINE_SAVE_DEBOUNCE: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -265,6 +270,10 @@ pub struct SessionStore {
     path: PathBuf,
     revocation_epoch: u64,
     sessions: HashMap<String, DeviceSession>,
+    /// Highest `outgoing_seq` already persisted per device (allocated in `+1000` strides).
+    persisted_seq_ceil: HashMap<String, u64>,
+    last_saved: Option<Instant>,
+    dirty: bool,
 }
 
 impl SessionStore {
@@ -275,10 +284,18 @@ impl SessionStore {
             let persisted: PersistedSessions = serde_json::from_str(&raw).map_err(|e| {
                 BrimdropError::Storage(format!("failed to parse sessions JSON: {e}"))
             })?;
+            let persisted_seq_ceil = persisted
+                .sessions
+                .iter()
+                .map(|(k, v)| (k.clone(), v.outgoing_seq))
+                .collect();
             Ok(Self {
                 path,
                 revocation_epoch: persisted.revocation_epoch,
                 sessions: persisted.sessions,
+                persisted_seq_ceil,
+                last_saved: Some(Instant::now()),
+                dirty: false,
             })
         } else {
             if let Some(parent) = path.parent() {
@@ -288,6 +305,9 @@ impl SessionStore {
                 path,
                 revocation_epoch: 0,
                 sessions: HashMap::new(),
+                persisted_seq_ceil: HashMap::new(),
+                last_saved: None,
+                dirty: false,
             })
         }
     }
@@ -300,16 +320,51 @@ impl SessionStore {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
         }
+        let mut snapshot = self.sessions.clone();
+        for (dev, sess) in &mut snapshot {
+            if let Some(&ceil) = self.persisted_seq_ceil.get(dev) {
+                if ceil > sess.outgoing_seq {
+                    sess.outgoing_seq = ceil;
+                }
+            }
+        }
         let persisted = PersistedSessions {
             version: 1,
             revocation_epoch: self.revocation_epoch,
-            sessions: self.sessions.clone(),
+            sessions: snapshot,
         };
-        let json = serde_json::to_string_pretty(&persisted)
+        let json = serde_json::to_vec(&persisted)
             .map_err(|e| BrimdropError::Storage(format!("failed to serialize sessions: {e}")))?;
         let tmp_path = self.path.with_extension("json.tmp");
         fs::write(&tmp_path, json)?;
         fs::rename(&tmp_path, &self.path)?;
+        Ok(())
+    }
+
+    fn save_immediate(&mut self) -> Result<()> {
+        self.save()?;
+        self.last_saved = Some(Instant::now());
+        self.dirty = false;
+        Ok(())
+    }
+
+    fn save_debounced(&mut self) -> Result<()> {
+        self.dirty = true;
+        let should_flush = self
+            .last_saved
+            .map(|t| t.elapsed() >= ROUTINE_SAVE_DEBOUNCE)
+            .unwrap_or(true);
+        if should_flush {
+            self.save_immediate()?;
+        }
+        Ok(())
+    }
+
+    /// Flushes any debounced routine updates (`last_seen`, replay window) to disk.
+    pub fn flush(&mut self) -> Result<()> {
+        if self.dirty {
+            self.save_immediate()?;
+        }
         Ok(())
     }
 
@@ -351,7 +406,7 @@ impl SessionStore {
         };
 
         self.sessions.insert(device_id, session.clone());
-        self.save()?;
+        self.save_immediate()?;
         Ok(session)
     }
 
@@ -395,7 +450,7 @@ impl SessionStore {
         session.revoked = true;
         session.revoked_at_unix = Some(now_unix);
         let cloned = session.clone();
-        self.save()?;
+        self.save_immediate()?;
         Ok(cloned)
     }
 
@@ -415,7 +470,7 @@ impl SessionStore {
                 count += 1;
             }
         }
-        self.save()?;
+        self.save_immediate()?;
         Ok(count)
     }
 
@@ -431,7 +486,7 @@ impl SessionStore {
         if session.inactivity_deadline_unix > 0 && now_unix > session.inactivity_deadline_unix {
             session.revoked = true;
             session.revoked_at_unix = Some(now_unix);
-            self.save()?;
+            self.save_immediate()?;
             return Err(BrimdropError::SessionRevoked(format!(
                 "{device_id} expired after inactivity window"
             )));
@@ -443,7 +498,7 @@ impl SessionStore {
         session.token_expires_at_unix = now_unix.saturating_add(SESSION_TOKEN_TTL_SECS);
         session.inactivity_deadline_unix = now_unix.saturating_add(SESSION_INACTIVITY_WINDOW_SECS);
         let cloned = session.clone();
-        self.save()?;
+        self.save_immediate()?;
         Ok(cloned)
     }
 
@@ -468,7 +523,14 @@ impl SessionStore {
         session.last_seen_unix = now_unix_secs();
         let seq = session.outgoing_seq;
         let tok = session.session_token.clone();
-        self.save()?;
+        let ceil = self.persisted_seq_ceil.get(device_id).copied().unwrap_or(0);
+        if seq > ceil {
+            self.persisted_seq_ceil
+                .insert(device_id.to_string(), seq.saturating_add(SEQ_PERSIST_STRIDE));
+            self.save_immediate()?;
+        } else {
+            self.save_debounced()?;
+        }
         Ok((seq, tok))
     }
 
@@ -491,7 +553,7 @@ impl SessionStore {
             .replay_window
             .check_and_record(seq, nonce, timestamp_unix, now_unix)?;
         session.last_seen_unix = now_unix;
-        self.save()?;
+        self.save_debounced()?;
         Ok(())
     }
 
@@ -520,7 +582,7 @@ impl SessionStore {
         }
         session.default_permissions = perms;
         let cloned = session.clone();
-        self.save()?;
+        self.save_immediate()?;
         Ok(cloned)
     }
 }

@@ -9,6 +9,7 @@ struct MenuBarPopoverView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isDropTargeted = false
     @State private var transientFeedback: String?
+    @State private var transientFeedbackIsError = false
     @State private var feedbackTask: Task<Void, Never>?
     @State private var clockNow: Date = Date()
 
@@ -31,6 +32,24 @@ struct MenuBarPopoverView: View {
                 UnpairedView(bridge: bridge)
             }
         }
+        .onAppear {
+            bridge.isPopoverOpen = true
+            bridge.refreshStateFromEngine()
+            consumePendingBridgeFeedback()
+        }
+        .onDisappear {
+            bridge.isPopoverOpen = false
+        }
+        .onChange(of: bridge.lastBannerMessage) { _, newValue in
+            guard let message = newValue, !message.isEmpty else { return }
+            showTransientFeedback(message, isError: false)
+            bridge.clearBannerMessage()
+        }
+        .onChange(of: bridge.lastErrorMessage) { _, newValue in
+            guard let message = newValue, !message.isEmpty else { return }
+            showTransientFeedback(message, isError: true)
+            bridge.clearErrorMessage()
+        }
         .task {
             // Update relative timestamps once per minute — never tick every second.
             while !Task.isCancelled {
@@ -47,22 +66,33 @@ struct MenuBarPopoverView: View {
                 PopoverHeader(
                     bridge: bridge,
                     device: device,
-                    transientFeedback: transientFeedback,
+                    transientFeedback: nil,
                     isConnected: isConnected
                 )
+
+                if let feedback = transientFeedback, !feedback.isEmpty {
+                    BrimDivider()
+                    transientBannerView(message: feedback, isError: transientFeedbackIsError)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
 
                 BrimDivider()
 
                 ActionRow(
                     bridge: bridge,
                     isConnected: isConnected,
+                    now: clockNow,
                     onSendFiles: sendDroppedOrPickedFiles,
-                    onShowFeedback: showTransientFeedback
+                    onShowFeedback: { showTransientFeedback($0, isError: false) }
                 )
 
-                if !activeOrRecentTransfers.isEmpty {
+                if !bridge.displayedPendingFileOffers.isEmpty || !activeOrRecentTransfers.isEmpty {
                     BrimDivider()
-                    TransferSection(bridge: bridge, transfers: activeOrRecentTransfers)
+                    TransferSection(
+                        bridge: bridge,
+                        pendingOffers: bridge.displayedPendingFileOffers,
+                        transfers: activeOrRecentTransfers
+                    )
                 }
 
                 if !bridge.displayedRecentMedia.isEmpty {
@@ -70,7 +100,7 @@ struct MenuBarPopoverView: View {
                     RecentPhotosStrip(
                         bridge: bridge,
                         media: bridge.displayedRecentMedia,
-                        onShowFeedback: showTransientFeedback
+                        onShowFeedback: { showTransientFeedback($0, isError: false) }
                     )
                 }
 
@@ -80,7 +110,7 @@ struct MenuBarPopoverView: View {
                     bridge: bridge,
                     notifications: bridge.displayedNotifications,
                     now: clockNow,
-                    onShowFeedback: showTransientFeedback
+                    onShowFeedback: { showTransientFeedback($0, isError: false) }
                 )
 
                 BrimDivider()
@@ -104,6 +134,36 @@ struct MenuBarPopoverView: View {
             }
         }
         .animation(Brim.fade(reduceMotion: reduceMotion), value: isDropTargeted)
+        .animation(Brim.fade(reduceMotion: reduceMotion), value: transientFeedback)
+    }
+
+    private func transientBannerView(message: String, isError: Bool) -> some View {
+        HStack(spacing: Brim.sp8) {
+            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(isError ? Brim.danger : Brim.accent)
+
+            Text(message)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(isError ? Brim.danger : .primary)
+                .lineLimit(2)
+
+            Spacer(minLength: Brim.sp4)
+
+            Button {
+                feedbackTask?.cancel()
+                transientFeedback = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Dismiss")
+        }
+        .padding(.horizontal, Brim.sp16)
+        .padding(.vertical, Brim.sp8)
+        .background(isError ? Brim.danger.opacity(0.08) : Brim.fillQuiet)
     }
 
     private func handleFileDrop(providers: [NSItemProvider]) -> Bool {
@@ -139,19 +199,32 @@ struct MenuBarPopoverView: View {
             for url in urls {
                 do {
                     _ = try await bridge.sendFile(url: url)
-                    showTransientFeedback("Sent \(url.lastPathComponent)")
                 } catch {
-                    showTransientFeedback((error as? FfiError)?.userFriendlyMessage ?? "Couldn't send \(url.lastPathComponent)")
+                    showTransientFeedback(
+                        (error as? FfiError)?.userFriendlyMessage ?? "Couldn't send \(url.lastPathComponent)",
+                        isError: true
+                    )
                 }
             }
         }
     }
 
-    private func showTransientFeedback(_ message: String) {
+    private func consumePendingBridgeFeedback() {
+        if let err = bridge.lastErrorMessage, !err.isEmpty {
+            showTransientFeedback(err, isError: true)
+            bridge.clearErrorMessage()
+        } else if let banner = bridge.lastBannerMessage, !banner.isEmpty {
+            showTransientFeedback(banner, isError: false)
+            bridge.clearBannerMessage()
+        }
+    }
+
+    private func showTransientFeedback(_ message: String, isError: Bool = false) {
         feedbackTask?.cancel()
+        transientFeedbackIsError = isError
         transientFeedback = message
         feedbackTask = Task {
-            try? await Task.sleep(for: .seconds(2.5))
+            try? await Task.sleep(for: .seconds(isError ? 4.0 : 3.0))
             guard !Task.isCancelled else { return }
             transientFeedback = nil
         }

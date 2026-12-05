@@ -37,8 +37,10 @@ class BrimdropApplication : Application() {
                     deviceName = deviceName,
                 )
             },
+            appContext = this,
         )
         transferManager = FileTransferManager(this, repository)
         recentMediaScanner = RecentMediaScanner(this, repository, transferManager)
+        repository.attachRecentMediaScanner(recentMediaScanner)
     }
 }

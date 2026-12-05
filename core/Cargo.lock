@@ -264,13 +264,17 @@ name = "brimdrop-bench"
 version = "0.1.0"
 dependencies = [
  "brimdrop-core",
+ "getrandom 0.4.3",
  "hex",
  "iroh",
+ "rustls",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -281,6 +285,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hex",
  "iroh",
+ "noq-proto",
  "postcard",
  "serde",
  "serde_json",
@@ -300,6 +305,8 @@ dependencies = [
  "hex",
  "iroh",
  "jni 0.21.1",
+ "libc",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",
@@ -1590,7 +1597,6 @@ dependencies = [
  "hyper-util",
  "iroh-base",
  "iroh-dns",
- "iroh-metrics",
  "lru 0.19.2",
  "n0-error",
  "n0-future",

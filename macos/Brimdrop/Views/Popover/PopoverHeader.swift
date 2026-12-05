@@ -69,15 +69,13 @@ struct PopoverHeader: View {
 
                         Divider()
 
-                        Button {
-                            bridge.setTrustedAutoAccept(!bridge.displayedTrustedAutoAccept)
-                        } label: {
-                            if bridge.displayedTrustedAutoAccept {
-                                Label("Accept files automatically", systemImage: "checkmark")
-                            } else {
-                                Text("Accept files automatically")
-                            }
-                        }
+                        Toggle(
+                            "Accept files automatically",
+                            isOn: Binding(
+                                get: { bridge.displayedTrustedAutoAccept },
+                                set: { bridge.setTrustedAutoAccept($0) }
+                            )
+                        )
                     } label: {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 13, weight: .medium))
@@ -106,7 +104,7 @@ struct PopoverHeader: View {
 
                     Spacer()
 
-                    Button("Stop") {
+                    Button("Stop ringing") {
                         bridge.ringPhone(stop: true)
                     }
                     .buttonStyle(.plain)

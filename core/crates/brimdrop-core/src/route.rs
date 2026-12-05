@@ -15,6 +15,8 @@ use crate::session::{RoutePermissions, ScopeKind};
 
 /// EWMA smoothing factor for RTT and throughput observations.
 const EWMA_ALPHA: f64 = 0.30;
+/// Minimum interval between routine probe / EWMA / network-change disk flushes.
+const ROUTINE_SAVE_DEBOUNCE: Duration = Duration::from_secs(60);
 /// Route health probe timeout (ms), aligned with T3 Code's connection supervisor.
 pub const PROBE_TIMEOUT_MS: u64 = 2_500;
 /// Responsive head-start window before falling back to saved order (ms).
@@ -316,6 +318,8 @@ struct PersistedRoutes {
 pub struct RouteManager {
     path: PathBuf,
     devices: HashMap<String, DeviceRouteTable>,
+    last_saved: Option<Instant>,
+    dirty: bool,
 }
 
 impl RouteManager {
@@ -329,6 +333,8 @@ impl RouteManager {
             Ok(Self {
                 path,
                 devices: persisted.devices,
+                last_saved: Some(Instant::now()),
+                dirty: false,
             })
         } else {
             if let Some(parent) = path.parent() {
@@ -337,6 +343,8 @@ impl RouteManager {
             Ok(Self {
                 path,
                 devices: HashMap::new(),
+                last_saved: None,
+                dirty: false,
             })
         }
     }
@@ -349,11 +357,38 @@ impl RouteManager {
             version: 1,
             devices: self.devices.clone(),
         };
-        let json = serde_json::to_string_pretty(&persisted)
+        let json = serde_json::to_vec(&persisted)
             .map_err(|e| BrimdropError::Storage(format!("failed to serialize routes: {e}")))?;
         let tmp = self.path.with_extension("json.tmp");
         fs::write(&tmp, json)?;
         fs::rename(&tmp, &self.path)?;
+        Ok(())
+    }
+
+    fn save_immediate(&mut self) -> Result<()> {
+        self.save()?;
+        self.last_saved = Some(Instant::now());
+        self.dirty = false;
+        Ok(())
+    }
+
+    fn save_debounced(&mut self) -> Result<()> {
+        self.dirty = true;
+        let should_flush = self
+            .last_saved
+            .map(|t| t.elapsed() >= ROUTINE_SAVE_DEBOUNCE)
+            .unwrap_or(true);
+        if should_flush {
+            self.save_immediate()?;
+        }
+        Ok(())
+    }
+
+    /// Flushes any debounced routine probe/EWMA updates to disk.
+    pub fn flush(&mut self) -> Result<()> {
+        if self.dirty {
+            self.save_immediate()?;
+        }
         Ok(())
     }
 
@@ -417,7 +452,7 @@ impl RouteManager {
             default_permissions,
         );
 
-        self.save()?;
+        self.save_immediate()?;
         Ok(self.list_routes(device_id))
     }
 
@@ -474,7 +509,7 @@ impl RouteManager {
             }
         }
 
-        self.save()?;
+        self.save_immediate()?;
         Ok(self.list_routes(device_id))
     }
 
@@ -502,7 +537,7 @@ impl RouteManager {
             .find(|r| r.route_id == route_id)
             .cloned()
             .ok_or(BrimdropError::RouteNotFound(route_id))?;
-        self.save()?;
+        self.save_immediate()?;
         Ok(entry)
     }
 
@@ -576,7 +611,7 @@ impl RouteManager {
         }
 
         table.user_pinned_order = true;
-        self.save()?;
+        self.save_immediate()?;
         Ok(self.list_routes(device_id))
     }
 
@@ -591,7 +626,7 @@ impl RouteManager {
                 }
             }
         }
-        self.save()
+        self.save_debounced()
     }
 
     /// Removes a single learned route while refusing to leave a device with 0 routes.
@@ -610,7 +645,7 @@ impl RouteManager {
         if table.routes.len() == before {
             return Err(BrimdropError::RouteNotFound(route_id.to_string()));
         }
-        self.save()
+        self.save_immediate()
     }
 
     /// Resets ordering back to automatic speed-based ordering (measured EWMA RTT/throughput).
@@ -620,7 +655,7 @@ impl RouteManager {
             .get_mut(device_id)
             .ok_or_else(|| BrimdropError::NoAvailableRoute(device_id.to_string()))?;
         table.user_pinned_order = false;
-        self.save()?;
+        self.save_immediate()?;
         Ok(self.list_routes(device_id))
     }
 
@@ -642,7 +677,7 @@ impl RouteManager {
             .ok_or_else(|| BrimdropError::RouteNotFound(route_id.to_string()))?;
         route.permissions = permissions;
         let updated = route.clone();
-        self.save()?;
+        self.save_immediate()?;
         Ok(updated)
     }
 
@@ -672,7 +707,7 @@ impl RouteManager {
             route.record_failure(now_unix);
         }
         let updated = route.clone();
-        self.save()?;
+        self.save_debounced()?;
         Ok(updated)
     }
 
@@ -704,7 +739,7 @@ impl RouteManager {
                 r.status = RouteStatus::Reachable;
             }
         }
-        self.save()?;
+        self.save_debounced()?;
         active_clone.ok_or_else(|| BrimdropError::RouteNotFound(route_id.to_string()))
     }
 
@@ -818,7 +853,7 @@ impl RouteManager {
 
     pub fn remove_device(&mut self, device_id: &str) -> Result<()> {
         self.devices.remove(device_id);
-        self.save()
+        self.save_immediate()
     }
 }
 

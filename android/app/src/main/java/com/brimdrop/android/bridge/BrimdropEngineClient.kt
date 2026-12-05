@@ -12,6 +12,8 @@ import uniffi.brimdrop_ffi.BatchTransferReceipt
 import uniffi.brimdrop_ffi.ConnectionStatus
 import uniffi.brimdrop_ffi.CoreEvent
 import uniffi.brimdrop_ffi.DeviceTelemetryRecord
+import uniffi.brimdrop_ffi.FfiClipboardState
+import uniffi.brimdrop_ffi.FfiClipboardSyncOutcome
 import uniffi.brimdrop_ffi.FfiConnectionState
 import uniffi.brimdrop_ffi.FfiDeviceRole
 import uniffi.brimdrop_ffi.FfiEventKind
@@ -70,8 +72,27 @@ interface BrimdropEngineClient {
         body: String,
         isSensitiveOtp: Boolean,
     )
+    fun sendNotificationWithId(
+        deviceId: String,
+        notificationId: String,
+        appName: String,
+        title: String,
+        body: String,
+        isSensitiveOtp: Boolean,
+    )
     fun sendClipboard(deviceId: String, text: String)
+    fun setLocalClipboard(
+        deviceId: String,
+        mimeType: String,
+        text: String?,
+        payloadB64: String?,
+        updatedAtMs: Long,
+    ): FfiClipboardSyncOutcome
+    fun clipboardState(deviceId: String): FfiClipboardState?
+    fun reportRingState(deviceId: String, ringing: Boolean, reason: String)
+    fun respondToFileOffer(transferId: String, accept: Boolean): Boolean
     fun sendFile(deviceId: String, filePath: String): TransferReceipt
+    fun sendFileFd(deviceId: String, fd: Int, displayName: String): TransferReceipt
     fun sendFolder(deviceId: String, folderPath: String): BatchTransferReceipt
     fun sendPhotoBatch(deviceId: String, filePaths: List<String>): BatchTransferReceipt
     fun cancelTransfer(transferId: String): Boolean
@@ -80,6 +101,9 @@ interface BrimdropEngineClient {
     fun publishRecentMedia(deviceId: String, items: List<RecentMediaRecord>)
     fun listRecentMedia(deviceId: String): List<RecentMediaRecord>
     fun pollEvents(): List<CoreEvent>
+    fun waitForEvents(timeoutMs: Long): List<CoreEvent>
+    fun enterIdleMode()
+    fun exitIdleMode()
     fun connectionStatus(): ConnectionStatus
     fun runLocalLoopbackSelftest(): LoopbackSelftestReport
     fun updateDeviceTelemetry(deviceId: String, telemetry: DeviceTelemetryRecord)
@@ -193,12 +217,52 @@ class NativeBrimdropEngineClient(
         requireEngine().sendNotification(deviceId, appName, title, body, isSensitiveOtp)
     }
 
+    override fun sendNotificationWithId(
+        deviceId: String,
+        notificationId: String,
+        appName: String,
+        title: String,
+        body: String,
+        isSensitiveOtp: Boolean,
+    ) {
+        requireEngine().sendNotificationWithId(
+            deviceId,
+            notificationId,
+            appName,
+            title,
+            body,
+            isSensitiveOtp,
+        )
+    }
+
     override fun sendClipboard(deviceId: String, text: String) {
         requireEngine().sendClipboard(deviceId, text)
     }
 
+    override fun setLocalClipboard(
+        deviceId: String,
+        mimeType: String,
+        text: String?,
+        payloadB64: String?,
+        updatedAtMs: Long,
+    ): FfiClipboardSyncOutcome =
+        requireEngine().setLocalClipboard(deviceId, mimeType, text, payloadB64, updatedAtMs)
+
+    override fun clipboardState(deviceId: String): FfiClipboardState? =
+        requireEngine().clipboardState(deviceId)
+
+    override fun reportRingState(deviceId: String, ringing: Boolean, reason: String) {
+        requireEngine().reportRingState(deviceId, ringing, reason)
+    }
+
+    override fun respondToFileOffer(transferId: String, accept: Boolean): Boolean =
+        requireEngine().respondToFileOffer(transferId, accept)
+
     override fun sendFile(deviceId: String, filePath: String): TransferReceipt =
         requireEngine().sendFile(deviceId, filePath)
+
+    override fun sendFileFd(deviceId: String, fd: Int, displayName: String): TransferReceipt =
+        requireEngine().sendFileFd(deviceId, fd, displayName)
 
     override fun sendFolder(deviceId: String, folderPath: String): BatchTransferReceipt =
         requireEngine().sendFolder(deviceId, folderPath)
@@ -223,6 +287,17 @@ class NativeBrimdropEngineClient(
         requireEngine().listRecentMedia(deviceId)
 
     override fun pollEvents(): List<CoreEvent> = requireEngine().pollEvents()
+
+    override fun waitForEvents(timeoutMs: Long): List<CoreEvent> =
+        requireEngine().waitForEvents(timeoutMs.coerceAtLeast(0L).toULong())
+
+    override fun enterIdleMode() {
+        requireEngine().enterIdleMode()
+    }
+
+    override fun exitIdleMode() {
+        requireEngine().exitIdleMode()
+    }
 
     override fun connectionStatus(): ConnectionStatus = requireEngine().connectionStatus()
 
@@ -291,11 +366,15 @@ class DemoBrimdropEngineClient(
     private val telemetryByDevice = LinkedHashMap<String, DeviceTelemetryRecord>()
     private val recentMediaByDevice = LinkedHashMap<String, List<RecentMediaRecord>>()
     private val trustedAutoAcceptByDevice = LinkedHashMap<String, Boolean>()
+    private val clipboardStateByDevice = LinkedHashMap<String, FfiClipboardState>()
     private val consumedTokens = HashSet<String>()
     private val events = ArrayDeque<CoreEvent>()
+    private var idleMode: Boolean = false
 
     init {
-        seedDemoMac()
+        synchronized(lock) {
+            seedDemoMac()
+        }
     }
 
     private fun seedDemoMac() {
@@ -400,6 +479,7 @@ class DemoBrimdropEngineClient(
         synchronized(lock) {
             state = FfiConnectionState.STOPPED
             pushEvent(FfiEventKind.ENGINE_STOPPED, activeDeviceId, null, "Demo Engine Stopped", null)
+            (lock as Object).notifyAll()
         }
     }
 
@@ -737,6 +817,24 @@ class DemoBrimdropEngineClient(
         body: String,
         isSensitiveOtp: Boolean,
     ) {
+        sendNotificationWithId(
+            deviceId = deviceId,
+            notificationId = "demo-notif-${eventIdCounter.incrementAndGet()}",
+            appName = appName,
+            title = title,
+            body = body,
+            isSensitiveOtp = isSensitiveOtp,
+        )
+    }
+
+    override fun sendNotificationWithId(
+        deviceId: String,
+        notificationId: String,
+        appName: String,
+        title: String,
+        body: String,
+        isSensitiveOtp: Boolean,
+    ) {
         if (isSensitiveOtp || OtpFilter.evaluate(null, title, body, isFlaggedSensitive = false).shouldDrop) {
             throw FfiException.OtpBlocked("OTP / sensitive notifications are explicitly dropped by Brimdrop.")
         }
@@ -748,6 +846,7 @@ class DemoBrimdropEngineClient(
                 route.routeId,
                 "$appName: $title",
                 body,
+                payloadJson = """{"notification_id":"$notificationId","app_name":"$appName"}""",
             )
         }
     }
@@ -755,6 +854,17 @@ class DemoBrimdropEngineClient(
     override fun sendClipboard(deviceId: String, text: String) {
         synchronized(lock) {
             val route = requireActiveRouteForScopeLocked(deviceId) { it.clipboard }
+            val nowMs = clockUnixSecs() * 1000L
+            val sha = sha256Hex(text.toByteArray(Charsets.UTF_8))
+            clipboardStateByDevice[deviceId] = FfiClipboardState(
+                mimeType = "text/plain",
+                preview = text.take(120),
+                sha256Hex = sha,
+                updatedAtMs = nowMs,
+                originIsLocal = true,
+                peerInSync = true,
+                lastSyncedAtMs = nowMs,
+            )
             pushEvent(
                 FfiEventKind.CLIPBOARD_SENT,
                 deviceId,
@@ -764,6 +874,76 @@ class DemoBrimdropEngineClient(
             )
         }
     }
+
+    override fun setLocalClipboard(
+        deviceId: String,
+        mimeType: String,
+        text: String?,
+        payloadB64: String?,
+        updatedAtMs: Long,
+    ): FfiClipboardSyncOutcome {
+        synchronized(lock) {
+            val material = (text ?: payloadB64 ?: "").toByteArray(Charsets.UTF_8)
+            val sha = sha256Hex(material)
+            val existing = clipboardStateByDevice[deviceId]
+            if (existing != null && existing.sha256Hex == sha) {
+                return FfiClipboardSyncOutcome.UNCHANGED
+            }
+            val preview = text?.take(120) ?: "[$mimeType]"
+            if (state != FfiConnectionState.CONNECTED) {
+                clipboardStateByDevice[deviceId] = FfiClipboardState(
+                    mimeType = mimeType,
+                    preview = preview,
+                    sha256Hex = sha,
+                    updatedAtMs = updatedAtMs,
+                    originIsLocal = true,
+                    peerInSync = false,
+                    lastSyncedAtMs = null,
+                )
+                return FfiClipboardSyncOutcome.PENDING_OFFLINE
+            }
+            val route = requireActiveRouteForScopeLocked(deviceId) { it.clipboard }
+            clipboardStateByDevice[deviceId] = FfiClipboardState(
+                mimeType = mimeType,
+                preview = preview,
+                sha256Hex = sha,
+                updatedAtMs = updatedAtMs,
+                originIsLocal = true,
+                peerInSync = true,
+                lastSyncedAtMs = updatedAtMs,
+            )
+            pushEvent(
+                FfiEventKind.CLIPBOARD_SENT,
+                deviceId,
+                route.routeId,
+                "Clipboard synced",
+                text,
+            )
+            return FfiClipboardSyncOutcome.SENT
+        }
+    }
+
+    override fun clipboardState(deviceId: String): FfiClipboardState? = synchronized(lock) {
+        clipboardStateByDevice[deviceId]?.copy()
+    }
+
+    override fun reportRingState(deviceId: String, ringing: Boolean, reason: String) {
+        synchronized(lock) {
+            if (state != FfiConnectionState.CONNECTED) {
+                throw FfiException.NotConnected("Not connected to '$deviceId'.")
+            }
+            pushEvent(
+                FfiEventKind.RING_STATE_CHANGED,
+                deviceId,
+                activeRouteLocked()?.routeId,
+                if (ringing) "Ringing" else "Stopped",
+                reason,
+                payloadJson = """{"ringing":$ringing,"reason":"$reason"}""",
+            )
+        }
+    }
+
+    override fun respondToFileOffer(transferId: String, accept: Boolean): Boolean = true
 
     override fun sendFile(deviceId: String, filePath: String): TransferReceipt {
         synchronized(lock) {
@@ -788,6 +968,34 @@ class DemoBrimdropEngineClient(
                 route.routeId,
                 fileName,
                 "$size bytes (SHA-256 ${sha.take(12)}…)",
+                payloadJson = """{"transfer_id":"${receipt.transferId}","file_name":"$fileName","file_size":$size,"sha256_hex":"$sha","direction":"outbound"}""",
+            )
+            return receipt
+        }
+    }
+
+    override fun sendFileFd(deviceId: String, fd: Int, displayName: String): TransferReceipt {
+        synchronized(lock) {
+            val route = requireActiveRouteForScopeLocked(deviceId) { it.files }
+            val safeName = displayName.ifBlank { "demo-file.bin" }
+            val sha = sha256Hex("fd:$fd:$safeName".toByteArray(Charsets.UTF_8))
+            val size = 1_048_576L
+            val receipt = TransferReceipt(
+                transferId = "tx-${UUID.randomUUID().toString().take(8)}",
+                fileName = safeName,
+                fileSize = size.toULong(),
+                totalChunks = 4u,
+                sha256Hex = sha,
+                routeId = route.routeId,
+                delivered = true,
+            )
+            pushEvent(
+                FfiEventKind.FILE_SENT,
+                deviceId,
+                route.routeId,
+                safeName,
+                "$size bytes (SHA-256 ${sha.take(12)}…)",
+                payloadJson = """{"transfer_id":"${receipt.transferId}","file_name":"$safeName","file_size":$size,"sha256_hex":"$sha","direction":"outbound"}""",
             )
             return receipt
         }
@@ -905,6 +1113,34 @@ class DemoBrimdropEngineClient(
         val drained = events.toList()
         events.clear()
         drained
+    }
+
+    override fun waitForEvents(timeoutMs: Long): List<CoreEvent> = synchronized(lock) {
+        if (events.isEmpty() && state != FfiConnectionState.STOPPED && timeoutMs > 0L) {
+            try {
+                (lock as Object).wait(timeoutMs.coerceIn(1L, 60_000L))
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        val drained = events.toList()
+        events.clear()
+        drained
+    }
+
+    override fun enterIdleMode() {
+        synchronized(lock) {
+            idleMode = true
+            if (state == FfiConnectionState.CONNECTED) {
+                state = FfiConnectionState.IDLE
+            }
+        }
+    }
+
+    override fun exitIdleMode() {
+        synchronized(lock) {
+            idleMode = false
+        }
     }
 
     override fun connectionStatus(): ConnectionStatus = synchronized(lock) {
@@ -1036,12 +1272,19 @@ class DemoBrimdropEngineClient(
         return 1_048_576L to digest.digest().joinToString("") { "%02x".format(it) }
     }
 
+    private fun sha256Hex(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(bytes)
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     private fun pushEvent(
         kind: FfiEventKind,
         deviceId: String?,
         routeId: String?,
         title: String?,
         body: String?,
+        payloadJson: String? = null,
     ) {
         if (events.size >= 128) {
             events.removeFirst()
@@ -1055,8 +1298,9 @@ class DemoBrimdropEngineClient(
                 routeId = routeId,
                 title = title,
                 body = body,
-                payloadJson = null,
+                payloadJson = payloadJson,
             ),
         )
+        (lock as Object).notifyAll()
     }
 }

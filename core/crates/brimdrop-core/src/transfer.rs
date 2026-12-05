@@ -38,6 +38,40 @@ pub fn hash_file_sha256(path: impl AsRef<Path>) -> Result<([u8; 32], u64)> {
     Ok((hasher.finalize().into(), total_bytes))
 }
 
+/// One read pass computing the full-file SHA-256 plus every `chunk_size`-aligned chunk digest.
+pub fn hash_file_and_chunks_sha256(
+    path: impl AsRef<Path>,
+    chunk_size: u32,
+) -> Result<([u8; 32], u64, Vec<[u8; 32]>)> {
+    let mut file = File::open(path)?;
+    let cs = chunk_size.max(1) as usize;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; cs];
+    let mut total_bytes = 0u64;
+    let mut chunk_hashes = Vec::new();
+    loop {
+        // Fill a whole chunk (short reads are legal), so chunk boundaries match `read_chunk_from`.
+        let mut filled = 0usize;
+        while filled < cs {
+            let n = file.read(&mut buf[filled..])?;
+            if n == 0 {
+                break;
+            }
+            filled += n;
+        }
+        if filled == 0 {
+            break;
+        }
+        hasher.update(&buf[..filled]);
+        chunk_hashes.push(hash_slice_sha256(&buf[..filled]));
+        total_bytes += filled as u64;
+        if filled < cs {
+            break;
+        }
+    }
+    Ok((hasher.finalize().into(), total_bytes, chunk_hashes))
+}
+
 /// Computes `ceil(file_size / chunk_size)`, returning at least 1 for a 0-byte file
 /// (or 0 if we treat 0-byte as zero chunks — using 0 chunks for empty files makes indexing exact).
 pub fn compute_total_chunks(file_size: u64, chunk_size: u32) -> u32 {
@@ -248,15 +282,28 @@ pub fn derive_transfer_id(
 
 /// Resolves a non-destructive destination path when another file with different contents
 /// already occupies `desired` (macOS Finder style: `photo.jpg` -> `photo (2).jpg`).
-fn resolve_non_destructive_dest_path(desired: &Path, expected_sha256_hex: &str) -> PathBuf {
+fn resolve_non_destructive_dest_path(
+    desired: &Path,
+    expected_sha256_hex: &str,
+    expected_size: Option<u64>,
+) -> PathBuf {
     if !desired.exists() {
         return desired.to_path_buf();
     }
-    // If the existing file already has the exact same SHA-256, keep the canonical path idempotently.
-    if let Ok((existing_hash, _)) = hash_file_sha256(desired) {
-        if hex::encode(existing_hash) == expected_sha256_hex {
-            return desired.to_path_buf();
+    // Only hash candidates whose size matches (cheap metadata check first), so repeated large
+    // sends never re-hash every `name (n).ext` sibling.
+    let same_content = |candidate: &Path| -> bool {
+        if let Some(expected) = expected_size {
+            match fs::metadata(candidate) {
+                Ok(m) if m.len() == expected => {}
+                _ => return false,
+            }
         }
+        matches!(hash_file_sha256(candidate), Ok((h, _)) if hex::encode(h) == expected_sha256_hex)
+    };
+    // If the existing file already has the exact same SHA-256, keep the canonical path idempotently.
+    if same_content(desired) {
+        return desired.to_path_buf();
     }
     let parent = desired.parent().unwrap_or_else(|| Path::new("."));
     let stem = desired
@@ -274,10 +321,8 @@ fn resolve_non_destructive_dest_path(desired: &Path, expected_sha256_hex: &str) 
         if !candidate.exists() {
             return candidate;
         }
-        if let Ok((existing_hash, _)) = hash_file_sha256(&candidate) {
-            if hex::encode(existing_hash) == expected_sha256_hex {
-                return candidate;
-            }
+        if same_content(&candidate) {
+            return candidate;
         }
     }
     desired.to_path_buf()
@@ -288,6 +333,9 @@ fn resolve_non_destructive_dest_path(desired: &Path, expected_sha256_hex: &str) 
 pub struct FileSender {
     pub path: PathBuf,
     pub manifest: FileManifest,
+    /// Per-chunk SHA-256 digests computed in the same pass as the full-file hash during
+    /// `prepare`, so the send path never hashes a chunk a second time. Empty = compute on read.
+    pub chunk_hashes: std::sync::Arc<Vec<[u8; 32]>>,
 }
 
 impl FileSender {
@@ -305,16 +353,39 @@ impl FileSender {
         batch_id: Option<String>,
         relative_path: Option<String>,
     ) -> Result<Self> {
-        let path = path.as_ref().to_path_buf();
+        Self::prepare_inner(path.as_ref(), chunk_size, batch_id, relative_path, None)
+    }
+
+    /// Prepares a file whose on-disk path carries no meaningful name (e.g. `/proc/self/fd/42`
+    /// for an Android SAF descriptor), using `display_name` for the manifest and transfer id.
+    pub fn prepare_with_display_name(
+        path: impl AsRef<Path>,
+        chunk_size: u32,
+        display_name: &str,
+    ) -> Result<Self> {
+        Self::prepare_inner(path.as_ref(), chunk_size, None, None, Some(display_name))
+    }
+
+    fn prepare_inner(
+        path: &Path,
+        chunk_size: u32,
+        batch_id: Option<String>,
+        relative_path: Option<String>,
+        display_name: Option<&str>,
+    ) -> Result<Self> {
+        let path = path.to_path_buf();
         let clamped_chunk = chunk_size.clamp(4096, MAX_CHUNK_SIZE);
-        let (digest, file_size) = hash_file_sha256(&path)?;
+        let (digest, file_size, chunk_hashes) = hash_file_and_chunks_sha256(&path, clamped_chunk)?;
         let total_chunks = compute_total_chunks(file_size, clamped_chunk);
         let file_sha256_hex = hex::encode(digest);
-        let file_name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(sanitize_file_name)
-            .unwrap_or_else(|| "file.bin".to_string());
+        let file_name = match display_name {
+            Some(name) if !name.trim().is_empty() => sanitize_file_name(name.trim()),
+            _ => path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(sanitize_file_name)
+                .unwrap_or_else(|| "file.bin".to_string()),
+        };
         let safe_rel = match relative_path {
             Some(rel) => Some(sanitize_relative_path(&rel)?.to_string_lossy().replace('\\', "/")),
             None => None,
@@ -338,7 +409,16 @@ impl FileSender {
             total_chunks,
             file_sha256_hex,
         };
-        Ok(Self { path, manifest })
+        let chunk_hashes = if chunk_hashes.len() == total_chunks as usize {
+            chunk_hashes
+        } else {
+            Vec::new()
+        };
+        Ok(Self {
+            path,
+            manifest,
+            chunk_hashes: std::sync::Arc::new(chunk_hashes),
+        })
     }
 
     /// Reads and hashes a specific chunk from an already-open file handle (avoids per-chunk `open()` syscalls).
@@ -356,7 +436,10 @@ impl FileSender {
         file.seek(SeekFrom::Start(offset))?;
         let mut data = vec![0u8; len];
         file.read_exact(&mut data)?;
-        let sha256 = hash_slice_sha256(&data);
+        let sha256 = match self.chunk_hashes.get(chunk_index as usize) {
+            Some(cached) => *cached,
+            None => hash_slice_sha256(&data),
+        };
 
         Ok(ChunkFrame {
             transfer_id: self.manifest.transfer_id.clone(),
@@ -782,6 +865,7 @@ impl FileReceiver {
         let final_dest = resolve_non_destructive_dest_path(
             &self.checkpoint.dest_path,
             &self.checkpoint.manifest.file_sha256_hex,
+            Some(self.checkpoint.manifest.file_size),
         );
         self.checkpoint.dest_path = final_dest.clone();
         fs::rename(&self.checkpoint.part_path, &final_dest)?;
