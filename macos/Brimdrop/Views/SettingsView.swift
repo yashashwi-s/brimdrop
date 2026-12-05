@@ -3,122 +3,78 @@ import SwiftUI
 struct SettingsView: View {
     @Bindable var bridge: CoreBridge
     @Bindable var store: StoreManager
+    @State private var navigator = SettingsNavigator.shared
 
     var body: some View {
-        TabView {
-            RoutesSettingsView(bridge: bridge)
-                .tabItem {
-                    Label("Routes", systemImage: "arrow.triangle.branch")
-                }
-
-            DevicesView(bridge: bridge)
-                .tabItem {
-                    Label("Devices", systemImage: "iphone")
-                }
-
-            PairingSheetView(bridge: bridge, isModal: false)
-                .tabItem {
-                    Label("Pair", systemImage: "qrcode")
-                }
-
-            PaywallView(store: store, isModal: false)
-                .tabItem {
-                    Label("License", systemImage: "crown")
-                }
-
-            GeneralSettingsView(bridge: bridge, store: store)
+        TabView(selection: $navigator.selectedTab) {
+            GeneralSettingsView(bridge: bridge)
                 .tabItem {
                     Label("General", systemImage: "gearshape")
                 }
+                .tag(SettingsNavigator.Tab.general)
+
+            DevicesView(bridge: bridge)
+                .tabItem {
+                    Label("Phone", systemImage: "iphone")
+                }
+                .tag(SettingsNavigator.Tab.phone)
+
+            PaywallView(store: store)
+                .tabItem {
+                    Label("Pro", systemImage: "checkmark.seal")
+                }
+                .tag(SettingsNavigator.Tab.pro)
+
+            AdvancedSettingsView(bridge: bridge)
+                .tabItem {
+                    Label("Advanced", systemImage: "slider.horizontal.3")
+                }
+                .tag(SettingsNavigator.Tab.advanced)
         }
-        .frame(width: 640, height: 520)
+        .frame(width: 520, height: 480)
     }
 }
 
 private struct GeneralSettingsView: View {
     @Bindable var bridge: CoreBridge
-    @Bindable var store: StoreManager
-    @State private var clipboardAutoSync: Bool = true
 
     var body: some View {
         Form {
-            Section("App Review Demo Mode") {
+            Section("Sync") {
                 Toggle(
-                    "Enable Demo Mode (Offline Pixel 9 Pro Simulation)",
+                    "Share clipboard automatically",
                     isOn: Binding(
-                        get: { bridge.isDemoMode },
-                        set: { enabled in
-                            if enabled {
-                                bridge.enableDemoMode()
-                            } else {
-                                bridge.disableDemoMode()
-                            }
-                            store.setDemoModeActive(enabled)
-                        }
+                        get: { bridge.clipboardWatcher.isEnabled },
+                        set: { bridge.clipboardWatcher.isEnabled = $0 }
                     )
                 )
-                Text("Evaluates route priority reordering, LAN-skipped failover, per-route permission enforcement, OTP-redacted notification policy, clipboard sync, and SHA-256 resumable transfers without a physical Android phone.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+
+                Toggle(
+                    "Accept files from your phone without asking",
+                    isOn: Binding(
+                        get: { bridge.displayedTrustedAutoAccept },
+                        set: { bridge.setTrustedAutoAccept($0) }
+                    )
+                )
             }
 
-            Section("Clipboard Sync") {
-                Toggle("Automatically sync local clipboard changes to active Android device", isOn: $clipboardAutoSync)
-                    .onChange(of: clipboardAutoSync) { _, newValue in
-                        bridge.clipboardWatcher.isEnabled = newValue
-                    }
-                Text("SHA-256 loop prevention ensures clipboard updates received from Android are never echoed back. Enforces the active route's Clipboard permission.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section("Embedded Rust + iroh Engine") {
-                LabeledContent("Status", value: bridge.displayedConnectionStatus.state.displayLabel)
-                LabeledContent("Local Ed25519 NodeId") {
-                    Text(bridge.localNodeId().isEmpty ? "Not initialized" : bridge.localNodeId())
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                LabeledContent("Received Files Folder") {
-                    HStack(spacing: 6) {
-                        Text(bridge.receivedFilesDir)
-                            .font(.caption2.monospaced())
+            Section("Files") {
+                LabeledContent("Save received files to") {
+                    HStack(spacing: Brim.sp8) {
+                        Text(URL(fileURLWithPath: bridge.receivedFilesDir).lastPathComponent)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                            .truncationMode(.middle)
-                        Button("Show") {
+                            .help(bridge.receivedFilesDir)
+
+                        Button("Show in Finder") {
                             bridge.revealInFinder(path: bridge.receivedFilesDir)
                         }
                         .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                    }
-                }
-
-                HStack {
-                    Button {
-                        Task { _ = try? await bridge.runLoopbackSelfTest() }
-                    } label: {
-                        HStack(spacing: 6) {
-                            if bridge.isRunningSelftest {
-                                ProgressView().controlSize(.mini)
-                            }
-                            Text("Run 16 MiB iroh QUIC Loopback Self-Test")
-                        }
-                    }
-                    .disabled(bridge.isRunningSelftest)
-
-                    if let report = bridge.latestSelftestReport {
-                        Text(report.passed ? "PASS (\(String(format: "%.1f", report.throughputMbps)) MB/s, \(report.reconnectMs) ms)" : "FAIL")
-                            .font(.caption.monospacedDigit().weight(.semibold))
-                            .contentTransition(.numericText())
-                            .foregroundStyle(report.passed ? BrimdropPalette.emerald : BrimdropPalette.crimson)
+                        .controlSize(.small)
                     }
                 }
             }
         }
         .formStyle(.grouped)
-        .padding(12)
     }
 }

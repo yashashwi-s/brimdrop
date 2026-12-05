@@ -2,17 +2,15 @@ package com.brimdrop.android.ui.screens
 
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
+import android.net.Uri
+import android.text.format.Formatter
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,500 +18,437 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.brimdrop.android.bridge.CoreUiState
-import com.brimdrop.android.service.BrimdropForegroundService
+import com.brimdrop.android.bridge.TransferHistoryItem
+import com.brimdrop.android.transfer.FileTransferManager
 import com.brimdrop.android.ui.MainActionState
-import com.brimdrop.android.ui.components.BrimdropMark
+import com.brimdrop.android.ui.screens.onboarding.isSetupIncomplete
 import com.brimdrop.android.ui.theme.LocalBrimdropColors
-import com.brimdrop.android.ui.theme.BrimdropMotion
-import com.brimdrop.android.ui.theme.tabular
-import com.brimdrop.android.ui.theme.brimdropCardBorder
-import com.brimdrop.android.util.PairingUriParser
 import uniffi.brimdrop_ffi.FfiConnectionState
+import uniffi.brimdrop_ffi.FfiRouteKind
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     coreState: CoreUiState,
     actionState: MainActionState,
-    onToggleDemoMode: (Boolean) -> Unit,
-    onToggleTrustedAutoAccept: (Boolean) -> Unit,
     onConnectSelectedDevice: () -> Unit,
     onStopRinging: (Context) -> Unit,
-    onShareDiagnostics: (Context) -> Unit,
     onSendClipboard: (String) -> Unit,
-    onRunSelftest: () -> Unit,
+    onSendSingleFile: (Uri) -> Unit,
+    onSendPhotoBatch: (List<Uri>) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenSetup: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val haptics = LocalHapticFeedback.current
     val semantics = LocalBrimdropColors.current
-    var clipboardDraft by remember { mutableStateOf("") }
-    val status = coreState.connectionStatus
-    val selectedMac = coreState.pairedDevices.firstOrNull { it.deviceId == coreState.selectedDeviceId }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        // Brand Header Row with bespoke BrimdropMark + Amber Demo pill
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                BrimdropMark(size = 34.dp)
-                Column {
-                    Text(
-                        text = "Brimdrop",
-                        style = MaterialTheme.typography.headlineSmall,
-                    )
-                    Text(
-                        text = "Direct QUIC Companion",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            AnimatedVisibility(
-                visible = coreState.isDemoMode,
-                enter = fadeIn(BrimdropMotion.spatialSpring()) + expandVertically(BrimdropMotion.sizeSpring),
-                exit = fadeOut() + shrinkVertically(),
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = semantics.amberContainer,
-                    border = BorderStroke(1.dp, semantics.amber.copy(alpha = 0.5f)),
-                ) {
-                    Text(
-                        text = "DEMO MODE",
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = semantics.onAmberContainer,
-                    )
-                }
+    var setupIncomplete by remember { mutableStateOf(isSetupIncomplete(context)) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                setupIncomplete = isSetupIncomplete(context)
             }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
-        // Live Stop Ringing Crimson Alert Banner
-        AnimatedVisibility(
-            visible = coreState.isRinging,
-            enter = fadeIn(BrimdropMotion.spatialSpring()) + expandVertically(BrimdropMotion.sizeSpring),
-            exit = fadeOut() + shrinkVertically(),
+    val singleFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) onSendSingleFile(uri)
+    }
+
+    val photoBatchPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(FileTransferManager.MAX_PHOTO_BATCH_SIZE),
+    ) { uris ->
+        if (uris.isNotEmpty()) onSendPhotoBatch(uris)
+    }
+
+    val selectedDevice = coreState.pairedDevices.firstOrNull { it.deviceId == coreState.selectedDeviceId }
+        ?: coreState.pairedDevices.firstOrNull()
+    val macName = selectedDevice?.deviceName ?: "your Mac"
+    val isConnected = coreState.connectionStatus.state == FfiConnectionState.CONNECTED
+    val isConnecting = coreState.connectionStatus.state == FfiConnectionState.CONNECTING ||
+        coreState.connectionStatus.state == FfiConnectionState.RECONNECTING
+
+    Scaffold(
+        modifier = modifier,
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = { Text("Brimdrop") },
+                actions = {
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "Settings",
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+            )
+        },
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(bottom = 24.dp),
         ) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = semantics.crimsonContainer),
-                border = BorderStroke(1.dp, semantics.crimson),
-            ) {
+            // 1. Ringing alert banner (only while Mac is ringing this phone)
+            if (coreState.isRinging) {
+                item(key = "ringing") {
+                    Surface(
+                        color = semantics.dangerContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = semantics.danger,
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = "Your Mac is ringing this phone",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = semantics.onDangerContainer,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Button(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onStopRinging(context)
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = semantics.danger,
+                                    contentColor = MaterialTheme.colorScheme.onError,
+                                ),
+                            ) {
+                                Text("Stop")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Borderless status header
+            item(key = "status") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Find My Phone Ringing",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = semantics.onCrimsonContainer,
-                            fontWeight = FontWeight.Bold,
+                            text = when {
+                                isConnected -> "Connected to $macName"
+                                isConnecting -> "Connecting to $macName…"
+                                else -> "Not connected to $macName"
+                            },
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Triggered by your paired Mac over brimdrop/sync/1.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = semantics.onCrimsonContainer,
+                            text = when {
+                                isConnected -> plainRouteDescription(coreState.connectionStatus.activeRouteKind)
+                                isConnecting -> "Looking for your Mac…"
+                                else -> "Make sure Brimdrop is open on your Mac."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Button(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onStopRinging(context)
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = semantics.crimson),
-                    ) {
-                        Text("Stop Ringing")
+
+                    if (!isConnected && !isConnecting && selectedDevice != null) {
+                        Spacer(modifier = Modifier.width(12.dp))
+                        FilledTonalButton(onClick = onConnectSelectedDevice) {
+                            Text("Reconnect")
+                        }
                     }
                 }
             }
-        }
 
-        // Connection Status & Active Route Card
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .animateContentSize(animationSpec = BrimdropMotion.sizeSpring),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = brimdropCardBorder(),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AnimatedContent(
-                        targetState = status.state,
-                        transitionSpec = { fadeIn(BrimdropMotion.spatialSpring()) togetherWith fadeOut() },
-                        label = "linkState",
-                    ) { linkState ->
-                        val stateColor = when (linkState) {
-                            FfiConnectionState.CONNECTED -> semantics.emerald
-                            FfiConnectionState.CONNECTING, FfiConnectionState.RECONNECTING -> semantics.amber
-                            FfiConnectionState.IDLE -> semantics.cyan
-                            FfiConnectionState.STOPPED -> MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                        Text(
-                            text = "Link: ${linkState.name}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = stateColor,
-                        )
-                    }
-
-                    AnimatedContent(
-                        targetState = status.activeRouteKind?.name?.replace('_', ' ') ?: "NO ROUTE",
-                        transitionSpec = { fadeIn(BrimdropMotion.spatialSpring()) togetherWith fadeOut() },
-                        label = "activeRoute",
-                    ) { routeLabel ->
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, semantics.cyan.copy(alpha = 0.4f)),
+            // 3. Unfinished setup prompt (quiet tonal row)
+            if (setupIncomplete) {
+                item(key = "setup_prompt") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clickable(onClick = onOpenSetup),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text(
-                                text = routeLabel,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = semantics.cyan,
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Finish setup",
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    text = "Keep Brimdrop connected in the background",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                }
-
-                Text(
-                    text = "Paired Mac: ${selectedMac?.deviceName ?: "None paired yet"} (${status.pairedDeviceCount} paired)",
-                    style = MaterialTheme.typography.bodyMedium.tabular(),
-                )
-
-                if (status.localNodeId.isNotBlank()) {
-                    Text(
-                        text = "NodeId: ${PairingUriParser.fingerprint(status.localNodeId)}",
-                        style = MaterialTheme.typography.bodySmall.tabular(),
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                // Compact Live Telemetry Metrics Row (tabular figures)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    status.lastReconnectMs?.let { ms ->
-                        Text(
-                            text = "Reconnect: $ms ms",
-                            style = MaterialTheme.typography.bodySmall.tabular(),
-                            color = semantics.emerald,
-                        )
-                    }
-                    coreState.latestTelemetry?.let { t ->
-                        Text(
-                            text = "Battery: ${t.batteryPercent}%${if (t.isCharging) " ⚡" else ""} • ${t.networkType}",
-                            style = MaterialTheme.typography.bodySmall.tabular(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                Text(
-                    text = "OTPs dropped on-device: ${coreState.droppedOtpCount}",
-                    style = MaterialTheme.typography.bodySmall.tabular(),
-                    color = semantics.amber,
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Button(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            if (coreState.isServiceRunning) {
-                                BrimdropForegroundService.stopService(context)
-                            } else {
-                                BrimdropForegroundService.startService(context)
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(if (coreState.isServiceRunning) "Stop Sync" else "Start Sync")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onConnectSelectedDevice()
-                        },
-                        enabled = coreState.selectedDeviceId != null,
-                    ) {
-                        Text("Reconnect")
-                    }
-                }
-
-                HorizontalDivider(color = semantics.hairline)
-
-                // Trusted Auto-Accept Toggle
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = "Trusted Auto-Accept",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Text(
-                            text = "Save incoming SHA-256 verified files from this paired Mac automatically.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = coreState.isTrustedAutoAccept,
-                        enabled = coreState.selectedDeviceId != null,
-                        onCheckedChange = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleTrustedAutoAccept(it)
-                        },
-                    )
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
             }
-        }
 
-        // Demo Mode Switch Card (Precision Amber accent)
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = if (coreState.isDemoMode) {
-                    semantics.amberContainer.copy(alpha = 0.55f)
-                } else {
-                    MaterialTheme.colorScheme.surface
-                },
-            ),
-            border = if (coreState.isDemoMode) {
-                BorderStroke(1.dp, semantics.amber.copy(alpha = 0.5f))
-            } else {
-                brimdropCardBorder()
-            },
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        text = "Demo Mode",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        text = "Simulate a paired MacBook Pro, route priority, LAN skip-then-retry, and SHA-256 transfers offline.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = coreState.isDemoMode,
-                    onCheckedChange = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onToggleDemoMode(it)
-                    },
-                )
-            }
-        }
-
-        // Quick Clipboard Sync Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = brimdropCardBorder(),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = "Quick Clipboard Sync",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                OutlinedTextField(
-                    value = clipboardDraft,
-                    onValueChange = { clipboardDraft = it },
-                    label = { Text("Text to send to Mac clipboard") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = false,
-                    maxLines = 3,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            onSendClipboard(clipboardDraft)
-                            clipboardDraft = ""
-                        },
-                        enabled = clipboardDraft.isNotBlank(),
-                    ) {
-                        Text("Send to Mac")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                            if (clip.isNotBlank()) {
-                                clipboardDraft = clip
-                                onSendClipboard(clip)
-                            }
-                        },
-                    ) {
-                        Text("Paste & Send")
-                    }
-                }
-                coreState.lastClipboardText?.let { last ->
-                    Text(
-                        text = "Last synced: $last",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-
-        // Embedded Rust + iroh QUIC Self-Test & Zero-PII Beta Diagnostics Card
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .animateContentSize(animationSpec = BrimdropMotion.sizeSpring),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = brimdropCardBorder(),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = "QUIC Loopback Self-Test & Diagnostics",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    text = "Runs a real local 16 MiB QUIC transfer with SHA-256 verification and corrupt-chunk rejection, or exports zero-PII beta telemetry.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            // 4. Send action row: Photos, Files, Clipboard
+            item(key = "send_actions") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(
-                        onClick = onRunSelftest,
-                        enabled = !actionState.isSelftestRunning,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        if (actionState.isSelftestRunning) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary,
+                    SendActionTile(
+                        icon = Icons.Outlined.PhotoLibrary,
+                        label = "Photos",
+                        enabled = !actionState.isTransferBusy && selectedDevice != null,
+                        onClick = {
+                            photoBatchPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
                             )
-                        } else {
-                            Text("Run Self-Test")
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = { onShareDiagnostics(context) },
-                    ) {
-                        Text("Share Zero-PII Diagnostics")
-                    }
-                }
-                coreState.lastSelftest?.let { report ->
-                    HorizontalDivider(color = semantics.hairline)
-                    Text(
-                        text = if (report.passed) "SELFTEST PASS" else "SELFTEST FAIL",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (report.passed) semantics.emerald else semantics.crimson,
+                        },
+                        modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        text = report.summary,
-                        style = MaterialTheme.typography.bodySmall.tabular(),
-                        fontFamily = FontFamily.Monospace,
+                    SendActionTile(
+                        icon = Icons.Outlined.UploadFile,
+                        label = "Files",
+                        enabled = !actionState.isTransferBusy && selectedDevice != null,
+                        onClick = { singleFilePicker.launch(arrayOf("*/*")) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    SendActionTile(
+                        icon = Icons.Outlined.ContentPaste,
+                        label = "Clipboard",
+                        enabled = selectedDevice != null,
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                            onSendClipboard(clipText)
+                        },
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
-        }
 
-        // Recent Events
-        if (coreState.recentEvents.isNotEmpty()) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = brimdropCardBorder(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = "Recent Core Events",
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    coreState.recentEvents.take(6).forEach { ev ->
+            // 5. Active transfer progress row
+            if (actionState.isTransferBusy) {
+                item(key = "active_transfer") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(
-                            text = "• [${ev.kind.name}] ${ev.title.orEmpty()} ${ev.body?.let { "— $it" }.orEmpty()}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = actionState.transferStatusMessage ?: "Sending…",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = semantics.accentDisplay,
                         )
                     }
                 }
             }
+
+            // 6. Activity section
+            item(key = "activity_header") {
+                Spacer(modifier = Modifier.height(12.dp))
+                HorizontalDivider(color = semantics.hairline)
+                Text(
+                    text = "Activity",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+                )
+            }
+
+            if (coreState.transferHistory.isEmpty()) {
+                item(key = "activity_empty") {
+                    Text(
+                        text = "Files and photos you send or receive appear here.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                }
+            } else {
+                items(coreState.transferHistory, key = { it.id }) { item ->
+                    ActivityTransferRow(item = item)
+                    HorizontalDivider(
+                        color = semantics.hairline,
+                        modifier = Modifier.padding(start = 56.dp),
+                    )
+                }
+            }
         }
-        Spacer(modifier = Modifier.height(8.dp))
     }
+}
+
+@Composable
+private fun SendActionTile(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FilledTonalButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(12.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 14.dp),
+        modifier = modifier,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActivityTransferRow(item: TransferHistoryItem) {
+    val context = LocalContext.current
+    val sizeText = Formatter.formatShortFileSize(context, item.totalBytes)
+    val directionText = if (item.isInbound) "Received" else "Sent"
+    val supporting = if (item.isBatch && item.totalFiles > 1) {
+        "$directionText · ${item.deliveredFiles} items · $sizeText"
+    } else {
+        "$directionText · $sizeText"
+    }
+
+    ListItem(
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+        leadingContent = {
+            Icon(
+                imageVector = if (item.isInbound) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward,
+                contentDescription = directionText,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        headlineContent = {
+            Text(
+                text = item.label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        supportingContent = {
+            Text(
+                text = supporting,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+    )
+}
+
+fun plainRouteDescription(kind: FfiRouteKind?): String = when (kind) {
+    FfiRouteKind.LAN_DIRECT -> "Same Wi-Fi"
+    FfiRouteKind.TAILSCALE_HTTPS -> "Tailscale"
+    FfiRouteKind.IROH_DIRECT -> "Over the internet"
+    FfiRouteKind.IROH_RELAY -> "Relay"
+    null -> "Ready"
 }

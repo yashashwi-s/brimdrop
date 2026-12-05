@@ -1,10 +1,11 @@
+#if DEBUG
+import AppKit
+import CoreGraphics
 import CryptoKit
 import Foundation
 import Observation
 
-/// Deterministic App Review Demo Mode providing an interactive offline peer ("Pixel 9 Pro (Demo)")
-/// with realistic LAN-skipped -> Tailscale/iroh failover, OTP-redacted privacy indicator,
-/// clipboard sync, per-route permission enforcement, and SHA-256 verified resumable transfers.
+/// Test-only deterministic offline peer fixture for unit tests. Never compiled into Release builds.
 @MainActor
 @Observable
 public final class DemoModeService {
@@ -560,3 +561,65 @@ public final class DemoModeService {
         SHA256.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }
+
+extension BrimdropThumbnailDecoder {
+    /// Generates a procedural JPEG thumbnail for unit tests. Never compiled into Release builds.
+    public static func makeDemoThumbnailBase64(seed: Int, isVideo: Bool = false, width: Int = 144, height: Int = 108) -> String {
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              )
+        else {
+            return ""
+        }
+
+        let w = CGFloat(width)
+        let h = CGFloat(height)
+
+        let palettes: [(top: [CGFloat], mid: [CGFloat], ridgeBack: [CGFloat], ridgeFront: [CGFloat], sun: [CGFloat], sunPos: CGPoint)] = [
+            ([0.08, 0.14, 0.24, 1], [0.85, 0.56, 0.24, 1], [0.16, 0.22, 0.30, 1], [0.07, 0.10, 0.16, 1], [0.99, 0.86, 0.58, 0.95], CGPoint(x: 0.72, y: 0.62)),
+            ([0.06, 0.16, 0.24, 1], [0.22, 0.62, 0.72, 1], [0.10, 0.28, 0.36, 1], [0.05, 0.13, 0.19, 1], [0.88, 0.96, 0.98, 0.90], CGPoint(x: 0.28, y: 0.68)),
+            ([0.11, 0.20, 0.28, 1], [0.32, 0.54, 0.48, 1], [0.11, 0.29, 0.24, 1], [0.05, 0.15, 0.13, 1], [0.94, 0.96, 0.88, 0.85], CGPoint(x: 0.62, y: 0.74)),
+            ([0.05, 0.08, 0.14, 1], [0.18, 0.34, 0.58, 1], [0.09, 0.14, 0.22, 1], [0.04, 0.06, 0.10, 1], [0.96, 0.68, 0.22, 0.92], CGPoint(x: 0.48, y: 0.58)),
+            ([0.15, 0.28, 0.44, 1], [0.86, 0.66, 0.48, 1], [0.54, 0.34, 0.24, 1], [0.26, 0.15, 0.12, 1], [1.0, 0.92, 0.76, 0.92], CGPoint(x: 0.35, y: 0.72)),
+        ]
+        let p = palettes[abs(seed) % palettes.count]
+
+        let colors = [
+            CGColor(colorSpace: colorSpace, components: p.mid)!,
+            CGColor(colorSpace: colorSpace, components: p.top)!,
+        ] as CFArray
+        if let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: [0.28, 1.0]) {
+            ctx.drawLinearGradient(
+                gradient,
+                start: CGPoint(x: w * 0.5, y: 0),
+                end: CGPoint(x: w * 0.5, y: h),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
+        }
+
+        let sunCenter = CGPoint(x: w * p.sunPos.x, y: h * p.sunPos.y)
+        ctx.setFillColor(CGColor(colorSpace: colorSpace, components: p.sun)!)
+        ctx.fillEllipse(in: CGRect(x: sunCenter.x - 8, y: sunCenter.y - 8, width: 16, height: 16))
+
+        ctx.setFillColor(CGColor(colorSpace: colorSpace, components: p.ridgeBack)!)
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h * 0.38))
+
+        ctx.setFillColor(CGColor(colorSpace: colorSpace, components: p.ridgeFront)!)
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: isVideo ? h * 0.24 : h * 0.26))
+
+        guard let cgImage = ctx.makeImage() else { return "" }
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        guard let jpegData = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.78]) else {
+            return ""
+        }
+        return jpegData.base64EncodedString()
+    }
+}
+#endif

@@ -1,14 +1,7 @@
 package com.brimdrop.android.ui.screens
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
+import android.content.Context
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,20 +9,35 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.NetworkCheck
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -38,116 +46,277 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.brimdrop.android.R
 import com.brimdrop.android.ui.RoutePolicyViewModel
 import com.brimdrop.android.ui.theme.LocalBrimdropColors
-import com.brimdrop.android.ui.theme.BrimdropMotion
-import com.brimdrop.android.ui.theme.tabular
-import com.brimdrop.android.ui.theme.brimdropCardBorder
 import uniffi.brimdrop_ffi.FfiRouteKind
 import uniffi.brimdrop_ffi.FfiRouteStatus
 import uniffi.brimdrop_ffi.RouteRecord
 
+/**
+ * Advanced › Connection screen: plain-language connection priority, per-route permissions,
+ * optional Tailscale address, connection test, and support info export.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RoutesScreen(
     routePolicyViewModel: RoutePolicyViewModel,
+    isSelftestRunning: Boolean,
+    onRunSelftest: () -> Unit,
+    onShareDiagnostics: (Context) -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val state by routePolicyViewModel.uiState.collectAsState()
     val haptics = LocalHapticFeedback.current
     val semantics = LocalBrimdropColors.current
+
     var showTailscaleDialog by remember { mutableStateOf(false) }
     var tailscaleUrlDraft by remember { mutableStateOf("https://") }
+    var permissionsRouteId by remember { mutableStateOf<String?>(null) }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+    val activePermissionsRoute = state.routes.firstOrNull { it.routeId == permissionsRouteId }
+
+    Scaffold(
+        modifier = modifier,
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.advanced_connection_title)) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState()),
         ) {
             Text(
-                text = "Route Priority & Scopes",
-                style = MaterialTheme.typography.headlineSmall,
+                text = "Connection order",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
             )
-            OutlinedButton(
-                onClick = {
-                    routePolicyViewModel.clearTailscaleError()
-                    showTailscaleDialog = true
-                },
-                enabled = state.deviceId != null,
-            ) {
-                Text("+ Tailscale")
-            }
-        }
 
-        AnimatedVisibility(
-            visible = state.hasSkippedLanRetryLast,
-            enter = fadeIn(BrimdropMotion.spatialSpring()) + expandVertically(BrimdropMotion.sizeSpring),
-            exit = fadeOut() + shrinkVertically(),
-        ) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = semantics.amberContainer),
-                border = BorderStroke(1.dp, semantics.amber.copy(alpha = 0.6f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(
-                        text = "Unreachable LAN Skipped (Retry Last Active)",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = semantics.onAmberContainer,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "${state.skippedLanRoutes.size} LAN route(s) skipped while off home Wi-Fi; deprioritized to retry last only if all other routes fail.",
-                        style = MaterialTheme.typography.bodySmall.tabular(),
-                        color = semantics.onAmberContainer,
-                    )
-                }
-            }
-        }
+            Text(
+                text = "Brimdrop tries these in order and switches automatically if your network changes. Tap a connection to choose what it can sync.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
 
-        if (state.routes.isEmpty()) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = brimdropCardBorder(),
-            ) {
+            if (state.routes.isEmpty()) {
                 Text(
-                    text = "No routes configured. Pair a Mac or enable Demo Mode on Home to inspect and reorder routes.",
-                    modifier = Modifier.padding(16.dp),
+                    text = "Connect a Mac to customize connection order.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+                )
+            } else {
+                state.routes.forEachIndexed { index, route ->
+                    val statusSuffix = when (route.status) {
+                        FfiRouteStatus.ACTIVE -> " · Active"
+                        FfiRouteStatus.SKIPPED, FfiRouteStatus.FAILED -> " · Unavailable"
+                        else -> ""
+                    }
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+                        leadingContent = {
+                            Icon(
+                                imageVector = routeIcon(route.kind),
+                                contentDescription = null,
+                                tint = if (route.status == FfiRouteStatus.ACTIVE) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        },
+                        headlineContent = {
+                            Text(text = plainRouteName(route.kind) + statusSuffix)
+                        },
+                        supportingContent = {
+                            Text(
+                                text = permissionSummary(route),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        trailingContent = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        routePolicyViewModel.moveRouteUp(route.routeId)
+                                    },
+                                    enabled = index > 0,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.KeyboardArrowUp,
+                                        contentDescription = "Move up",
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        routePolicyViewModel.moveRouteDown(route.routeId)
+                                    },
+                                    enabled = index < state.routes.lastIndex,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.KeyboardArrowDown,
+                                        contentDescription = "Move down",
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier.clickable { permissionsRouteId = route.routeId },
+                    )
+                    HorizontalDivider(
+                        color = semantics.hairline,
+                        modifier = Modifier.padding(start = 56.dp),
+                    )
+                }
+
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    headlineContent = {
+                        Text(
+                            text = "Add Tailscale address",
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    modifier = Modifier.clickable(enabled = state.deviceId != null) {
+                        routePolicyViewModel.clearTailscaleError()
+                        showTailscaleDialog = true
+                    },
                 )
             }
-        } else {
-            state.routes.forEachIndexed { index, route ->
-                RouteCard(
-                    index = index,
-                    total = state.routes.size,
-                    route = route,
-                    onMoveUp = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        routePolicyViewModel.moveRouteUp(route.routeId)
+
+            HorizontalDivider(color = semantics.hairline)
+
+            Text(
+                text = "Troubleshooting",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+            )
+
+            ListItem(
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+                leadingContent = {
+                    Icon(
+                        imageVector = Icons.Outlined.NetworkCheck,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                headlineContent = { Text(if (isSelftestRunning) "Testing connection…" else "Test connection") },
+                supportingContent = {
+                    Text(
+                        text = "Runs a quick local check of Brimdrop's sync engine.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                modifier = Modifier.clickable(enabled = !isSelftestRunning, onClick = onRunSelftest),
+            )
+
+            ListItem(
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+                leadingContent = {
+                    Icon(
+                        imageVector = Icons.Outlined.BugReport,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                headlineContent = { Text("Send support info") },
+                supportingContent = {
+                    Text(
+                        text = "Shares connection diagnostics without personal messages or files.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                modifier = Modifier.clickable { onShareDiagnostics(context) },
+            )
+        }
+    }
+
+    if (activePermissionsRoute != null) {
+        ModalBottomSheet(onDismissRequest = { permissionsRouteId = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 8.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Allowed on ${plainRouteName(activePermissionsRoute.kind)}",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+
+                PermissionSwitchRow(
+                    label = "Notifications",
+                    checked = activePermissionsRoute.permissions.notifications,
+                    onCheckedChange = {
+                        routePolicyViewModel.setPermissions(
+                            activePermissionsRoute.routeId,
+                            it,
+                            activePermissionsRoute.permissions.clipboard,
+                            activePermissionsRoute.permissions.files,
+                        )
                     },
-                    onMoveDown = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        routePolicyViewModel.moveRouteDown(route.routeId)
+                )
+
+                PermissionSwitchRow(
+                    label = "Clipboard",
+                    checked = activePermissionsRoute.permissions.clipboard,
+                    onCheckedChange = {
+                        routePolicyViewModel.setPermissions(
+                            activePermissionsRoute.routeId,
+                            activePermissionsRoute.permissions.notifications,
+                            it,
+                            activePermissionsRoute.permissions.files,
+                        )
                     },
-                    onProbeReachable = { routePolicyViewModel.recordProbe(route.routeId, true, 4.2) },
-                    onProbeUnreachable = { routePolicyViewModel.recordProbe(route.routeId, false, null) },
-                    onPermissionsChanged = { n, c, f ->
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        routePolicyViewModel.setPermissions(route.routeId, n, c, f)
+                )
+
+                PermissionSwitchRow(
+                    label = "Files and photos",
+                    checked = activePermissionsRoute.permissions.files,
+                    onCheckedChange = {
+                        routePolicyViewModel.setPermissions(
+                            activePermissionsRoute.routeId,
+                            activePermissionsRoute.permissions.notifications,
+                            activePermissionsRoute.permissions.clipboard,
+                            it,
+                        )
                     },
                 )
             }
@@ -157,12 +326,13 @@ fun RoutesScreen(
     if (showTailscaleDialog) {
         AlertDialog(
             onDismissRequest = { showTailscaleDialog = false },
-            title = { Text("Add Optional Tailscale HTTPS Route") },
+            title = { Text("Add Tailscale address") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Enter your Mac's Tailscale Serve HTTPS URL (https:// only; cleartext http:// is rejected).",
+                        text = "Enter your Mac's Tailscale HTTPS address.",
                         style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     OutlinedTextField(
                         value = tailscaleUrlDraft,
@@ -175,7 +345,7 @@ fun RoutesScreen(
                         Text(
                             text = err,
                             style = MaterialTheme.typography.bodySmall,
-                            color = semantics.crimson,
+                            color = MaterialTheme.colorScheme.error,
                         )
                     }
                 }
@@ -189,7 +359,7 @@ fun RoutesScreen(
                         }
                     },
                 ) {
-                    Text("Add Route")
+                    Text("Add")
                 }
             },
             dismissButton = {
@@ -202,131 +372,7 @@ fun RoutesScreen(
 }
 
 @Composable
-private fun RouteCard(
-    index: Int,
-    total: Int,
-    route: RouteRecord,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
-    onProbeReachable: () -> Unit,
-    onProbeUnreachable: () -> Unit,
-    onPermissionsChanged: (Boolean, Boolean, Boolean) -> Unit,
-) {
-    val semantics = LocalBrimdropColors.current
-    val badgeText = when {
-        route.kind == FfiRouteKind.LAN_DIRECT && route.status == FfiRouteStatus.SKIPPED -> "SKIPPED • RETRY LAST"
-        else -> route.status.name
-    }
-    val badgeColor = when (route.status) {
-        FfiRouteStatus.ACTIVE -> semantics.emerald
-        FfiRouteStatus.REACHABLE -> semantics.cyan
-        FfiRouteStatus.SKIPPED, FfiRouteStatus.DEGRADED -> semantics.amber
-        FfiRouteStatus.FAILED -> semantics.crimson
-        FfiRouteStatus.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize(animationSpec = BrimdropMotion.sizeSpring),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = if (route.status == FfiRouteStatus.ACTIVE) {
-            BorderStroke(1.dp, semantics.cobalt.copy(alpha = 0.65f))
-        } else {
-            brimdropCardBorder()
-        },
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(
-                        text = "#${index + 1} ${route.kind.name.replace('_', ' ')}",
-                        style = MaterialTheme.typography.titleSmall.tabular(),
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = route.endpoint,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                AnimatedContent(
-                    targetState = badgeText,
-                    transitionSpec = { fadeIn(BrimdropMotion.spatialSpring()) togetherWith fadeOut() },
-                    label = "routeBadge",
-                ) { label ->
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = badgeColor.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.5f)),
-                    ) {
-                        Text(
-                            text = label,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = badgeColor,
-                        )
-                    }
-                }
-            }
-
-            val rttStr = route.ewmaRttMs?.let { "%.1f ms".format(it) } ?: "—"
-            val tpStr = route.ewmaThroughputMbps?.let { "%.1f MB/s".format(it) } ?: "—"
-            Text(
-                text = "EWMA RTT: $rttStr  •  Throughput: $tpStr  •  Failures: ${route.consecutiveFailures}",
-                style = MaterialTheme.typography.bodySmall.tabular(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onMoveUp, enabled = index > 0) {
-                    Text("Move Up")
-                }
-                OutlinedButton(onClick = onMoveDown, enabled = index < total - 1) {
-                    Text("Move Down")
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onProbeReachable) {
-                    Text("Probe OK")
-                }
-                TextButton(onClick = onProbeUnreachable) {
-                    Text(if (route.kind == FfiRouteKind.LAN_DIRECT) "Simulate LAN Unreachable" else "Probe Fail")
-                }
-            }
-
-            HorizontalDivider(color = semantics.hairline)
-
-            PermissionToggleRow(
-                label = "Notifications",
-                checked = route.permissions.notifications,
-                onCheckedChange = { onPermissionsChanged(it, route.permissions.clipboard, route.permissions.files) },
-            )
-            PermissionToggleRow(
-                label = "Clipboard",
-                checked = route.permissions.clipboard,
-                onCheckedChange = { onPermissionsChanged(route.permissions.notifications, it, route.permissions.files) },
-            )
-            PermissionToggleRow(
-                label = "Files & Photos",
-                checked = route.permissions.files,
-                onCheckedChange = { onPermissionsChanged(route.permissions.notifications, route.permissions.clipboard, it) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun PermissionToggleRow(
+private fun PermissionSwitchRow(
     label: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
@@ -336,7 +382,34 @@ private fun PermissionToggleRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text = label, style = MaterialTheme.typography.bodyMedium)
+        Text(text = label, style = MaterialTheme.typography.bodyLarge)
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+private fun plainRouteName(kind: FfiRouteKind): String = when (kind) {
+    FfiRouteKind.LAN_DIRECT -> "Same Wi-Fi"
+    FfiRouteKind.TAILSCALE_HTTPS -> "Tailscale"
+    FfiRouteKind.IROH_DIRECT -> "Internet"
+    FfiRouteKind.IROH_RELAY -> "Relay"
+}
+
+private fun routeIcon(kind: FfiRouteKind): ImageVector = when (kind) {
+    FfiRouteKind.LAN_DIRECT -> Icons.Outlined.Wifi
+    FfiRouteKind.TAILSCALE_HTTPS -> Icons.Outlined.Shield
+    FfiRouteKind.IROH_DIRECT -> Icons.Outlined.Public
+    FfiRouteKind.IROH_RELAY -> Icons.Outlined.Cloud
+}
+
+private fun permissionSummary(route: RouteRecord): String {
+    val enabled = buildList {
+        if (route.permissions.notifications) add("Notifications")
+        if (route.permissions.clipboard) add("Clipboard")
+        if (route.permissions.files) add("Files")
+    }
+    return when {
+        enabled.size == 3 -> "Notifications, clipboard, and files"
+        enabled.isEmpty() -> "Nothing allowed on this connection"
+        else -> enabled.joinToString(", ")
     }
 }

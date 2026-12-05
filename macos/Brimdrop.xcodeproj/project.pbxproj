@@ -8,27 +8,37 @@
 
 /* Begin PBXBuildFile section */
 		04CCE4917984DA1F0B6A5AA7 /* CoreBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C5F6D92870379648492501E /* CoreBridge.swift */; };
+		0551770436F93E3A7906CC66 /* RecentPhotosStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BD131E9E51D196D19D2EE92 /* RecentPhotosStrip.swift */; };
 		0F3FD2D3B14527546DAAE65E /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF9E0659C78EFDC6619EC5A /* SettingsView.swift */; };
+		15FDA08AE9ECC567F6BD5F86 /* NotificationRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D8473FA8AA0C3D9E2464A4D /* NotificationRow.swift */; };
+		2B0D7F4D004F1D78D1614DB9 /* PopoverHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD86E644A4D3F3915A4C71C2 /* PopoverHeader.swift */; };
+		2F0D6AF276C9EA53C22AAB94 /* MenuBarPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAB7AEDC298348C3691709B5 /* MenuBarPopoverView.swift */; };
 		3AF3D512E75F437EA6D96058 /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 454CA210468B168C8C230FE2 /* DevicesView.swift */; };
 		51C5FFA4EBB6C7CB5BE92F96 /* BrimdropApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2319BA149F04527AEDAD3BC /* BrimdropApp.swift */; };
+		562D623564C4925A9B597671 /* ActionRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FD94D854B62D55AD0870ABE /* ActionRow.swift */; };
 		5ED508D6F8733EA02E9A1AFA /* LocalNetworkDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61927BA4ACE3167EF15AA4E9 /* LocalNetworkDiscovery.swift */; };
+		60409CD7204AE1ABAC8DB82B /* PopoverFooter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C8D0568CEBF0166E8BD587A /* PopoverFooter.swift */; };
 		642F12EC5D95E5192CCF057A /* BrimdropDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5437F6C029F7EEC0DE90215 /* BrimdropDesign.swift */; };
 		6557F105F8246D2B581EBF48 /* CoreBridgeIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D24522015B2E3D82D2772299 /* CoreBridgeIntegrationTests.swift */; };
 		6B4753FF7B5A470D6E766CA9 /* AppModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF3E7D8B0C4839B4AB06C26E /* AppModels.swift */; };
+		7A417DE67B28F7C8AA7231C2 /* PairingQRView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E2F6121385C83A96811046D /* PairingQRView.swift */; };
 		7A950E9556077A76C5172BC6 /* ClipboardWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9ADBE6983B990F2B806EE18 /* ClipboardWatcher.swift */; };
 		830904CAA40FC80AE3C6E72C /* QRCodeGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89A1B9429FAE8E5EC3DC029D /* QRCodeGenerator.swift */; };
+		8396EF94A25DC301F4CAE841 /* SettingsNavigator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5B2889525487ACFEA4E97F /* SettingsNavigator.swift */; };
+		8F0D24FF0AEF46CCB97A293D /* TransferRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 889A61E812AE245E2217BE88 /* TransferRow.swift */; };
 		A5457EC57F4844711D290020 /* PaywallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CFEA69031BA87336085C7D /* PaywallView.swift */; };
+		A6A25F5290505696A2E9B290 /* AdvancedSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AB16A3BE764181145D811D7 /* AdvancedSettingsView.swift */; };
 		A9EF42DE1CF3823363239435 /* StoreManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50DE32866B5AB543BDEB6ADE /* StoreManagerTests.swift */; };
 		B522CE017C74C757B6F4FC96 /* QRCodeGeneratorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6211EDB5C6F31128EE9E1219 /* QRCodeGeneratorTests.swift */; };
 		B7B47C198576EDD9C81A78EC /* ClipboardWatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAC27B8400798DABEEFEC26B /* ClipboardWatcherTests.swift */; };
 		B897507C8AC0D7F044FD3D28 /* brimdrop_ffi.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D62C568E1DE0AAC2F6D60D3 /* brimdrop_ffi.swift */; };
-		BC863DC05D4431D140949693 /* PairingSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5BE8654E8FD268F495891D6 /* PairingSheetView.swift */; };
 		BC88F425C5861FA137844D3F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 21B0B75602A92C8BB12FD3A3 /* Assets.xcassets */; };
-		C2913A1952B41B0034B8C750 /* MenuBarPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3CC680B3F42D1C98C02A4D3 /* MenuBarPopoverView.swift */; };
 		C5F1289DEE42D0B87ACE8E67 /* DemoModeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 567D8335E8C2AE542554B628 /* DemoModeService.swift */; };
+		D179F4C8A2EDBADF50FD75E0 /* DropOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 266F1F9C34D262B315653C32 /* DropOverlay.swift */; };
 		D4100F6B17FAB9D8AFEF822B /* RoutesSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A282567F625134AE3D426E9 /* RoutesSettingsView.swift */; };
 		D414C8E88C806FB2E36C8C9C /* StoreManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC156D13593D7CD00F9F708 /* StoreManager.swift */; };
 		D5CF0606BD1490176D1AA731 /* DemoModeServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D72A6E6F3037CE640F41090B /* DemoModeServiceTests.swift */; };
+		EB038245467F3B708A6D3C85 /* UnpairedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBA79A33CFDF414016D61906 /* UnpairedView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -42,22 +52,31 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		1BD131E9E51D196D19D2EE92 /* RecentPhotosStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentPhotosStrip.swift; sourceTree = "<group>"; };
 		21B0B75602A92C8BB12FD3A3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		266F1F9C34D262B315653C32 /* DropOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DropOverlay.swift; sourceTree = "<group>"; };
 		2A282567F625134AE3D426E9 /* RoutesSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutesSettingsView.swift; sourceTree = "<group>"; };
 		33CFEA69031BA87336085C7D /* PaywallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaywallView.swift; sourceTree = "<group>"; };
 		454CA210468B168C8C230FE2 /* DevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesView.swift; sourceTree = "<group>"; };
+		4C8D0568CEBF0166E8BD587A /* PopoverFooter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopoverFooter.swift; sourceTree = "<group>"; };
+		4D5B2889525487ACFEA4E97F /* SettingsNavigator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsNavigator.swift; sourceTree = "<group>"; };
+		4FD94D854B62D55AD0870ABE /* ActionRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionRow.swift; sourceTree = "<group>"; };
 		50DE32866B5AB543BDEB6ADE /* StoreManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreManagerTests.swift; sourceTree = "<group>"; };
 		567D8335E8C2AE542554B628 /* DemoModeService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoModeService.swift; sourceTree = "<group>"; };
 		61927BA4ACE3167EF15AA4E9 /* LocalNetworkDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalNetworkDiscovery.swift; sourceTree = "<group>"; };
 		6211EDB5C6F31128EE9E1219 /* QRCodeGeneratorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCodeGeneratorTests.swift; sourceTree = "<group>"; };
 		6C5F6D92870379648492501E /* CoreBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreBridge.swift; sourceTree = "<group>"; };
+		6D8473FA8AA0C3D9E2464A4D /* NotificationRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationRow.swift; sourceTree = "<group>"; };
+		7E2F6121385C83A96811046D /* PairingQRView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingQRView.swift; sourceTree = "<group>"; };
+		889A61E812AE245E2217BE88 /* TransferRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferRow.swift; sourceTree = "<group>"; };
 		89A1B9429FAE8E5EC3DC029D /* QRCodeGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCodeGenerator.swift; sourceTree = "<group>"; };
+		9AB16A3BE764181145D811D7 /* AdvancedSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdvancedSettingsView.swift; sourceTree = "<group>"; };
 		9BF9E0659C78EFDC6619EC5A /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		9D62C568E1DE0AAC2F6D60D3 /* brimdrop_ffi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = brimdrop_ffi.swift; sourceTree = "<group>"; };
 		ABC156D13593D7CD00F9F708 /* StoreManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreManager.swift; sourceTree = "<group>"; };
-		B3CC680B3F42D1C98C02A4D3 /* MenuBarPopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarPopoverView.swift; sourceTree = "<group>"; };
+		BBA79A33CFDF414016D61906 /* UnpairedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnpairedView.swift; sourceTree = "<group>"; };
 		C5437F6C029F7EEC0DE90215 /* BrimdropDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrimdropDesign.swift; sourceTree = "<group>"; };
-		C5BE8654E8FD268F495891D6 /* PairingSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingSheetView.swift; sourceTree = "<group>"; };
+		CAB7AEDC298348C3691709B5 /* MenuBarPopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarPopoverView.swift; sourceTree = "<group>"; };
 		D2319BA149F04527AEDAD3BC /* BrimdropApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrimdropApp.swift; sourceTree = "<group>"; };
 		D24522015B2E3D82D2772299 /* CoreBridgeIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreBridgeIntegrationTests.swift; sourceTree = "<group>"; };
 		D72A6E6F3037CE640F41090B /* DemoModeServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoModeServiceTests.swift; sourceTree = "<group>"; };
@@ -66,19 +85,21 @@
 		E9ADBE6983B990F2B806EE18 /* ClipboardWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardWatcher.swift; sourceTree = "<group>"; };
 		EAC27B8400798DABEEFEC26B /* ClipboardWatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardWatcherTests.swift; sourceTree = "<group>"; };
 		EF3E7D8B0C4839B4AB06C26E /* AppModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModels.swift; sourceTree = "<group>"; };
+		FD86E644A4D3F3915A4C71C2 /* PopoverHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopoverHeader.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
 		0A183C6A283440F7CC5E691D /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				9AB16A3BE764181145D811D7 /* AdvancedSettingsView.swift */,
 				C5437F6C029F7EEC0DE90215 /* BrimdropDesign.swift */,
 				454CA210468B168C8C230FE2 /* DevicesView.swift */,
-				B3CC680B3F42D1C98C02A4D3 /* MenuBarPopoverView.swift */,
-				C5BE8654E8FD268F495891D6 /* PairingSheetView.swift */,
+				7E2F6121385C83A96811046D /* PairingQRView.swift */,
 				33CFEA69031BA87336085C7D /* PaywallView.swift */,
 				2A282567F625134AE3D426E9 /* RoutesSettingsView.swift */,
 				9BF9E0659C78EFDC6619EC5A /* SettingsView.swift */,
+				FB8EF6D1F92C5AAC401A2F0E /* Popover */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -169,6 +190,23 @@
 				50DE32866B5AB543BDEB6ADE /* StoreManagerTests.swift */,
 			);
 			path = BrimdropTests;
+			sourceTree = "<group>";
+		};
+		FB8EF6D1F92C5AAC401A2F0E /* Popover */ = {
+			isa = PBXGroup;
+			children = (
+				4FD94D854B62D55AD0870ABE /* ActionRow.swift */,
+				266F1F9C34D262B315653C32 /* DropOverlay.swift */,
+				CAB7AEDC298348C3691709B5 /* MenuBarPopoverView.swift */,
+				6D8473FA8AA0C3D9E2464A4D /* NotificationRow.swift */,
+				4C8D0568CEBF0166E8BD587A /* PopoverFooter.swift */,
+				FD86E644A4D3F3915A4C71C2 /* PopoverHeader.swift */,
+				1BD131E9E51D196D19D2EE92 /* RecentPhotosStrip.swift */,
+				4D5B2889525487ACFEA4E97F /* SettingsNavigator.swift */,
+				889A61E812AE245E2217BE88 /* TransferRow.swift */,
+				BBA79A33CFDF414016D61906 /* UnpairedView.swift */,
+			);
+			path = Popover;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -277,6 +315,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				562D623564C4925A9B597671 /* ActionRow.swift in Sources */,
+				A6A25F5290505696A2E9B290 /* AdvancedSettingsView.swift in Sources */,
 				6B4753FF7B5A470D6E766CA9 /* AppModels.swift in Sources */,
 				51C5FFA4EBB6C7CB5BE92F96 /* BrimdropApp.swift in Sources */,
 				642F12EC5D95E5192CCF057A /* BrimdropDesign.swift in Sources */,
@@ -284,14 +324,22 @@
 				04CCE4917984DA1F0B6A5AA7 /* CoreBridge.swift in Sources */,
 				C5F1289DEE42D0B87ACE8E67 /* DemoModeService.swift in Sources */,
 				3AF3D512E75F437EA6D96058 /* DevicesView.swift in Sources */,
+				D179F4C8A2EDBADF50FD75E0 /* DropOverlay.swift in Sources */,
 				5ED508D6F8733EA02E9A1AFA /* LocalNetworkDiscovery.swift in Sources */,
-				C2913A1952B41B0034B8C750 /* MenuBarPopoverView.swift in Sources */,
-				BC863DC05D4431D140949693 /* PairingSheetView.swift in Sources */,
+				2F0D6AF276C9EA53C22AAB94 /* MenuBarPopoverView.swift in Sources */,
+				15FDA08AE9ECC567F6BD5F86 /* NotificationRow.swift in Sources */,
+				7A417DE67B28F7C8AA7231C2 /* PairingQRView.swift in Sources */,
 				A5457EC57F4844711D290020 /* PaywallView.swift in Sources */,
+				60409CD7204AE1ABAC8DB82B /* PopoverFooter.swift in Sources */,
+				2B0D7F4D004F1D78D1614DB9 /* PopoverHeader.swift in Sources */,
 				830904CAA40FC80AE3C6E72C /* QRCodeGenerator.swift in Sources */,
+				0551770436F93E3A7906CC66 /* RecentPhotosStrip.swift in Sources */,
 				D4100F6B17FAB9D8AFEF822B /* RoutesSettingsView.swift in Sources */,
+				8396EF94A25DC301F4CAE841 /* SettingsNavigator.swift in Sources */,
 				0F3FD2D3B14527546DAAE65E /* SettingsView.swift in Sources */,
 				D414C8E88C806FB2E36C8C9C /* StoreManager.swift in Sources */,
+				8F0D24FF0AEF46CCB97A293D /* TransferRow.swift in Sources */,
+				EB038245467F3B708A6D3C85 /* UnpairedView.swift in Sources */,
 				B897507C8AC0D7F044FD3D28 /* brimdrop_ffi.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -3,139 +3,101 @@ import SwiftUI
 struct DevicesView: View {
     @Bindable var bridge: CoreBridge
 
+    @State private var navigator = SettingsNavigator.shared
     @State private var showingPairingSheet = false
-    @State private var devicePendingRevoke: PairedDeviceRecord?
+    @State private var devicePendingForget: PairedDeviceRecord?
     @State private var connectingDeviceId: String?
     @State private var errorMessage: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Paired Android Devices")
+        Form {
+            Section {
+                if bridge.displayedDevices.isEmpty {
+                    VStack(spacing: Brim.sp8) {
+                        Text("No phone connected yet")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Text("Pair your Android phone to share files, photos, notifications, and your clipboard.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, Brim.sp16)
+                } else {
+                    ForEach(bridge.displayedDevices) { device in
+                        DeviceSettingsRow(
+                            device: device,
+                            isConnected: isDeviceConnected(device),
+                            isConnecting: connectingDeviceId == device.deviceId,
+                            onConnect: { connect(device) },
+                            onForget: { devicePendingForget = device }
+                        )
+                    }
+                }
+            } header: {
+                Text("Connected Phone")
+            } footer: {
+                if let errorMessage {
+                    Text(errorMessage)
+                        .foregroundStyle(Brim.danger)
+                }
+            }
+
+            Section {
+                Button("Pair Another Phone…") {
+                    showingPairingSheet = true
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            if navigator.shouldPresentPairingSheet {
+                navigator.shouldPresentPairingSheet = false
+                showingPairingSheet = true
+            }
+        }
+        .onChange(of: navigator.shouldPresentPairingSheet) { _, shouldPresent in
+            if shouldPresent {
+                navigator.shouldPresentPairingSheet = false
+                showingPairingSheet = true
+            }
+        }
+        .sheet(isPresented: $showingPairingSheet) {
+            VStack(spacing: Brim.sp16) {
+                VStack(spacing: Brim.sp4) {
+                    Text("Connect your Android phone")
                         .font(.title3.weight(.semibold))
-                    Text("Each device authenticates using its pinned Ed25519 NodeId and replay-protected session key.")
-                        .font(.caption)
+                    Text("Open Brimdrop on your phone and scan this code.")
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
-                Spacer()
-                Button {
-                    showingPairingSheet = true
-                } label: {
-                    Label("Pair Device", systemImage: "qrcode")
+
+                PairingQRView(bridge: bridge) {
+                    showingPairingSheet = false
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-            }
 
-            if let errorMessage {
-                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-
-            if bridge.displayedDevices.isEmpty {
-                ContentUnavailableView(
-                    "No Paired Devices",
-                    systemImage: "iphone.slash",
-                    description: Text("Click Pair Device to generate a single-use QR code, or turn on Demo Mode in General Settings.")
-                )
-            } else {
-                List(bridge.displayedDevices) { device in
-                    HStack(alignment: .center, spacing: 12) {
-                        Image(systemName: "smartphone")
-                            .font(.title2)
-                            .foregroundStyle(Color.accentColor)
-                            .frame(width: 28)
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text(device.deviceName)
-                                    .font(.headline)
-                                if bridge.isDemoMode {
-                                    Text("Demo")
-                                        .font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 6.5)
-                                        .padding(.vertical, 1.5)
-                                        .background(BrimdropPalette.amber.opacity(0.18), in: Capsule())
-                                        .overlay(Capsule().strokeBorder(BrimdropPalette.amber.opacity(0.32), lineWidth: 0.5))
-                                        .foregroundStyle(BrimdropPalette.amberInk)
-                                }
-                                if !device.revoked {
-                                    Text("Trusted")
-                                        .font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 6.5)
-                                        .padding(.vertical, 1.5)
-                                        .background(BrimdropPalette.emerald.opacity(0.15), in: Capsule())
-                                        .overlay(Capsule().strokeBorder(BrimdropPalette.emerald.opacity(0.28), lineWidth: 0.5))
-                                        .foregroundStyle(BrimdropPalette.emerald)
-                                }
-                            }
-
-                            Text("NodeId: \(device.shortNodeFingerprint)")
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(.secondary)
-
-                            HStack(spacing: 12) {
-                                Text("Paired \(device.pairedDate, style: .relative) ago")
-                                Text("Last seen \(device.lastSeenDate, style: .relative) ago")
-                            }
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                        }
-
-                        Spacer()
-
-                        Button {
-                            connectingDeviceId = device.deviceId
-                            Task {
-                                defer { connectingDeviceId = nil }
-                                do {
-                                    _ = try await bridge.connectDevice(deviceId: device.deviceId)
-                                    errorMessage = nil
-                                } catch {
-                                    errorMessage = (error as? FfiError)?.userFriendlyMessage ?? error.localizedDescription
-                                }
-                            }
-                        } label: {
-                            if connectingDeviceId == device.deviceId {
-                                ProgressView().controlSize(.mini)
-                            } else {
-                                Text("Connect")
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(connectingDeviceId != nil)
-
-                        Button(role: .destructive) {
-                            devicePendingRevoke = device
-                        } label: {
-                            Text("Revoke")
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                HStack {
+                    Spacer()
+                    Button("Done") {
+                        showingPairingSheet = false
                     }
-                    .padding(.vertical, 4)
+                    .keyboardShortcut(.cancelAction)
                 }
-                .listStyle(.inset(alternatesRowBackgrounds: true))
             }
-        }
-        .padding(16)
-        .sheet(isPresented: $showingPairingSheet) {
-            PairingSheetView(bridge: bridge, isModal: true)
-                .frame(width: 440, height: 540)
+            .padding(20)
+            .frame(width: 360)
         }
         .confirmationDialog(
-            "Revoke \(devicePendingRevoke?.deviceName ?? "Device")?",
+            "Forget \(devicePendingForget?.deviceName ?? "this phone")?",
             isPresented: Binding(
-                get: { devicePendingRevoke != nil },
-                set: { if !$0 { devicePendingRevoke = nil } }
+                get: { devicePendingForget != nil },
+                set: { if !$0 { devicePendingForget = nil } }
             ),
             titleVisibility: .visible
         ) {
-            Button("Revoke Session", role: .destructive) {
-                if let device = devicePendingRevoke {
+            Button("Forget", role: .destructive) {
+                if let device = devicePendingForget {
                     do {
                         try bridge.revokeDevice(deviceId: device.deviceId)
                         errorMessage = nil
@@ -143,13 +105,88 @@ struct DevicesView: View {
                         errorMessage = (error as? FfiError)?.userFriendlyMessage ?? error.localizedDescription
                     }
                 }
-                devicePendingRevoke = nil
+                devicePendingForget = nil
             }
             Button("Cancel", role: .cancel) {
-                devicePendingRevoke = nil
+                devicePendingForget = nil
             }
         } message: {
-            Text("This immediately disconnects the device and invalidates its session token. You can pair it again later with a fresh QR code.")
+            Text("This disconnects the phone immediately. You can pair it again any time with a new QR code.")
+        }
+    }
+
+    private func isDeviceConnected(_ device: PairedDeviceRecord) -> Bool {
+        bridge.displayedConnectionStatus.state == .connected &&
+            (bridge.displayedConnectionStatus.activeDeviceId == device.deviceId || bridge.activeDevice?.deviceId == device.deviceId)
+    }
+
+    private func connect(_ device: PairedDeviceRecord) {
+        guard connectingDeviceId == nil else { return }
+        connectingDeviceId = device.deviceId
+        Task {
+            defer { connectingDeviceId = nil }
+            do {
+                _ = try await bridge.connectDevice(deviceId: device.deviceId)
+                errorMessage = nil
+            } catch {
+                errorMessage = (error as? FfiError)?.userFriendlyMessage ?? error.localizedDescription
+            }
+        }
+    }
+}
+
+private struct DeviceSettingsRow: View {
+    let device: PairedDeviceRecord
+    let isConnected: Bool
+    let isConnecting: Bool
+    let onConnect: () -> Void
+    let onForget: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: Brim.sp12) {
+            Image(systemName: "iphone")
+                .font(.system(size: 16))
+                .foregroundStyle(isConnected ? .primary : .secondary)
+                .frame(width: 24)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(device.deviceName)
+                    .font(.body.weight(.medium))
+                Text(isConnected ? "Connected" : "Last seen \(device.lastSeenDate.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            if !isConnected {
+                Button {
+                    onConnect()
+                } label: {
+                    if isConnecting {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Text("Connect")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(isConnecting)
+            }
+
+            Button("Forget…", role: .destructive) {
+                onForget()
+            }
+            .buttonStyle(.borderless)
+            .font(.callout)
+            .foregroundStyle(Brim.danger)
+            .opacity(isHovered ? 1.0 : 0.72)
+        }
+        .padding(.vertical, 2)
+        .onHover { hovering in
+            isHovered = hovering
         }
     }
 }

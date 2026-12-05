@@ -1,11 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Brimdrop</string>
-    <string name="notification_listener_label">Brimdrop Notification Mirroring (Non-OTP)</string>
-    <string name="fgs_channel_name">Brimdrop Companion Sync</string>
-    <string name="fgs_channel_description">Maintains the end-to-end encrypted peer-to-peer link with your paired Mac.</string>
-    <string name="transfer_channel_name">Brimdrop File Transfers</string>
-    <string name="transfer_channel_description">Shows progress for active SHA-256 verified file and photo transfers.</string>
-    <string name="ring_channel_name">Find My Phone Alerts</string>
-    <string name="ring_channel_description">Shows an instant Stop Ringing action when your paired Mac triggers Find My Phone.</string>
+    <string name="notification_listener_label">Brimdrop Notifications</string>
+    <string name="fgs_channel_name">Mac connection</string>
+    <string name="fgs_channel_description">Keeps your phone connected to your Mac.</string>
+    <string name="transfer_channel_name">File transfers</string>
+    <string name="transfer_channel_description">Shows progress while sending or receiving files and photos.</string>
+    <string name="ring_channel_name">Ring this phone</string>
+    <string name="ring_channel_description">Shows a Stop button when your Mac rings this phone.</string>
+    <string name="welcome_title">Connect your Mac</string>
+    <string name="welcome_subtitle">Send files, reply to notifications, and share your clipboard directly between your phone and Mac.</string>
+    <string name="welcome_scan_cta">Scan QR code</string>
+    <string name="welcome_manual_cta">Enter pairing link</string>
+    <string name="welcome_hint">Open Brimdrop on your Mac to show a QR code.</string>
+    <string name="settings_title">Settings</string>
+    <string name="setup_title">Keep Brimdrop running</string>
+    <string name="advanced_connection_title">Connection</string>
 </resources>

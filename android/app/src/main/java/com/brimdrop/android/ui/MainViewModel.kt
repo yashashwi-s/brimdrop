@@ -46,53 +46,39 @@ class MainViewModel(
         }
     }
 
-    fun toggleDemoMode(enabled: Boolean) {
-        viewModelScope.launch {
-            repository.setDemoMode(enabled)
-                .onSuccess {
-                    postBanner(
-                        if (enabled) "Demo Mode active (offline simulation)" else "Switched to live Rust + iroh engine",
-                    )
-                }
-                .onFailure { err ->
-                    postBanner(err.message ?: "Failed to toggle Demo Mode")
-                }
-        }
-    }
-
     fun setNotificationMirroringEnabled(enabled: Boolean) {
         repository.setNotificationMirroringEnabled(enabled)
     }
 
     fun toggleTrustedAutoAccept(enabled: Boolean) {
         val deviceId = coreState.value.selectedDeviceId ?: run {
-            postBanner("Pair a Mac (or enable Demo Mode) before toggling Trusted Auto-Accept.")
+            postBanner("Connect your Mac first.")
             return
         }
         viewModelScope.launch {
             repository.setTrustedAutoAccept(deviceId, enabled)
                 .onSuccess {
-                    postBanner(if (enabled) "Trusted Auto-Accept enabled for this Mac." else "Trusted Auto-Accept disabled.")
+                    postBanner(if (enabled) "Accepting files automatically" else "Ask before saving files")
                 }
-                .onFailure { postBanner(it.message ?: "Failed to update Trusted Auto-Accept.") }
+                .onFailure { postBanner(it.message ?: "Couldn't update setting.") }
         }
     }
 
     fun connectSelectedDevice() {
         val deviceId = coreState.value.selectedDeviceId ?: run {
-            postBanner("Pair a Mac first before reconnecting.")
+            postBanner("Connect your Mac first.")
             return
         }
         viewModelScope.launch {
             repository.connectDevice(deviceId)
-                .onSuccess { route -> postBanner("Connected via ${route.kind.name.replace('_', ' ')}") }
-                .onFailure { err -> postBanner("Reconnect failed: ${err.message}") }
+                .onSuccess { postBanner("Connected") }
+                .onFailure { err -> postBanner("Couldn't connect: ${err.message}") }
         }
     }
 
     fun stopRinging(context: Context) {
         repository.stopRinging(context)
-        postBanner("Find My Phone ringer silenced.")
+        postBanner("Ringer stopped")
     }
 
     fun shareZeroPiiDiagnostics(context: Context) {
@@ -100,20 +86,20 @@ class MainViewModel(
             val json = repository.exportDiagnosticsJson()
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "Brimdrop Zero-PII Beta Diagnostics")
+                putExtra(Intent.EXTRA_SUBJECT, "Brimdrop Support Info")
                 putExtra(Intent.EXTRA_TEXT, json)
             }
-            val chooser = Intent.createChooser(sendIntent, "Share Zero-PII Diagnostics").apply {
+            val chooser = Intent.createChooser(sendIntent, "Send support info").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             runCatching { context.startActivity(chooser) }
-                .onFailure { postBanner("Unable to open share sheet: ${it.message}") }
+                .onFailure { postBanner("Couldn't open share sheet: ${it.message}") }
         }
     }
 
     fun syncRecentPhotosNow() {
         val deviceId = coreState.value.selectedDeviceId ?: run {
-            postBanner("Pair a Mac (or enable Demo Mode) first.")
+            postBanner("Connect your Mac first.")
             return
         }
         val scanner = recentMediaScanner ?: return
@@ -121,31 +107,31 @@ class MainViewModel(
             scanner.scanAndPublish(deviceId)
                 .onSuccess { count ->
                     if (count > 0) {
-                        postBanner("Published $count recent photo thumbnail(s) to Mac strip.")
+                        postBanner("Synced $count recent photos")
                     } else {
-                        postBanner("No recent photos indexed (grant optional photo access to populate strip).")
+                        postBanner("No recent photos found")
                     }
                 }
-                .onFailure { err -> postBanner("Recent photos sync failed: ${err.message}") }
+                .onFailure { err -> postBanner("Couldn't sync recent photos: ${err.message}") }
         }
     }
 
     fun sendClipboardText(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) {
-            postBanner("Enter or copy text before syncing clipboard.")
+            postBanner("Your clipboard is empty.")
             return
         }
         val deviceId = coreState.value.selectedDeviceId
             ?: coreState.value.connectionStatus.activeDeviceId
             ?: run {
-                postBanner("Pair a Mac (or enable Demo Mode) before syncing clipboard.")
+                postBanner("Connect your Mac first.")
                 return
             }
         viewModelScope.launch {
             repository.sendClipboard(deviceId, trimmed)
-                .onSuccess { postBanner("Clipboard synced over active route.") }
-                .onFailure { postBanner(it.message ?: "Clipboard sync failed.") }
+                .onSuccess { postBanner("Clipboard sent") }
+                .onFailure { postBanner(it.message ?: "Couldn't send clipboard.") }
         }
     }
 
@@ -154,8 +140,10 @@ class MainViewModel(
         viewModelScope.launch {
             _actionState.update { it.copy(isSelftestRunning = true) }
             repository.runLocalLoopbackSelftest()
-                .onSuccess { report -> postBanner(report.summary) }
-                .onFailure { err -> postBanner("Loopback self-test failed: ${err.message}") }
+                .onSuccess { report ->
+                    postBanner(if (report.passed) "Connection test passed" else "Connection test failed")
+                }
+                .onFailure { err -> postBanner("Connection test failed: ${err.message}") }
             _actionState.update { it.copy(isSelftestRunning = false) }
         }
     }
@@ -170,7 +158,7 @@ class MainViewModel(
         }
     }
 
-    fun redeemCurrentPairingUri(customLabel: String = "") {
+    fun redeemCurrentPairingUri(customLabel: String = "", onPaired: () -> Unit = {}) {
         val raw = _actionState.value.pairingUriDraft.trim()
         val parsed = PairingUriParser.parse(raw)
         _actionState.update { it.copy(pairingValidation = parsed) }
@@ -190,6 +178,7 @@ class MainViewModel(
                         )
                     }
                     postBanner("Paired with ${device.deviceName}")
+                    onPaired()
                 }
                 .onFailure { err ->
                     _actionState.update { it.copy(isPairingBusy = false) }
@@ -201,8 +190,8 @@ class MainViewModel(
     fun revokeDevice(deviceId: String) {
         viewModelScope.launch {
             repository.revokeDevice(deviceId)
-                .onSuccess { postBanner("Device revoked and session terminated.") }
-                .onFailure { postBanner("Revoke failed: ${it.message}") }
+                .onSuccess { postBanner("Disconnected from Mac") }
+                .onFailure { postBanner("Couldn't disconnect: ${it.message}") }
         }
     }
 
@@ -214,17 +203,17 @@ class MainViewModel(
 
     fun sendSingleFile(uri: Uri) {
         val deviceId = coreState.value.selectedDeviceId ?: run {
-            postBanner("Pair a Mac (or enable Demo Mode) before sending files.")
+            postBanner("Connect your Mac first.")
             return
         }
         viewModelScope.launch {
-            _actionState.update { it.copy(isTransferBusy = true, transferStatusMessage = "Hashing & transferring file…") }
+            _actionState.update { it.copy(isTransferBusy = true, transferStatusMessage = "Sending file…") }
             transferManager.sendSingleUri(deviceId, uri)
                 .onSuccess { receipt ->
-                    postBanner("Verified ${receipt.fileName} (SHA-256 ${receipt.sha256Hex.take(12)}…)")
+                    postBanner("Sent ${receipt.fileName}")
                 }
                 .onFailure { err ->
-                    postBanner("File transfer failed: ${err.message}")
+                    postBanner("Couldn't send file: ${err.message}")
                 }
             _actionState.update { it.copy(isTransferBusy = false, transferStatusMessage = null) }
         }
@@ -233,31 +222,36 @@ class MainViewModel(
     fun sendPhotoBatch(uris: List<Uri>) {
         if (uris.isEmpty()) return
         val deviceId = coreState.value.selectedDeviceId ?: run {
-            postBanner("Pair a Mac (or enable Demo Mode) before sending photos.")
+            postBanner("Connect your Mac first.")
             return
         }
         viewModelScope.launch {
+            val count = uris.size.coerceAtMost(FileTransferManager.MAX_PHOTO_BATCH_SIZE)
             _actionState.update {
                 it.copy(
                     isTransferBusy = true,
-                    transferStatusMessage = "Staging & verifying ${uris.size.coerceAtMost(FileTransferManager.MAX_PHOTO_BATCH_SIZE)} photos…",
+                    transferStatusMessage = if (count == 1) "Sending photo…" else "Sending $count photos…",
                 )
             }
             transferManager.sendPhotoBatchUris(deviceId, uris)
                 .onSuccess { receipt ->
                     postBanner(
-                        "Batch ${receipt.batchId}: ${receipt.deliveredFiles}/${receipt.totalFiles} verified (${receipt.corruptFiles} corrupt)",
+                        if (receipt.deliveredFiles == 1u) {
+                            "Sent 1 photo"
+                        } else {
+                            "Sent ${receipt.deliveredFiles} of ${receipt.totalFiles} photos"
+                        },
                     )
                 }
                 .onFailure { err ->
-                    postBanner("Photo batch failed: ${err.message}")
+                    postBanner("Couldn't send photos: ${err.message}")
                 }
             _actionState.update { it.copy(isTransferBusy = false, transferStatusMessage = null) }
         }
     }
 
     fun notifyWake() {
-        if (!coreState.value.isSyncEnabled && !coreState.value.isDemoMode) return
+        if (!coreState.value.isSyncEnabled) return
         viewModelScope.launch {
             repository.notifySystemWake()
         }

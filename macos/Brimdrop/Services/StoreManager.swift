@@ -27,24 +27,32 @@ public enum ProEntitlementState: Equatable, Hashable, Sendable {
     case trial(expiresAt: Date?)
     case annualPro(expiresAt: Date?)
     case lifetimePro
+    #if DEBUG
     case demoPreview
+    #endif
 
     public var isProUnlocked: Bool {
         switch self {
         case .free:
             return false
-        case .trial, .annualPro, .lifetimePro, .demoPreview:
+        case .trial, .annualPro, .lifetimePro:
             return true
+        #if DEBUG
+        case .demoPreview:
+            return true
+        #endif
         }
     }
 
     public var badgeTitle: String {
         switch self {
-        case .free: return "Free Tier"
-        case .trial: return "Pro Trial Active"
-        case .annualPro: return "Brimdrop Pro (Annual)"
-        case .lifetimePro: return "Brimdrop Pro (Lifetime)"
-        case .demoPreview: return "Pro Preview (Demo Mode)"
+        case .free: return "Free"
+        case .trial: return "Pro Trial"
+        case .annualPro: return "Pro Annual"
+        case .lifetimePro: return "Pro Lifetime"
+        #if DEBUG
+        case .demoPreview: return "Pro Preview"
+        #endif
         }
     }
 }
@@ -86,9 +94,11 @@ public enum EntitlementEvaluator {
             return .annualPro(expiresAt: annual.expirationDate)
         }
 
+        #if DEBUG
         if demoModeActive {
             return .demoPreview
         }
+        #endif
 
         return .free
     }
@@ -111,7 +121,9 @@ public final class StoreManager {
     public private(set) var isRestoring: Bool = false
     public private(set) var statusMessage: String?
     public private(set) var errorMessage: String?
+    #if DEBUG
     public private(set) var demoModeUnlocked: Bool = false
+    #endif
 
     @ObservationIgnored
     private var updatesTask: Task<Void, Never>?
@@ -154,10 +166,12 @@ public final class StoreManager {
         updatesTask = nil
     }
 
+    #if DEBUG
     public func setDemoModeActive(_ active: Bool) {
         demoModeUnlocked = active
         recomputeEntitlement()
     }
+    #endif
 
     /// Loads products from App Store / local `Products.storekit`.
     public func loadProducts() async {
@@ -173,13 +187,15 @@ public final class StoreManager {
                 return lhs.id < rhs.id
             }
             if fetched.isEmpty && !isProUnlocked {
-                statusMessage = "Connect to the internet once to load pricing or restore entitlements."
+                errorMessage = "Couldn't load prices. Check your connection and try again."
             } else {
                 errorMessage = nil
+                statusMessage = nil
             }
         } catch {
-            // Non-blocking offline resilience: preserve offline cached entitlements and Demo Mode.
-            statusMessage = "Offline mode: cached entitlements remain active. Connect once to load store pricing."
+            if !isProUnlocked {
+                errorMessage = "Couldn't load prices. Check your connection and try again."
+            }
         }
     }
 
@@ -251,9 +267,14 @@ public final class StoreManager {
     /// Applies synthetic records directly (used by unit tests to verify state transitions cleanly).
     public func applyVerifiedRecordsForTesting(_ records: [VerifiedEntitlementRecord], now: Date = Date()) {
         verifiedRecords = records
+        #if DEBUG
+        let demoActive = demoModeUnlocked
+        #else
+        let demoActive = false
+        #endif
         entitlementState = EntitlementEvaluator.evaluate(
             records: records,
-            demoModeActive: demoModeUnlocked,
+            demoModeActive: demoActive,
             now: now
         )
     }
@@ -269,9 +290,14 @@ public final class StoreManager {
     }
 
     private func recomputeEntitlement() {
+        #if DEBUG
+        let demoActive = demoModeUnlocked
+        #else
+        let demoActive = false
+        #endif
         entitlementState = EntitlementEvaluator.evaluate(
             records: verifiedRecords,
-            demoModeActive: demoModeUnlocked
+            demoModeActive: demoActive
         )
     }
 

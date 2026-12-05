@@ -3,82 +3,96 @@ import SwiftUI
 
 struct PaywallView: View {
     @Bindable var store: StoreManager
-    var isModal: Bool = false
 
-    @Environment(\.dismiss) private var dismiss
+    @State private var selectedPlan: PlanOption = .annual
+
+    private enum PlanOption {
+        case annual
+        case lifetime
+    }
+
+    private var selectedProduct: Product? {
+        switch selectedPlan {
+        case .annual: return store.annualProduct
+        case .lifetime: return store.lifetimeProduct
+        }
+    }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Brim.sp16) {
+                HStack(spacing: Brim.sp12) {
+                    BrimBrandMark(size: 52)
+
+                    VStack(alignment: .leading, spacing: 3) {
                         Text("Brimdrop Pro")
-                            .font(.title2.weight(.bold))
-                        Text("Fast, private Android-to-Mac sync with zero cloud accounts.")
-                            .font(.caption)
+                            .font(.title2.weight(.semibold))
+                        Text("Unlimited file transfers and custom connections. The Android app is free.")
+                            .font(.callout)
                             .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    statusPill
-                    if isModal {
-                        Button("Done") { dismiss() }
-                            .keyboardShortcut(.cancelAction)
                     }
                 }
 
-                featureHighlights
-
-                HStack(spacing: 12) {
-                    annualCard
-                    lifetimeCard
+                if store.isProUnlocked {
+                    HStack(spacing: Brim.sp8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Brim.accent)
+                        Text("\(store.entitlementState.badgeTitle) is active on this Mac.")
+                            .font(.body.weight(.medium))
+                    }
+                    .padding(Brim.sp12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Brim.fillQuiet, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                } else {
+                    benefitsList
+                    pricingSection
                 }
 
                 if let status = store.statusMessage {
-                    Label(status, systemImage: "info.circle")
-                        .font(.caption)
+                    Text(status)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
-                if let error = store.errorMessage {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.red)
+                if let error = store.errorMessage, !store.products.isEmpty {
+                    Text(error)
+                        .font(.subheadline)
+                        .foregroundStyle(Brim.danger)
                 }
 
-                HStack {
+                HStack(spacing: Brim.sp12) {
                     Button {
                         Task { await store.restorePurchases() }
                     } label: {
-                        HStack(spacing: 6) {
-                            if store.isRestoring {
-                                ProgressView().controlSize(.mini)
-                            }
-                            Text("Restore Purchases")
+                        if store.isRestoring {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Text("Restore Purchase")
                         }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.plain)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
                     .disabled(store.isRestoring || store.isPurchasing)
 
-                    Button("Reload Pricing") {
-                        Task { await store.loadProducts() }
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                    .disabled(store.isLoadingProducts)
-
-                    Spacer()
-
-                    Link("Privacy Policy", destination: URL(string: "https://brimdrop.app/privacy")!)
-                        .font(.caption2)
                     Text("·").foregroundStyle(.tertiary)
-                    Link("Terms (EULA)", destination: URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!)
-                        .font(.caption2)
+
+                    Link("Terms", destination: URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+
+                    Text("·").foregroundStyle(.tertiary)
+
+                    Link("Privacy", destination: URL(string: "https://brimdrop.app/privacy")!)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
 
-                Text("Annual subscription starts with a 7-day free trial for eligible accounts, then renews annually at the displayed price unless canceled at least 24 hours before the end of the current period in Apple Account settings. Offline entitlements verify locally via StoreKit 2.")
-                    .font(.caption2)
+                Text("Annual plans start with a 7-day free trial for eligible Apple Accounts and renew automatically unless cancelled at least 24 hours before the end of the current period in Apple Account settings.")
+                    .font(.subheadline)
                     .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(18)
+            .padding(20)
         }
         .task {
             if store.products.isEmpty {
@@ -87,113 +101,143 @@ struct PaywallView: View {
         }
     }
 
-    private var statusPill: some View {
-        let isDemoPreview = store.entitlementState == .demoPreview
-        let tint: Color = isDemoPreview ? BrimdropPalette.amberInk : (store.isProUnlocked ? BrimdropPalette.emerald : .secondary)
-        return Label(store.entitlementState.badgeTitle, systemImage: store.isProUnlocked ? "checkmark.seal.fill" : "crown")
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(tint.opacity(0.15), in: Capsule())
-            .overlay(Capsule().strokeBorder(tint.opacity(0.28), lineWidth: 0.5))
-            .foregroundStyle(tint)
-    }
-
-    private var featureHighlights: some View {
+    private var benefitsList: some View {
         VStack(alignment: .leading, spacing: 6) {
-            featureRow(icon: "bolt.horizontal.fill", text: "Direct LAN Wi-Fi, optional Tailscale HTTPS, iroh Direct QUIC & E2E relay fallback")
-            featureRow(icon: "photo.stack", text: "Unlimited SHA-256 verified file & 200-photo batch transfers with checkpoint resume")
-            featureRow(icon: "slider.horizontal.3", text: "Custom route priority reordering & per-route Notifications / Clipboard / Files scopes")
-            featureRow(icon: "lock.shield.fill", text: "Zero cloud accounts, Android companion app is 100% free on Google Play")
+            benefitLine("Send unlimited files, folders, and full-resolution photo batches")
+            benefitLine("Choose connection priority across Wi-Fi, Tailscale, and internet")
+            benefitLine("No account required — works directly between your phone and Mac")
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .brimdropSurface(cornerRadius: 10)
     }
 
-    private func featureRow(icon: String, text: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon)
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 16)
+    private func benefitLine(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Brim.sp8) {
+            Image(systemName: "checkmark")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Brim.accentText)
             Text(text)
-                .font(.caption)
+                .font(.callout)
+                .foregroundStyle(.primary)
         }
     }
 
-    private var annualCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Annual")
-                    .font(.headline)
-                Spacer()
-                Text("7-Day Free Trial")
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.accentColor.opacity(0.18), in: Capsule())
-                    .foregroundStyle(Color.accentColor)
+    @ViewBuilder
+    private var pricingSection: some View {
+        if store.isLoadingProducts {
+            HStack(spacing: Brim.sp8) {
+                ProgressView().controlSize(.small)
+                Text("Loading plans…")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, Brim.sp8)
+        } else if store.annualProduct == nil && store.lifetimeProduct == nil {
+            HStack(spacing: Brim.sp12) {
+                Text("Couldn't load prices.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Button("Try Again") {
+                    Task { await store.loadProducts() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(Brim.sp12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Brim.fillQuiet, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        } else {
+            VStack(spacing: Brim.sp8) {
+                if let annual = store.annualProduct {
+                    planRow(
+                        title: "Annual",
+                        subtitle: "7-day free trial, then \(annual.displayPrice) per year",
+                        price: annual.displayPrice,
+                        isSelected: selectedPlan == .annual
+                    ) {
+                        selectedPlan = .annual
+                    }
+                }
+
+                if let lifetime = store.lifetimeProduct {
+                    planRow(
+                        title: "Lifetime",
+                        subtitle: "Pay once, own Brimdrop Pro forever",
+                        price: lifetime.displayPrice,
+                        isSelected: selectedPlan == .lifetime
+                    ) {
+                        selectedPlan = .lifetime
+                    }
+                }
             }
 
-            Text(store.annualProduct?.displayPrice ?? "$19.99")
-                .font(.title2.weight(.bold))
-            Text("per year after 7-day free trial")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-
-            Spacer(minLength: 4)
-
             Button {
-                if let product = store.annualProduct {
+                if let product = selectedProduct ?? store.annualProduct ?? store.lifetimeProduct {
                     Task { await store.purchase(product) }
                 }
             } label: {
-                Text(store.annualProduct != nil ? "Start 7-Day Free Trial" : "Unavailable Offline")
-                    .frame(maxWidth: .infinity)
+                HStack(spacing: Brim.sp8) {
+                    if store.isPurchasing {
+                        ProgressView().controlSize(.small).colorScheme(.dark)
+                    }
+                    Text(primaryButtonTitle)
+                }
+                .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(store.annualProduct == nil || store.isPurchasing)
+            .buttonStyle(BrimPrimaryButtonStyle())
+            .disabled(store.isPurchasing || (selectedProduct ?? store.annualProduct ?? store.lifetimeProduct) == nil)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 150, alignment: .leading)
-        .brimdropSurface(tint: BrimdropPalette.signalCobalt, tintOpacity: 0.08, cornerRadius: 10)
     }
 
-    private var lifetimeCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Lifetime")
-                    .font(.headline)
-                Spacer()
-                Text("One-Time")
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(BrimdropPalette.emerald.opacity(0.16), in: Capsule())
-                    .foregroundStyle(BrimdropPalette.emerald)
+    private var primaryButtonTitle: String {
+        switch selectedPlan {
+        case .annual:
+            return "Start Free Trial"
+        case .lifetime:
+            if let price = store.lifetimeProduct?.displayPrice {
+                return "Buy for \(price)"
             }
-
-            Text(store.lifetimeProduct?.displayPrice ?? "$39.99")
-                .font(.title2.weight(.bold))
-            Text("pay once, own Brimdrop Pro forever")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-
-            Spacer(minLength: 4)
-
-            Button {
-                if let product = store.lifetimeProduct {
-                    Task { await store.purchase(product) }
-                }
-            } label: {
-                Text(store.lifetimeProduct != nil ? "Buy Lifetime" : "Unavailable Offline")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .disabled(store.lifetimeProduct == nil || store.isPurchasing)
+            return "Buy Lifetime"
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 150, alignment: .leading)
-        .brimdropSurface(cornerRadius: 10)
+    }
+
+    private func planRow(
+        title: String,
+        subtitle: String,
+        price: String,
+        isSelected: Bool,
+        onSelect: @escaping () -> Void
+    ) -> some View {
+        Button(action: onSelect) {
+            HStack(spacing: Brim.sp12) {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 16))
+                    .foregroundStyle(isSelected ? Brim.accent : .secondary)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.primary)
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Text(price)
+                    .font(.body.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.primary)
+            }
+            .padding(.horizontal, Brim.sp12)
+            .padding(.vertical, 10)
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected ? Brim.accent.opacity(0.08) : Brim.fillQuiet)
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(isSelected ? Brim.accent : Brim.hairline, lineWidth: isSelected ? 1.25 : 0.75)
+            }
+        }
+        .buttonStyle(.plain)
     }
 }

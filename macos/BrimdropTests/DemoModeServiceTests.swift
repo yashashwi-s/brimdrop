@@ -165,17 +165,16 @@ final class DemoModeServiceTests: XCTestCase {
     }
 
     func testCustomMenuBarTemplateIconRendersNonZeroAcrossStates() {
-        let states: [(FfiConnectionState, Bool)] = [
-            (.idle, false),
-            (.connected, false),
-            (.connecting, false),
-            (.reconnecting, false),
-            (.stopped, false),
-            (.connected, true),
+        let states: [FfiConnectionState] = [
+            .idle,
+            .connected,
+            .connecting,
+            .reconnecting,
+            .stopped,
         ]
 
-        for (state, demo) in states {
-            let icon = BrimdropMenuBarIcon.render(state: state, isDemoMode: demo)
+        for state in states {
+            let icon = BrimdropMenuBarIcon.render(state: state)
             XCTAssertTrue(icon.isTemplate, "Menu-bar icon must be a monochrome template image")
             XCTAssertEqual(icon.size.width, 18)
             XCTAssertEqual(icon.size.height, 18)

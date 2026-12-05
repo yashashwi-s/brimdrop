@@ -74,18 +74,21 @@ public enum TransferItemStatus: Equatable, Hashable, Sendable {
     public var label: String {
         switch self {
         case .inProgress(let progress):
-            return "Transferring \(Int(progress * 100))%"
-        case .interrupted(let done, let total):
-            return "Interrupted (\(done)/\(total) chunks) — Resume Ready"
-        case .verified:
-            return "Verified (SHA-256 match)"
-        case .queued:
-            return "Prepared (SHA-256 verified)"
+            return "\(Int(progress * 100))%"
+        case .interrupted:
+            return "Cancelled"
+        case .verified, .queued:
+            return "Done"
         case .blocked(let reason):
-            return "Blocked: \(reason)"
+            return reason
         case .failed(let reason):
-            return "Failed: \(reason)"
+            return reason
         }
+    }
+
+    public var isInProgress: Bool {
+        if case .inProgress = self { return true }
+        return false
     }
 
     public var isTerminalSuccess: Bool {
@@ -168,33 +171,38 @@ public struct ClipboardActivityRecord: Identifiable, Equatable, Hashable, Sendab
     }
 }
 
-// MARK: - FFI Display Helpers
+// MARK: - Plain-Language FFI Display Helpers
 
 extension FfiRouteKind {
-    public var displayName: String {
+    /// Human-readable route label used across UI.
+    public var plainName: String {
         switch self {
-        case .lanDirect: return "LAN Direct"
-        case .tailscaleHttps: return "Tailscale HTTPS"
-        case .irohDirect: return "iroh Direct QUIC"
-        case .irohRelay: return "iroh Relay"
+        case .lanDirect: return "Same Wi-Fi"
+        case .tailscaleHttps: return "Tailscale"
+        case .irohDirect: return "Internet"
+        case .irohRelay: return "Relay"
         }
+    }
+
+    public var displayName: String {
+        plainName
     }
 
     public var systemImage: String {
         switch self {
         case .lanDirect: return "wifi"
         case .tailscaleHttps: return "lock.shield"
-        case .irohDirect: return "bolt.horizontal.fill"
-        case .irohRelay: return "cloud.fill"
+        case .irohDirect: return "globe"
+        case .irohRelay: return "cloud"
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .lanDirect: return "Direct local Wi-Fi QUIC"
-        case .tailscaleHttps: return "Optional encrypted tailnet HTTPS"
-        case .irohDirect: return "Direct NAT-traversed QUIC"
-        case .irohRelay: return "E2E encrypted relay fallback"
+        case .lanDirect: return "Fastest when on the same network"
+        case .tailscaleHttps: return "Your private Tailscale address"
+        case .irohDirect: return "Direct encrypted connection"
+        case .irohRelay: return "Encrypted fallback when direct is blocked"
         }
     }
 }
@@ -202,23 +210,12 @@ extension FfiRouteKind {
 extension FfiRouteStatus {
     public var displayLabel: String {
         switch self {
-        case .active: return "In Use"
-        case .reachable: return "Reachable"
-        case .degraded: return "Degraded"
-        case .skipped: return "Skipped (retry last)"
-        case .failed: return "Failed"
+        case .active: return "Active"
+        case .reachable: return "Ready"
+        case .degraded: return "Slow"
+        case .skipped: return "Unavailable"
+        case .failed: return "Unavailable"
         case .unknown: return "Standby"
-        }
-    }
-
-    public var tintColor: Color {
-        switch self {
-        case .active: return BrimdropPalette.emerald
-        case .reachable: return BrimdropPalette.signalCobalt
-        case .degraded: return BrimdropPalette.amberInk
-        case .skipped: return BrimdropPalette.amberInk
-        case .failed: return BrimdropPalette.crimson
-        case .unknown: return .secondary
         }
     }
 }
@@ -226,20 +223,11 @@ extension FfiRouteStatus {
 extension FfiConnectionState {
     public var displayLabel: String {
         switch self {
-        case .stopped: return "Stopped"
+        case .stopped: return "Not connected"
         case .idle: return "Ready"
-        case .connecting: return "Connecting"
+        case .connecting: return "Connecting…"
         case .connected: return "Connected"
-        case .reconnecting: return "Reconnecting"
-        }
-    }
-
-    public var indicatorColor: Color {
-        switch self {
-        case .stopped: return .secondary
-        case .idle: return BrimdropPalette.signalCobalt
-        case .connecting, .reconnecting: return BrimdropPalette.amber
-        case .connected: return BrimdropPalette.emerald
+        case .reconnecting: return "Reconnecting…"
         }
     }
 }
@@ -282,14 +270,14 @@ extension FfiError {
     public var userFriendlyMessage: String {
         switch self {
         case .InvalidInput(let message): return message
-        case .PairingError(let message): return "Pairing failed: \(message)"
-        case .SessionError(let message): return "Session error: \(message)"
-        case .PermissionDenied(let message): return "Blocked by route policy: \(message)"
-        case .OtpBlocked(let message): return "OTP blocked by privacy policy: \(message)"
-        case .RouteError(let message): return "Route error: \(message)"
-        case .TransferError(let message): return "Transfer error: \(message)"
-        case .TransportError(let message): return "Transport error: \(message)"
-        case .StorageError(let message): return "Storage error: \(message)"
+        case .PairingError(let message): return "Couldn't pair: \(message)"
+        case .SessionError(let message): return message
+        case .PermissionDenied(let message): return message
+        case .OtpBlocked: return "Verification codes are kept private on your phone."
+        case .RouteError(let message): return message
+        case .TransferError(let message): return "Transfer failed: \(message)"
+        case .TransportError(let message): return "Connection error: \(message)"
+        case .StorageError(let message): return "Couldn't save file: \(message)"
         }
     }
 }

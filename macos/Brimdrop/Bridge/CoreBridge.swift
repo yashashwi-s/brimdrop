@@ -29,7 +29,9 @@ public final class CoreBridge {
     public private(set) var lastBannerMessage: String?
     public private(set) var lastErrorMessage: String?
 
+    #if DEBUG
     public let demoMode: DemoModeService
+    #endif
     public let clipboardWatcher: ClipboardWatcher
 
     // MARK: - Private Engine & Observers
@@ -52,13 +54,19 @@ public final class CoreBridge {
     private var lastPathSignature: String?
 
     public var isDemoMode: Bool {
+        #if DEBUG
         demoMode.isActive
+        #else
+        false
+        #endif
     }
 
     public var activeDevice: PairedDeviceRecord? {
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             return demoMode.device
         }
+        #endif
         if let selected = selectedDeviceId, let match = devices.first(where: { $0.deviceId == selected }) {
             return match
         }
@@ -69,17 +77,21 @@ public final class CoreBridge {
     }
 
     public var activeRoutes: [RouteRecord] {
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             return demoMode.routes
         }
+        #endif
         guard let deviceId = activeDevice?.deviceId else { return [] }
         return routesByDevice[deviceId] ?? []
     }
 
     public var activeRoute: RouteRecord? {
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             return demoMode.activeRoute
         }
+        #endif
         let routes = activeRoutes
         if let activeId = connectionStatus.activeRouteId,
            let match = routes.first(where: { $0.routeId == activeId })
@@ -90,56 +102,71 @@ public final class CoreBridge {
     }
 
     public var displayedConnectionStatus: ConnectionStatus {
-        isDemoMode ? demoMode.connectionStatus : connectionStatus
+        #if DEBUG
+        if demoMode.isActive { return demoMode.connectionStatus }
+        #endif
+        return connectionStatus
     }
 
     public var displayedNotifications: [NotificationFeedItem] {
-        isDemoMode ? demoMode.notifications : notifications
+        #if DEBUG
+        if demoMode.isActive { return demoMode.notifications }
+        #endif
+        return notifications
     }
 
     public var displayedTransfers: [TransferFeedItem] {
-        isDemoMode ? demoMode.transfers : transfers
+        #if DEBUG
+        if demoMode.isActive { return demoMode.transfers }
+        #endif
+        return transfers
     }
 
     public var displayedClipboardHistory: [ClipboardActivityRecord] {
-        isDemoMode ? demoMode.clipboardHistory : clipboardHistory
+        #if DEBUG
+        if demoMode.isActive { return demoMode.clipboardHistory }
+        #endif
+        return clipboardHistory
     }
 
     public var displayedTelemetry: DeviceTelemetryRecord? {
-        if isDemoMode {
-            return demoMode.telemetry
-        }
+        #if DEBUG
+        if demoMode.isActive { return demoMode.telemetry }
+        #endif
         guard let deviceId = activeDevice?.deviceId else { return nil }
         return telemetryByDevice[deviceId]
     }
 
     public var displayedRecentMedia: [RecentMediaRecord] {
-        if isDemoMode {
-            return demoMode.recentMedia
-        }
+        #if DEBUG
+        if demoMode.isActive { return demoMode.recentMedia }
+        #endif
         guard let deviceId = activeDevice?.deviceId else { return [] }
         return recentMediaByDevice[deviceId] ?? []
     }
 
     public var displayedIsRinging: Bool {
-        isDemoMode ? demoMode.isRingingPhone : isRingingPhone
+        #if DEBUG
+        if demoMode.isActive { return demoMode.isRingingPhone }
+        #endif
+        return isRingingPhone
     }
 
     public var displayedTrustedAutoAccept: Bool {
-        isDemoMode ? demoMode.trustedAutoAccept : trustedAutoAccept
+        #if DEBUG
+        if demoMode.isActive { return demoMode.trustedAutoAccept }
+        #endif
+        return trustedAutoAccept
     }
 
     public var displayedDevices: [PairedDeviceRecord] {
-        if isDemoMode {
-            return demoMode.device.map { [$0] } ?? []
-        }
+        #if DEBUG
+        if demoMode.isActive { return demoMode.device.map { [$0] } ?? [] }
+        #endif
         return devices
     }
 
     public var menuBarSymbolName: String {
-        if isDemoMode {
-            return "antenna.radiowaves.left.and.right.circle.fill"
-        }
         switch displayedConnectionStatus.state {
         case .connected:
             return "antenna.radiowaves.left.and.right.circle.fill"
@@ -158,10 +185,7 @@ public final class CoreBridge {
     }
 
     public var menuBarIcon: NSImage {
-        BrimdropMenuBarIcon.render(
-            state: displayedConnectionStatus.state,
-            isDemoMode: isDemoMode
-        )
+        BrimdropMenuBarIcon.render(state: displayedConnectionStatus.state)
     }
 
     // MARK: - Init
@@ -176,7 +200,9 @@ public final class CoreBridge {
         let resolvedName = deviceName ?? Host.current().localizedName ?? "Mac"
         self.dataDirPath = resolvedDir
         self.enableSystemObservers = enableSystemObservers
+        #if DEBUG
         self.demoMode = DemoModeService()
+        #endif
         self.clipboardWatcher = ClipboardWatcher(pasteboard: pasteboard)
 
         do {
@@ -253,14 +279,16 @@ public final class CoreBridge {
     /// following `RouteManager`'s skip-then-retry-last plan.
     @discardableResult
     public func connectDevice(deviceId: String) async throws -> RouteRecord {
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             guard let active = demoMode.activeRoute else {
-                throw FfiError.RouteError(message: "No active demo route available")
+                throw FfiError.RouteError(message: "No active route available")
             }
-            lastBannerMessage = "Connected to \(DemoModeService.demoDeviceName) via \(active.kind.displayName)."
+            lastBannerMessage = "Connected to \(DemoModeService.demoDeviceName)."
             lastErrorMessage = nil
             return active
         }
+        #endif
         guard let engine else {
             throw FfiError.TransportError(message: "Brimdrop engine not initialized")
         }
@@ -271,7 +299,7 @@ public final class CoreBridge {
             selectedDeviceId = deviceId
             refreshStateFromEngine()
             drainEngineEvents()
-            lastBannerMessage = "Connected via \(route.kind.displayName)."
+            lastBannerMessage = "Connected via \(route.kind.plainName)."
             lastErrorMessage = nil
             return route
         } catch {
@@ -320,7 +348,8 @@ public final class CoreBridge {
         }
     }
 
-    // MARK: - Demo Mode Switching
+    #if DEBUG
+    // MARK: - Debug Test Fixture Switching
 
     public func enableDemoMode() {
         demoMode.activate()
@@ -332,17 +361,18 @@ public final class CoreBridge {
     public func disableDemoMode() {
         demoMode.deactivate()
         selectedDeviceId = devices.first?.deviceId
-        lastBannerMessage = "Exited Demo Mode. Ready for real Android pairing."
+        lastBannerMessage = nil
         refreshStateFromEngine()
     }
 
     public func toggleDemoMode() {
-        if isDemoMode {
+        if demoMode.isActive {
             disableDemoMode()
         } else {
             enableDemoMode()
         }
     }
+    #endif
 
     // MARK: - Engine Operations
 
@@ -364,9 +394,11 @@ public final class CoreBridge {
     }
 
     public func localNodeId() -> String {
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             return demoMode.connectionStatus.localNodeId
         }
+        #endif
         return engine?.localNodeId() ?? ""
     }
 
@@ -407,19 +439,21 @@ public final class CoreBridge {
 
     @discardableResult
     public func reorderRoutes(deviceId: String, routeIds: [String]) throws -> [RouteRecord] {
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             let updated = try demoMode.reorderRoutes(routeIds: routeIds)
             lastBannerMessage = demoMode.lastBannerMessage
             lastErrorMessage = nil
             return updated
         }
+        #endif
         guard let engine else {
             throw FfiError.TransportError(message: "Brimdrop engine not initialized")
         }
         let updated = try engine.reorderRoutes(deviceId: deviceId, routeIds: routeIds)
         refreshStateFromEngine()
         drainEngineEvents()
-        lastBannerMessage = "Route priority saved."
+        lastBannerMessage = "Connection order saved."
         lastErrorMessage = nil
         return updated
     }
@@ -454,12 +488,14 @@ public final class CoreBridge {
         routeId: String,
         perms: FfiRoutePermissions
     ) throws -> RouteRecord {
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             let updated = try demoMode.setRoutePermissions(routeId: routeId, perms: perms)
             lastBannerMessage = demoMode.lastBannerMessage
             lastErrorMessage = nil
             return updated
         }
+        #endif
         guard let engine else {
             throw FfiError.TransportError(message: "Brimdrop engine not initialized")
         }
@@ -472,19 +508,21 @@ public final class CoreBridge {
 
     @discardableResult
     public func addTailscaleRoute(deviceId: String, httpsUrl: String) throws -> RouteRecord {
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             let added = try demoMode.addTailscaleRoute(httpsUrl: httpsUrl)
             lastBannerMessage = demoMode.lastBannerMessage
             lastErrorMessage = nil
             return added
         }
+        #endif
         guard let engine else {
             throw FfiError.TransportError(message: "Brimdrop engine not initialized")
         }
         let added = try engine.addTailscaleRoute(deviceId: deviceId, httpsUrl: httpsUrl)
         refreshStateFromEngine()
         drainEngineEvents()
-        lastBannerMessage = "Added Tailscale HTTPS route."
+        lastBannerMessage = "Tailscale address added."
         lastErrorMessage = nil
         return added
     }
@@ -511,17 +549,19 @@ public final class CoreBridge {
     }
 
     public func revokeDevice(deviceId: String) throws {
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             disableDemoMode()
             return
         }
+        #endif
         guard let engine else {
             throw FfiError.TransportError(message: "Brimdrop engine not initialized")
         }
         try engine.revokeDevice(deviceId: deviceId)
         refreshStateFromEngine()
         drainEngineEvents()
-        lastBannerMessage = "Revoked device session."
+        lastBannerMessage = "Device forgotten."
         lastErrorMessage = nil
     }
 
@@ -532,7 +572,8 @@ public final class CoreBridge {
         body: String,
         isSensitiveOtp: Bool
     ) throws {
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             if isSensitiveOtp {
                 throw FfiError.OtpBlocked(message: "Android OTP / 2FA notifications are blocked by policy")
             }
@@ -540,6 +581,7 @@ public final class CoreBridge {
             lastBannerMessage = demoMode.lastBannerMessage
             return
         }
+        #endif
         guard let engine else {
             throw FfiError.TransportError(message: "Brimdrop engine not initialized")
         }
@@ -548,7 +590,7 @@ public final class CoreBridge {
         }
         if !isSensitiveOtp, let current = activeRoute, !current.permissions.notifications {
             throw FfiError.PermissionDenied(
-                message: "Notifications disabled on active route (\(current.kind.displayName))"
+                message: "Notifications disabled on \(current.kind.plainName)"
             )
         }
         try engine.sendNotification(
@@ -563,13 +605,15 @@ public final class CoreBridge {
     }
 
     public func sendClipboard(text: String, deviceId: String? = nil) throws {
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             _ = try demoMode.simulateClipboardSync(text: text, direction: .outbound)
             clipboardWatcher.markExplicitlySent(text)
-            lastBannerMessage = demoMode.lastBannerMessage
+            lastBannerMessage = "Clipboard sent"
             lastErrorMessage = nil
             return
         }
+        #endif
         guard let engine else {
             throw FfiError.TransportError(message: "Brimdrop engine not initialized")
         }
@@ -578,12 +622,12 @@ public final class CoreBridge {
         }
         if let current = activeRoute, !current.permissions.clipboard {
             throw FfiError.PermissionDenied(
-                message: "Clipboard disabled on active route (\(current.kind.displayName))"
+                message: "Clipboard disabled on \(current.kind.plainName)"
             )
         }
         try engine.sendClipboard(deviceId: targetId, text: text)
         clipboardWatcher.markExplicitlySent(text)
-        let routeName = activeRoute?.kind.displayName ?? "Active Route"
+        let routeName = activeRoute?.kind.plainName ?? "Connection"
         clipboardHistory.insert(
             ClipboardActivityRecord(
                 preview: String(text.prefix(120)),
@@ -593,7 +637,7 @@ public final class CoreBridge {
             at: 0
         )
         drainEngineEvents()
-        lastBannerMessage = "Clipboard sent via \(routeName)."
+        lastBannerMessage = "Sent clipboard"
         lastErrorMessage = nil
     }
 
@@ -602,13 +646,15 @@ public final class CoreBridge {
             throw FfiError.InvalidInput(message: "Clipboard image must be 1 byte to 4 MiB.")
         }
         let kb = max(1, pngData.count / 1024)
-        if isDemoMode {
-            _ = try demoMode.simulateClipboardSync(text: "[Screenshot PNG · \(kb) KB]", direction: .outbound)
+        #if DEBUG
+        if demoMode.isActive {
+            _ = try demoMode.simulateClipboardSync(text: "[Image · \(kb) KB]", direction: .outbound)
             clipboardWatcher.markExplicitlySentImage(pngData)
-            lastBannerMessage = "Screenshot synced (\(kb) KB) via Demo Route."
+            lastBannerMessage = "Sent image from clipboard"
             lastErrorMessage = nil
             return
         }
+        #endif
         guard let engine else {
             throw FfiError.TransportError(message: "Brimdrop engine not initialized")
         }
@@ -617,7 +663,7 @@ public final class CoreBridge {
         }
         if let current = activeRoute, !current.permissions.clipboard {
             throw FfiError.PermissionDenied(
-                message: "Clipboard disabled on active route (\(current.kind.displayName))"
+                message: "Clipboard disabled on \(current.kind.plainName)"
             )
         }
         try engine.sendClipboardItem(
@@ -627,23 +673,23 @@ public final class CoreBridge {
             payloadB64: pngData.base64EncodedString()
         )
         clipboardWatcher.markExplicitlySentImage(pngData)
-        let routeName = activeRoute?.kind.displayName ?? "Active Route"
+        let routeName = activeRoute?.kind.plainName ?? "Connection"
         clipboardHistory.insert(
             ClipboardActivityRecord(
-                preview: "Screenshot PNG (\(kb) KB)",
+                preview: "Image (\(kb) KB)",
                 direction: .outbound,
                 routeLabel: routeName
             ),
             at: 0
         )
         drainEngineEvents()
-        lastBannerMessage = "Screenshot (\(kb) KB) synced via \(routeName)."
+        lastBannerMessage = "Sent image from clipboard"
         lastErrorMessage = nil
     }
 
     public func sendCurrentPasteboard() {
         if clipboardWatcher.isCurrentPasteboardSensitive() {
-            lastBannerMessage = "Protected password-manager clipboard item (refused to sync)."
+            lastBannerMessage = "Protected password-manager item not sent"
             lastErrorMessage = nil
             return
         }
@@ -663,7 +709,7 @@ public final class CoreBridge {
             }
             return
         }
-        lastErrorMessage = "Mac clipboard is empty or unsupported (supports text and PNG/TIFF screenshots up to 4 MiB)."
+        lastErrorMessage = "Your Mac clipboard is empty."
     }
 
     @discardableResult
@@ -675,10 +721,11 @@ public final class CoreBridge {
             }
         }
 
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             let fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? UInt64) ?? 1_048_576
             let item = try demoMode.simulateFileTransfer(fileName: url.lastPathComponent, fileSize: fileSize)
-            lastBannerMessage = demoMode.lastBannerMessage
+            lastBannerMessage = "Sent \(url.lastPathComponent)"
             lastErrorMessage = nil
             return TransferReceipt(
                 transferId: item.id,
@@ -690,6 +737,7 @@ public final class CoreBridge {
                 delivered: true
             )
         }
+        #endif
 
         guard let engine else {
             throw FfiError.TransportError(message: "Brimdrop engine not initialized")
@@ -699,7 +747,7 @@ public final class CoreBridge {
         }
         if let current = activeRoute, !current.permissions.files {
             throw FfiError.PermissionDenied(
-                message: "Files disabled on active route (\(current.kind.displayName))"
+                message: "Files disabled on \(current.kind.plainName)"
             )
         }
 
@@ -737,12 +785,12 @@ public final class CoreBridge {
             at: 0
         )
         drainEngineEvents()
-        lastBannerMessage = "File \(receipt.fileName) ready (SHA-256 \(receipt.sha256Hex.prefix(12))…)."
+        lastBannerMessage = "Sent \(receipt.fileName)"
         lastErrorMessage = nil
         return receipt
     }
 
-    /// Recursively transfers a folder while preserving its relative directory structure over QUIC.
+    /// Recursively transfers a folder while preserving its relative directory structure.
     @discardableResult
     public func sendFolder(url: URL, deviceId: String? = nil) async throws -> BatchTransferReceipt {
         let accessed = url.startAccessingSecurityScopedResource()
@@ -751,12 +799,13 @@ public final class CoreBridge {
                 url.stopAccessingSecurityScopedResource()
             }
         }
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             let item = try demoMode.simulateFileTransfer(
                 fileName: "\(url.lastPathComponent)/ (Folder)",
                 fileSize: 4 * 1024 * 1024
             )
-            lastBannerMessage = "Folder \(url.lastPathComponent) synced via Demo Route."
+            lastBannerMessage = "Sent \(url.lastPathComponent)"
             return BatchTransferReceipt(
                 batchId: item.id,
                 totalFiles: 4,
@@ -766,6 +815,7 @@ public final class CoreBridge {
                 routeId: item.routeId
             )
         }
+        #endif
         guard let engine else {
             throw FfiError.TransportError(message: "Brimdrop engine not initialized")
         }
@@ -774,7 +824,7 @@ public final class CoreBridge {
         }
         if let current = activeRoute, !current.permissions.files {
             throw FfiError.PermissionDenied(
-                message: "Files disabled on active route (\(current.kind.displayName))"
+                message: "Files disabled on \(current.kind.plainName)"
             )
         }
         let path = url.path
@@ -796,18 +846,18 @@ public final class CoreBridge {
             at: 0
         )
         drainEngineEvents()
-        lastBannerMessage = "Folder \(url.lastPathComponent) (\(receipt.totalFiles) files) sent."
+        lastBannerMessage = "Sent \(url.lastPathComponent) (\(receipt.totalFiles) files)"
         lastErrorMessage = nil
         return receipt
     }
 
-    /// Cancels/pauses an active transfer cleanly while retaining its resumable checkpoint.
+    /// Cancels an active transfer cleanly.
     @discardableResult
     public func cancelTransfer(transferId: String) -> Bool {
         guard let engine else { return false }
         let cancelled = engine.cancelTransfer(transferId: transferId)
         if cancelled {
-            lastBannerMessage = "Transfer paused — checkpoint kept for instant resume."
+            lastBannerMessage = "Transfer cancelled"
         }
         return cancelled
     }
@@ -979,13 +1029,13 @@ public final class CoreBridge {
             if transfers.count > 50 {
                 transfers.removeLast(transfers.count - 50)
             }
-            lastBannerMessage = "Received \(fileName) (SHA-256 verified)."
+            lastBannerMessage = "Received \(fileName)"
             deliverLocalUserNotification(
                 NotificationFeedItem(
                     id: "file-notif-\(transfer.id)",
                     appName: "Brimdrop",
                     title: "File Received",
-                    body: "\(fileName) (\(transfer.formattedSize)) verified and saved.",
+                    body: "\(fileName) (\(transfer.formattedSize)) saved.",
                     timestamp: transfer.timestamp
                 )
             )
@@ -1058,7 +1108,7 @@ public final class CoreBridge {
                         status: .interrupted(completedChunks: old.completedChunks, totalChunks: old.totalChunks)
                     )
                 }
-                lastBannerMessage = "Transfer paused — resume checkpoint saved."
+                lastBannerMessage = "Transfer cancelled"
             }
 
         case .notificationSent, .notificationReplyReceived, .clipboardSent, .fileSent,
@@ -1150,46 +1200,59 @@ public final class CoreBridge {
 
     public func replyToNotification(id: String, text: String) throws {
         lastErrorMessage = nil
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             try demoMode.replyToNotification(id: id, replyText: text)
             return
         }
+        #endif
         guard let engine, let deviceId = activeDevice?.deviceId else {
             throw FfiError.SessionError(message: "No paired device active")
         }
         try engine.replyNotification(deviceId: deviceId, notificationId: id, replyText: text)
         notifications.removeAll(where: { $0.id == id })
-        lastBannerMessage = "Inline reply sent to Android."
+        lastBannerMessage = "Reply sent"
     }
 
     public func dismissNotification(id: String) throws {
         lastErrorMessage = nil
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             try demoMode.dismissNotification(id: id)
             return
         }
+        #endif
         guard let engine, let deviceId = activeDevice?.deviceId else {
             throw FfiError.SessionError(message: "No paired device active")
         }
         try engine.dismissNotification(deviceId: deviceId, notificationId: id)
         notifications.removeAll(where: { $0.id == id })
-        lastBannerMessage = "Dismissed notification on Mac & Android."
+    }
+
+    public func clearAllNotifications() {
+        let items = displayedNotifications
+        for item in items {
+            try? dismissNotification(id: item.id)
+        }
+        notifications.removeAll()
     }
 
     public func ringPhone(durationSecs: UInt32 = 20, stop: Bool = false) {
         lastErrorMessage = nil
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             demoMode.ringPhone(stop: stop)
             return
         }
+        #endif
         guard let engine, let deviceId = activeDevice?.deviceId else {
-            lastErrorMessage = "Pair an Android device first."
+            lastErrorMessage = "Connect an Android phone first."
             return
         }
         do {
             try engine.ringPhone(deviceId: deviceId, durationSecs: durationSecs, stop: stop)
             isRingingPhone = !stop
-            lastBannerMessage = stop ? "Stopped ringing Android." : "Ringing Android at alarm volume…"
+            lastBannerMessage = stop ? nil : "Ringing phone…"
         } catch {
             lastErrorMessage = Self.describe(error)
         }
@@ -1197,30 +1260,33 @@ public final class CoreBridge {
 
     public func openUrlOnPhone(_ urlString: String) throws {
         lastErrorMessage = nil
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             try demoMode.openUrl(urlString)
             return
         }
+        #endif
         guard let engine, let deviceId = activeDevice?.deviceId else {
             throw FfiError.SessionError(message: "No paired device active")
         }
-        let safe = try engine.openUrl(deviceId: deviceId, url: urlString)
-        lastBannerMessage = "Opened \(safe) on Android."
+        _ = try engine.openUrl(deviceId: deviceId, url: urlString)
+        lastBannerMessage = "Opened link on phone"
     }
 
     public func sendMediaControl(_ action: FfiMediaAction) {
         lastErrorMessage = nil
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             demoMode.sendMediaControl(action)
             return
         }
+        #endif
         guard let engine, let deviceId = activeDevice?.deviceId else {
-            lastErrorMessage = "Pair an Android device first."
+            lastErrorMessage = "Connect an Android phone first."
             return
         }
         do {
             try engine.sendMediaControl(deviceId: deviceId, action: action)
-            lastBannerMessage = "Sent media control to Android."
         } catch {
             lastErrorMessage = Self.describe(error)
         }
@@ -1228,39 +1294,49 @@ public final class CoreBridge {
 
     public func pullRecentMedia(mediaId: String) {
         lastErrorMessage = nil
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             _ = try? demoMode.pullRecentMedia(mediaId: mediaId)
             return
         }
+        #endif
         guard let engine, let deviceId = activeDevice?.deviceId else {
-            lastErrorMessage = "Pair an Android device first."
+            lastErrorMessage = "Connect an Android phone first."
             return
         }
         do {
             try engine.requestMediaPull(deviceId: deviceId, mediaId: mediaId)
-            lastBannerMessage = "Requested full-res photo pull from Android."
+            lastBannerMessage = "Downloading photo…"
         } catch {
             lastErrorMessage = Self.describe(error)
         }
     }
 
     public func setTrustedAutoAccept(_ enabled: Bool) {
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             demoMode.setTrustedAutoAccept(enabled)
             return
         }
+        #endif
         trustedAutoAccept = enabled
         if let engine, let deviceId = activeDevice?.deviceId {
             try? engine.setTrustedAutoAccept(deviceId: deviceId, enabled: enabled)
         }
-        lastBannerMessage = enabled ? "Trusted auto-accept enabled." : "Manual transfer approval enabled."
     }
 
     public func exportDiagnosticsJson() -> String {
-        if isDemoMode {
+        #if DEBUG
+        if demoMode.isActive {
             return demoMode.exportDiagnosticsJson()
         }
+        #endif
         return engine?.exportDiagnosticsJson() ?? "{}"
+    }
+
+    public func clearBannerAndError() {
+        lastBannerMessage = nil
+        lastErrorMessage = nil
     }
 
     // MARK: - Private Helpers

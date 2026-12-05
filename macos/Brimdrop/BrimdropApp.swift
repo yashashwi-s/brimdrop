@@ -10,19 +10,10 @@ struct BrimdropApp: App {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
-    private static var launchedWithDemoModeFlag: Bool {
-        ProcessInfo.processInfo.arguments.contains("--demo-mode")
-    }
-
     init() {
         let runningTests = Self.isRunningUnderXCTest
         let coreBridge = CoreBridge(enableSystemObservers: !runningTests)
         let storeManager = StoreManager()
-
-        if Self.launchedWithDemoModeFlag && !runningTests {
-            coreBridge.enableDemoMode()
-            storeManager.setDemoModeActive(true)
-        }
 
         _bridge = State(initialValue: coreBridge)
         _store = State(initialValue: storeManager)
