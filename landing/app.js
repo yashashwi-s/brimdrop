@@ -846,8 +846,10 @@
     const resetBtn = document.getElementById("demo-reset-btn");
     const heroActiveRouteEl = document.getElementById("hero-active-route-label");
     const heroConnBadgeEl = document.getElementById("hero-connection-badge");
-    const heroChainEl = document.getElementById("hero-route-chain");
     const heroStatusEl = document.getElementById("hero-action-status");
+    const activeEndpointEl = document.getElementById("demo-active-endpoint");
+    const mobileRouteEl = document.getElementById("demo-mobile-route");
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const scenarioBtns = Array.from(document.querySelectorAll(".scenario-btn"));
     const actionBtns = Array.from(document.querySelectorAll("[data-test-action]"));
 
@@ -859,6 +861,8 @@
     let currentScenario = "normal";
     let draggedIndex = null;
     let isRinging = false;
+    let previousRouteId;
+    let lastTestAction;
     const traceLog = [
       "Initialized default priority: LAN > Tailscale HTTPS > iroh Direct QUIC > Self-Hosted Relay.",
     ];
@@ -888,7 +892,7 @@
       if (heroActiveRouteEl) {
         heroActiveRouteEl.textContent = resolution.activeRoute
           ? resolution.activeRoute.label
-          : "Offline (No Route)";
+          : "No route";
       }
       if (heroConnBadgeEl) {
         if (resolution.activeRoute) {
@@ -899,43 +903,20 @@
           heroConnBadgeEl.textContent = "Offline";
         }
       }
-      if (!heroChainEl) return;
-
-      heroChainEl.textContent = "";
-      routes.forEach((route, idx) => {
-        const li = document.createElement("li");
-        const isActive = resolution.activeRoute && resolution.activeRoute.id === route.id;
-        const isSkipped = route.kind === "lan" && route.skipped && !isActive;
-        if (isActive) li.classList.add("is-active");
-        if (isSkipped) li.classList.add("is-skipped");
-
-        const left = document.createElement("span");
-        left.textContent = `${idx + 1}. ${route.label}`;
-        const right = document.createElement("span");
-        if (isActive) {
-          right.textContent =
-            resolution.mode === "lan-retried-last" ? "Retried Last" : "Active";
-        } else if (isSkipped) {
-          right.textContent = "Skipped";
-        } else if (!route.reachable) {
-          right.textContent = "Unreachable";
-        } else {
-          const allowedCount = Object.values(route.scopes).filter(Boolean).length;
-          right.textContent =
-            allowedCount === 1 && route.scopes.notifications ? "Notif only" : "Standby";
-        }
-
-        li.append(left, right);
-        heroChainEl.appendChild(li);
-      });
     }
 
     function render(focusTarget) {
+      const focused = document.activeElement;
+      const focusedRoute = focused?.closest("[data-route-id]")?.dataset.routeId;
+      const focusedControl = focused?.dataset.routeControl;
       const resolution = resolveRouteState(routes);
+      const activeRouteId = resolution.activeRoute?.id ?? null;
+      const routeChanged = previousRouteId !== undefined && previousRouteId !== activeRouteId;
+      previousRouteId = activeRouteId;
       syncScenarioButtons();
       syncHeroPreview(resolution);
 
-      routeListEl.textContent = "";
+      const routeItems = document.createDocumentFragment();
       routes.forEach((route, index) => {
         const isActive = resolution.activeRoute && resolution.activeRoute.id === route.id;
         const isSkippedLan = route.kind === "lan" && route.skipped;
@@ -971,8 +952,8 @@
         li.addEventListener("drop", (ev) => {
           ev.preventDefault();
           li.classList.remove("is-drag-over");
-          const from =
-            draggedIndex !== null ? draggedIndex : Number(ev.dataTransfer?.getData("text/plain"));
+          const from = draggedIndex;
+          draggedIndex = null;
           if (Number.isInteger(from) && from !== index) {
             const movedLabel = routes[from]?.label || "Route";
             routes = reorderRoutes(routes, from, index);
@@ -996,7 +977,7 @@
         handle.className = "drag-handle";
         handle.setAttribute("aria-hidden", "true");
         handle.title = "Drag to reorder";
-        handle.textContent = "::";
+        handle.textContent = "⠿";
 
         const textWrap = document.createElement("div");
         const titleLine = document.createElement("div");
@@ -1042,8 +1023,7 @@
         const upBtn = document.createElement("button");
         upBtn.type = "button";
         upBtn.className = "move-btn";
-        upBtn.dataset.moveDir = "up";
-        upBtn.dataset.routeId = route.id;
+        upBtn.dataset.routeControl = "up";
         upBtn.textContent = "↑";
         upBtn.disabled = index === 0;
         upBtn.setAttribute("aria-label", `Move ${route.label} up in priority`);
@@ -1057,8 +1037,7 @@
         const downBtn = document.createElement("button");
         downBtn.type = "button";
         downBtn.className = "move-btn";
-        downBtn.dataset.moveDir = "down";
-        downBtn.dataset.routeId = route.id;
+        downBtn.dataset.routeControl = "down";
         downBtn.textContent = "↓";
         downBtn.disabled = index === routes.length - 1;
         downBtn.setAttribute("aria-label", `Move ${route.label} down in priority`);
@@ -1085,6 +1064,7 @@
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "scope-pill";
+          btn.dataset.routeControl = scopeKey;
           btn.setAttribute("aria-pressed", String(enabled));
           btn.textContent = `${enabled ? "✓" : "✕"} ${SCOPE_LABELS[scopeKey]}`;
           btn.addEventListener("click", () => {
@@ -1099,6 +1079,7 @@
         const reachBtn = document.createElement("button");
         reachBtn.type = "button";
         reachBtn.className = "reach-toggle";
+        reachBtn.dataset.routeControl = "reach";
         reachBtn.setAttribute("aria-pressed", String(route.reachable));
         reachBtn.textContent = route.reachable ? "Reachable" : "Unreachable";
         reachBtn.setAttribute(
@@ -1114,13 +1095,36 @@
 
         bottomRow.append(scopesWrap, reachBtn);
         li.append(topRow, bottomRow);
-        routeListEl.appendChild(li);
+        routeItems.appendChild(li);
       });
+      routeListEl.replaceChildren(routeItems);
 
-      activeNameEl.textContent = resolution.activeRoute
-        ? `${resolution.activeRoute.label} (${resolution.activeRoute.endpoint})`
-        : "Offline — No Reachable Route";
-      activeReasonEl.textContent = resolution.reason;
+      const routeName = resolution.activeRoute?.label ?? "Offline";
+      if (activeNameEl.textContent !== routeName) activeNameEl.textContent = routeName;
+      if (mobileRouteEl && mobileRouteEl.textContent !== routeName) mobileRouteEl.textContent = routeName;
+      if (activeEndpointEl) {
+        const endpoint = resolution.activeRoute?.endpoint ?? "";
+        if (activeEndpointEl.textContent !== endpoint) activeEndpointEl.textContent = endpoint;
+        activeEndpointEl.hidden = !endpoint;
+      }
+      if (activeReasonEl.textContent !== resolution.reason) activeReasonEl.textContent = resolution.reason;
+
+      if (routeChanged) {
+        setHeroStatus("", resolution.activeRoute ? `Route changed to ${routeName}.` : "No route is reachable.");
+        if (!reducedMotion.matches) {
+          const frames = [{ opacity: 0.5, transform: "translateY(3px)" }, { opacity: 1, transform: "translateY(0)" }];
+          const timing = { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
+          activeNameEl.animate?.(frames, timing);
+          heroActiveRouteEl?.animate?.(frames, timing);
+          mobileRouteEl?.animate?.(frames, timing);
+        }
+      }
+
+      if (lastTestAction && decisionEl) {
+        const verdict = evaluateActionOnRoute(resolution, lastTestAction);
+        decisionEl.className = `decision-output ${verdict.allowed ? "is-allowed" : "is-blocked"}`;
+        if (decisionEl.textContent !== verdict.message) decisionEl.textContent = verdict.message;
+      }
 
       attemptOrderEl.textContent = "";
       resolution.effectiveOrder.forEach((route, idx) => {
@@ -1144,13 +1148,11 @@
         }
       }
 
-      if (focusTarget && focusTarget.routeId && focusTarget.dir) {
-        const nextFocus = routeListEl.querySelector(
-          `button[data-route-id="${focusTarget.routeId}"][data-move-dir="${focusTarget.dir}"]`
-        );
-        if (nextFocus && !nextFocus.disabled) {
-          nextFocus.focus();
-        }
+      const routeId = focusTarget?.routeId ?? focusedRoute;
+      const control = focusTarget?.dir ?? focusedControl;
+      if (routeId && control) {
+        const nextFocus = routeListEl.querySelector(`[data-route-id="${routeId}"] [data-route-control="${control}"]`);
+        if (nextFocus && !nextFocus.disabled) nextFocus.focus({ preventScroll: true });
       }
     }
 
@@ -1170,26 +1172,22 @@
       resetBtn.addEventListener("click", () => {
         routes = createDefaultRoutes();
         currentScenario = "normal";
+        lastTestAction = null;
         pushLog("Reset routes and per-route scopes to defaults.");
         if (decisionEl) {
           decisionEl.className = "decision-output";
-          decisionEl.textContent =
-            "Click an action above to evaluate against the active route's permissions.";
+          decisionEl.textContent = "Pick an action to see if this route allows it.";
         }
-        setHeroStatus("", "Ready on LAN Direct. Try any action above to test per-route scope enforcement.");
         render();
+        setHeroStatus("", "Ready on LAN Direct.");
       });
     }
 
     for (const btn of actionBtns) {
       btn.addEventListener("click", () => {
-        const actionKey = btn.dataset.testAction;
+        lastTestAction = btn.dataset.testAction;
         const resolution = resolveRouteState(routes);
-        const verdict = evaluateActionOnRoute(resolution, actionKey);
-        if (decisionEl) {
-          decisionEl.className = `decision-output ${verdict.allowed ? "is-allowed" : "is-blocked"}`;
-          decisionEl.textContent = verdict.message;
-        }
+        const verdict = evaluateActionOnRoute(resolution, lastTestAction);
         pushLog(verdict.message);
         render();
       });
@@ -1239,13 +1237,11 @@
         setHeroStatus("blocked", verdict.message);
         return;
       }
-      setHeroStatus(
-        "allowed",
-        `Inline reply "${text}" sent over ${verdict.routeLabel} (0.95 ms QUIC priority +10).`
-      );
+      setHeroStatus("allowed", `Sample reply sent over ${verdict.routeLabel}.`);
       if (replyInput) replyInput.value = "";
       replyDrawer.hidden = true;
       replyToggleBtn?.setAttribute("aria-expanded", "false");
+      replyToggleBtn?.focus({ preventScroll: true });
     });
 
     dismissBtn?.addEventListener("click", () => {
@@ -1259,12 +1255,14 @@
       if (notifDismissed) notifDismissed.hidden = false;
       if (replyDrawer) replyDrawer.hidden = true;
       replyToggleBtn?.setAttribute("aria-expanded", "false");
-      setHeroStatus("allowed", `NotificationDismiss synced over ${verdict.routeLabel}.`);
+      notifRestoreBtn?.focus({ preventScroll: true });
+      setHeroStatus("allowed", `Dismissed on both devices over ${verdict.routeLabel}.`);
     });
 
     notifRestoreBtn?.addEventListener("click", () => {
       if (notifCard) notifCard.hidden = false;
       if (notifDismissed) notifDismissed.hidden = true;
+      dismissBtn?.focus({ preventScroll: true });
       setHeroStatus("", "Sample notification restored.");
     });
 
@@ -1312,7 +1310,7 @@
         }
         const action = mBtn.dataset.mediaAction || "play-pause";
         const label = MEDIA_ACTION_LABELS[action] || action;
-        setHeroStatus("allowed", `MediaControl (${label}) sent over ${resolution.activeRoute.label}.`);
+      setHeroStatus("allowed", `${label} command sent over ${resolution.activeRoute.label}.`);
       });
     }
 
@@ -1323,10 +1321,7 @@
         setHeroStatus("blocked", verdict.message);
         return;
       }
-      setHeroStatus(
-        "allowed",
-        `Universal clipboard item synced over ${verdict.routeLabel} (SHA-256 loop guard active).`
-      );
+      setHeroStatus("allowed", `Sample clipboard synced over ${verdict.routeLabel}.`);
     });
 
     urlToggleBtn?.addEventListener("click", () => {
@@ -1354,11 +1349,17 @@
         setHeroStatus("blocked", "Cannot hand off link: no reachable route is active.");
         return;
       }
-      setHeroStatus(
-        "allowed",
-        `OpenUrl (${checked.normalized}) dispatched over ${resolution.activeRoute.label}.`
-      );
+      setHeroStatus("allowed", `Link sent over ${resolution.activeRoute.label}.`);
     });
+
+    for (const [panel, toggle] of [[replyDrawer, replyToggleBtn], [urlForm, urlToggleBtn]]) {
+      panel?.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape") return;
+        panel.hidden = true;
+        toggle?.setAttribute("aria-expanded", "false");
+        toggle?.focus({ preventScroll: true });
+      });
+    }
 
     function handleFileDrop(fileCount, totalBytes, labelOverride) {
       const resolution = resolveRouteState(routes);
@@ -1424,6 +1425,7 @@
     const honeypotInput = document.getElementById("waitlist-company-website");
     const submitBtn = document.getElementById("waitlist-submit");
     const statusBox = document.getElementById("waitlist-status");
+    const availability = document.getElementById("waitlist-availability");
 
     const errorEls = {
       email: document.getElementById("waitlist-email-error"),
@@ -1473,6 +1475,12 @@
 
     function renderQueuePanel() {
       const endpoint = getConfiguredEndpoint();
+      if (availability) {
+        availability.textContent = endpoint
+          ? "We’ll use these details for Brimdrop release updates."
+          : "Sign-ups are currently saved on this device only.";
+      }
+      if (submitBtn) submitBtn.textContent = endpoint ? "Join the waitlist" : "Save interest";
       if (endpointLabelEl) {
         endpointLabelEl.textContent = endpoint
           ? `POST ${new URL(endpoint).host}`
@@ -1554,11 +1562,19 @@
         if (result.status === "remote-sent") {
           setStatus("success", result.message);
           form.reset();
-        } else if (result.status === "local-fallback") {
-          setStatus("warning", result.message);
-          form.reset();
         } else {
-          setStatus("success", result.message);
+          const savedLocally = readWaitlistQueue(storage).some((entry) =>
+            entry?.email === result.payload.email && entry?.submittedAt === result.payload.submittedAt &&
+            entry?.delivery === result.payload.delivery
+          );
+          if (!savedLocally) {
+            setStatus("error", "Your entry couldn’t be saved on this device.");
+            return;
+          }
+          const fallback = result.status === "local-fallback";
+          setStatus(fallback ? "warning" : "success", fallback
+            ? "Signup couldn’t be sent. Your entry was saved on this device."
+            : "Interest saved on this device.");
           form.reset();
         }
       } finally {
@@ -1600,11 +1616,24 @@
     renderQueuePanel();
   }
 
+  function initSectionReveals() {
+    if (!window.IntersectionObserver || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.classList.add("is-revealed");
+        observer.unobserve(entry.target);
+      }
+    }, { rootMargin: "0px 0px -32px" });
+    document.querySelectorAll("[data-reveal]").forEach((section) => observer.observe(section));
+  }
+
   function initApp() {
     const storage = getBrowserStorage();
     initThemeToggle(storage);
     initRouteDemoAndPopover();
     initWaitlistForm(storage);
+    initSectionReveals();
   }
 
   const api = {

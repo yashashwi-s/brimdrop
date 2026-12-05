@@ -257,7 +257,7 @@
           </span>
           <span class="theme-label" id="theme-label">Theme</span>
         </button>
-        <a class="nav-cta" href="#install">Get Brimdrop &darr;</a>
+        <a class="nav-cta" href="#install">Get Brimdrop <span aria-hidden="true">↓</span></a>
       </div>
     </div>
   </header>
@@ -268,41 +268,31 @@
       <div class="container">
         <div class="hero-top">
           <div class="hero-headline">
-            <p class="label">Brimdrop for Mac &amp; Android &middot; Direct QUIC Sync</p>
-            <h1 id="hero-title">Your Android,<br>native in the Mac<br><em>menu bar.</em></h1>
+            <p class="label">Mac + Android</p>
+            <h1 id="hero-title">Your Android,<br>in the Mac <em>menu bar.</em></h1>
           </div>
-
           <div class="hero-copy">
-            <p class="hero-subtitle">
-              Reply to notifications, paste screenshots without leaking passwords, drop full folders and 1&nbsp;GB
-              videos at 55&nbsp;MB/s, and pull recent photos. Direct peer-to-peer QUIC, zero cloud accounts.
-            </p>
+            <p class="hero-subtitle">Reply to messages, grab a photo, or send an entire folder. Brimdrop connects your devices directly, with no cloud account.</p>
             <div class="hero-cta">
-              <a id="mac-appstore-cta" class="btn btn-appstore btn-lg" href="#install">
-                <svg width="15" height="18" viewBox="0 0 17 20" fill="currentColor" aria-hidden="true">
-                  <path d="M13.54 10.62c-.02-2.08 1.7-3.09 1.78-3.14-.97-1.42-2.48-1.61-3.01-1.63-1.27-.13-2.5.76-3.15.76-.66 0-1.66-.74-2.74-.72-1.4.02-2.7.82-3.42 2.08-1.47 2.55-.38 6.31 1.04 8.37.7 1.01 1.53 2.14 2.62 2.1 1.06-.04 1.46-.68 2.74-.68 1.28 0 1.64.68 2.75.66 1.14-.02 1.85-1.02 2.54-2.04.81-1.17 1.14-2.31 1.16-2.37-.03-.01-2.29-.88-2.31-3.39zM11.49 4.54c.58-.71.97-1.68.86-2.66-.84.03-1.86.56-2.45 1.26-.53.62-1 1.62-.87 2.57.93.07 1.88-.47 2.46-1.17z"/>
-                </svg>
-                Mac App Store
-              </a>
-              <a id="android-apk-cta" class="btn btn-secondary btn-lg" href="android/">
-                Android APK &nearr;
-              </a>
+              <a id="mac-appstore-cta" class="btn btn-primary" href="#install">Mac App Store <span aria-hidden="true">↓</span></a>
+              <a id="android-apk-cta" class="btn btn-secondary" href="android/">Android APK <span aria-hidden="true">↗</span></a>
             </div>
-            <p class="hero-fine">
-              macOS 14&ndash;27 &middot; 7-day free trial, then $19.99/yr or $39.99 once.<br>
-              Free direct Android APK (Android 8&ndash;16, no Play Store required). <a href="android/">Install guide &rarr;</a>
-            </p>
+            <p class="hero-fine">macOS 14–27 · Android 8–16</p>
           </div>
         </div>
 
-        <!-- Framed Mac Desktop & Interactive Menu-Bar Stage -->
-        <div class="product-stage" aria-labelledby="popover-title">
+        <p class="mobile-preview-label label">Simulated Mac preview</p>
+        <div class="product-stage" role="region" aria-labelledby="popover-title">
           <div class="menubar-chrome" aria-hidden="true">
             <div class="menubar-left">
-              <span>Finder</span>
+              <svg width="11" height="13" viewBox="0 0 17 20" fill="currentColor">
+                <path d="M13.54 10.62c-.02-2.08 1.7-3.09 1.78-3.14-.97-1.42-2.48-1.61-3.01-1.63-1.27-.13-2.5.76-3.15.76-.66 0-1.66-.74-2.74-.72-1.4.02-2.7.82-3.42 2.08-1.47 2.55-.38 6.31 1.04 8.37.7 1.01 1.53 2.14 2.62 2.1 1.06-.04 1.46-.68 2.74-.68 1.28 0 1.64.68 2.75.66 1.14-.02 1.85-1.02 2.54-2.04.81-1.17 1.14-2.31 1.16-2.37-.03-.01-2.29-.88-2.31-3.39zM11.49 4.54c.58-.71.97-1.68.86-2.66-.84.03-1.86.56-2.45 1.26-.53.62-1 1.62-.87 2.57.93.07 1.88-.47 2.46-1.17z"/>
+              </svg>
+              <strong>Finder</strong>
               <span>File</span>
               <span>Edit</span>
               <span>View</span>
+              <span>Go</span>
             </div>
             <div class="menubar-right">
               <span class="menubar-active-pill">
@@ -317,41 +307,55 @@
                   </g>
                   <rect x="4.0" y="7.65" width="8.2" height="2.7" rx="1.35" fill="currentColor"/>
                 </svg>
-                Brimdrop
               </span>
-              <span>Wi-Fi</span>
+              <svg width="14" height="12" viewBox="0 0 16 13" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round">
+                <path d="M1 4a11 11 0 0 1 14 0M3.5 6.6a7 7 0 0 1 9 0M6 9a3 3 0 0 1 4 0"/><circle cx="8" cy="11.3" r=".8" fill="currentColor" stroke="none"/>
+              </svg>
+              <svg width="18" height="12" viewBox="0 0 20 12" fill="none">
+                <rect x=".6" y="1.6" width="16" height="8.8" rx="2" stroke="currentColor" opacity=".65"/><path d="M18 4v4" stroke="currentColor" stroke-linecap="round"/><rect x="2" y="3" width="12" height="6" rx="1" fill="currentColor"/>
+              </svg>
               <span class="tabular">10:09</span>
             </div>
           </div>
 
           <div class="stage-canvas">
+            <svg class="stage-art" width="1100" height="510" viewBox="0 0 1100 510" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+              <defs>
+                <linearGradient id="stage-sky" x2="0" y2="1" gradientUnits="objectBoundingBox">
+                  <stop stop-color="#171B1F"/><stop offset=".65" stop-color="#535451"/><stop offset="1" stop-color="#929183"/>
+                </linearGradient>
+                <linearGradient id="stage-ridge" x2=".75" y2="1" gradientUnits="objectBoundingBox">
+                  <stop stop-color="#414746"/><stop offset="1" stop-color="#1B2024"/>
+                </linearGradient>
+                <pattern id="stage-grain" width="7" height="9" patternUnits="userSpaceOnUse">
+                  <path d="M0 2h1m3 4h1M1 8h1m4-7h1" stroke="#FFF" stroke-opacity=".055"/>
+                </pattern>
+              </defs>
+              <rect width="1100" height="510" fill="url(#stage-sky)"/>
+              <circle cx="307" cy="253" r="81" fill="#FF6B3D"/>
+              <path d="M0 294 89 279 157 290 207 282 279 307 356 275 403 282 480 239 595 283 711 242 830 217 922 241 1100 176V510H0Z" fill="#646560"/>
+              <path d="M0 345 83 324 113 304 164 315 210 336 253 322 303 336 374 312 422 329 509 306 574 272 672 288 777 255 867 266 959 215 1100 222V510H0Z" fill="url(#stage-ridge)"/>
+              <path d="M0 424 79 380 147 372 201 388 265 372 338 388 436 363 508 373 602 355 698 372 800 341 897 356 987 314 1100 324V510H0Z" fill="#252B2C"/>
+              <path d="M0 468 107 444 185 448 273 420 319 434 409 410 521 424 633 397 741 419 817 398 936 412 1100 368V510H0Z" fill="#181C1F"/>
+              <rect width="1100" height="510" fill="url(#stage-grain)"/>
+            </svg>
             <div class="stage-aside">
-              <img
-                class="stage-icon"
-                src="assets/brimdrop-icon-512.png"
-                srcset="assets/brimdrop-icon-192.png 192w, assets/brimdrop-icon-512.png 512w"
-                sizes="52px"
-                width="52"
-                height="52"
-                alt="Brimdrop app icon"
-              >
-              <p class="label">Live Interactive Preview</p>
-              <h2 id="popover-title">One popover. Every daily phone workflow.</h2>
-              <p>
-                Try replying, dismissing, pulling a photo, ringing the phone, handing off a link, or dropping a
-                file. Every control obeys your live <a class="text-link" href="#route-demo">Route Policy</a> below.
-              </p>
+              <img class="stage-icon" src="assets/brimdrop-icon-512.png" srcset="assets/brimdrop-icon-192.png 192w, assets/brimdrop-icon-512.png 512w" sizes="40px" width="40" height="40" alt="">
+              <p class="label">Interactive preview</p>
+              <h2 id="popover-title">Take it for a spin.</h2>
+              <p>Try a reply, photo pull, or file drop. Simulated actions follow the <a class="text-link" href="#route-demo">route policy</a> below.</p>
             </div>
 
             <div class="popover-card" id="hero-popover">
               <div class="popover-header">
                 <div>
                   <div class="popover-device-row">
+                    <svg class="device-glyph" width="12" height="17" viewBox="0 0 12 17" fill="none" aria-hidden="true"><rect x="1.5" y=".75" width="9" height="15.5" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M4.5 13.5h3" stroke="currentColor" stroke-linecap="round"/></svg>
                     <span class="popover-device">Pixel 9 Pro</span>
                     <span class="badge badge-success" id="hero-connection-badge">Connected</span>
                   </div>
                   <p class="popover-meta">
-                    <code id="hero-active-route-label">LAN Direct</code> &middot; <code>brimdrop/sync/1</code>
+                    <span id="hero-active-route-label">LAN Direct</span> <a class="popover-link" href="#route-demo" aria-label="Open route policy">Route policy ↗</a>
                   </p>
                 </div>
                 <span class="battery-pill tabular" id="hero-battery-pill" title="Live phone battery telemetry">
@@ -366,25 +370,12 @@
 
               <div class="popover-section">
                 <div class="popover-section-head">
-                  <span class="popover-section-label">Route Priority</span>
-                  <a class="popover-link" href="#route-demo">Edit policy &rarr;</a>
-                </div>
-                <ol class="mini-route-chain" id="hero-route-chain">
-                  <li class="is-active"><span>1. LAN Direct</span><span>Active</span></li>
-                  <li><span>2. Tailscale HTTPS</span><span>Standby</span></li>
-                  <li><span>3. iroh Direct QUIC</span><span>Standby</span></li>
-                  <li><span>4. Self-Hosted Relay</span><span>Notif only</span></li>
-                </ol>
-              </div>
-
-              <div class="popover-section">
-                <div class="popover-section-head">
                   <span class="popover-section-label">Notifications</span>
-                  <span class="mini-tag">OTP Guard On</span>
+                  <span class="mini-tag">Sensitive codes filtered</span>
                 </div>
                 <article class="notif-card" id="hero-notif-card" aria-label="Messages notification from Maya">
                   <div class="notif-head">
-                    <span class="notif-app">Messages &middot; Maya</span>
+                    <span class="notif-app"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><rect width="20" height="20" rx="5" fill="#38644F"/><path d="M15.5 9.2c0 2.1-2.5 3.8-5.5 3.8-.6 0-1.2-.1-1.7-.2l-2.1 1 .5-1.7C5.4 11.4 4.5 10.4 4.5 9.2c0-2.1 2.5-3.8 5.5-3.8s5.5 1.7 5.5 3.8Z" fill="#F6FAF6"/></svg><strong>Maya</strong><span>Messages</span></span>
                     <span class="mini-tag tabular">now</span>
                   </div>
                   <p class="notif-body">Landed at Gate B12. Ready in 10 min?</p>
@@ -415,14 +406,13 @@
               <div class="popover-section">
                 <div class="popover-section-head">
                   <span class="popover-section-label">Recent Photos</span>
-                  <span class="mini-tag">SHA-256 pull</span>
                 </div>
                 <ul class="photo-strip" id="hero-photo-strip" aria-label="Recent photos on Pixel 9 Pro">
-                  <li><button type="button" class="photo-thumb thumb-1" data-photo-name="PXL_2041.jpg" data-photo-size="3460000" aria-label="Pull PXL_2041.jpg (3.5 MB) to Mac"></button></li>
-                  <li><button type="button" class="photo-thumb thumb-2" data-photo-name="PXL_2040.jpg" data-photo-size="2910000" aria-label="Pull PXL_2040.jpg (2.9 MB) to Mac"></button></li>
-                  <li><button type="button" class="photo-thumb thumb-3" data-photo-name="PXL_2039.jpg" data-photo-size="4120000" aria-label="Pull PXL_2039.jpg (4.1 MB) to Mac"></button></li>
-                  <li><button type="button" class="photo-thumb thumb-4" data-photo-name="PXL_2038.mp4" data-photo-size="48200000" aria-label="Pull PXL_2038.mp4 (48.2 MB) to Mac"></button></li>
-                  <li><button type="button" class="photo-thumb thumb-5" data-photo-name="PXL_2037.jpg" data-photo-size="3010000" aria-label="Pull PXL_2037.jpg (3.0 MB) to Mac"></button></li>
+                  <li><button type="button" class="photo-thumb thumb-1" data-photo-name="PXL_2041.jpg" data-photo-size="3460000" aria-label="Pull PXL_2041.jpg (3.5 MB) to Mac"><svg width="120" height="80" viewBox="0 0 120 80" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="120" height="80" fill="#B4BDAD"/><path d="m0 56 40-29 14 11 21-21 45 31v32H0" fill="#596B64"/><path d="m10 80 48-31 46 31" fill="#273E3C"/><path d="m67 25 8-8 16 11-15-3-5 3Z" fill="#E3D8C5"/><path d="M0 69 120 64M0 75l120-6" stroke="#CED1B7" stroke-opacity=".4"/></svg></button></li>
+                  <li><button type="button" class="photo-thumb thumb-2" data-photo-name="PXL_2040.jpg" data-photo-size="2910000" aria-label="Pull PXL_2040.jpg (2.9 MB) to Mac"><svg width="120" height="80" viewBox="0 0 120 80" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="120" height="80" fill="#DBA475"/><path d="M13 80V34L40 11v69m0 0V18l23 9v53m0 0V45l39-25v60" fill="#7C4938"/><path d="M23 40v27m7-32v27m17-34v40m8-36v32m18-15v21m8-28v25m9-32v29" stroke="#F0C094" stroke-width="2"/><path d="M0 73 60 67 120 74v6H0" fill="#432C2B"/></svg></button></li>
+                  <li><button type="button" class="photo-thumb thumb-3" data-photo-name="PXL_2039.jpg" data-photo-size="4120000" aria-label="Pull PXL_2039.jpg (4.1 MB) to Mac"><svg width="120" height="80" viewBox="0 0 120 80" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="120" height="80" fill="#9BA99E"/><path d="M0 61 30 34l12 13 18-34 30 41 30-26v52H0" fill="#5D7562"/><path d="m52 29 8-16 13 18-10-4-5 5-2-5Z" fill="#E9E4D4"/><path d="M0 73 27 57l20 11 27-12 19 8 27-12v28H0" fill="#263F36"/></svg></button></li>
+                  <li><button type="button" class="photo-thumb thumb-4" data-photo-name="PXL_2038.mp4" data-photo-size="48200000" aria-label="Pull PXL_2038.mp4 (48.2 MB) to Mac"><svg width="120" height="80" viewBox="0 0 120 80" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="120" height="80" fill="#AAB7B5"/><path d="M0 35C33 54 57 48 78 45c15-2 32 0 42 5v30H0" fill="#587B80"/><path d="M0 66c27-15 52-11 71-2s33 7 49 0v16H0" fill="#CFB383"/><path d="M0 61c24-11 47-11 72 0s35 10 48 3" fill="none" stroke="#EEE3CC" stroke-width="2"/><circle cx="61" cy="39" r="10" fill="#182626" fill-opacity=".7"/><path d="m59 34 7 5-7 5Z" fill="#FFF"/></svg></button></li>
+                  <li><button type="button" class="photo-thumb thumb-5" data-photo-name="PXL_2037.jpg" data-photo-size="3010000" aria-label="Pull PXL_2037.jpg (3.0 MB) to Mac"><svg width="120" height="80" viewBox="0 0 120 80" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="120" height="80" fill="#C3AA83"/><path d="M0 62 31 32l22 14 24-21 43 23v32H0" fill="#97694D"/><circle cx="92" cy="21" r="11" fill="#E5B474"/><path d="m0 69 37-21 29 13 17-15 37 17v17H0" fill="#634935"/><path d="M0 75c30-8 30-5 53-1s43-4 67-7" fill="none" stroke="#BB8B63"/></svg></button></li>
                 </ul>
               </div>
 
@@ -448,7 +438,7 @@
                 </div>
                 <form class="url-row" id="hero-url-form" hidden novalidate>
                   <label class="sr-only" for="hero-url-input">Open a URL on your phone</label>
-                  <input id="hero-url-input" type="text" inputmode="url" value="https://maps.example.com/gate-b12" autocomplete="off">
+                  <input id="hero-url-input" type="text" inputmode="url" value="https://www.openstreetmap.org/" autocomplete="off">
                   <button class="btn btn-primary btn-xs" type="submit">Open</button>
                 </form>
               </div>
@@ -456,7 +446,7 @@
               <div class="dropzone" id="hero-dropzone">
                 <div>
                   <strong>Drop files or folders</strong>
-                  <span class="dropzone-sub">4-stripe QUIC &middot; resumable</span>
+                  <span class="dropzone-sub">Try a sample transfer</span>
                 </div>
                 <div class="dropzone-actions">
                   <label class="switch-label">
@@ -470,144 +460,34 @@
               </div>
 
               <div class="popover-status" id="hero-action-status" role="status" aria-live="polite">
-                Ready on LAN Direct. Try any action above.
+                Ready on LAN Direct.
               </div>
             </div>
           </div>
         </div>
 
-        <!-- Measured Hardware Telemetry Strip -->
-        <dl class="metric-strip" aria-label="Measured local benchmark highlights">
-          <div>
-            <dt>1 GiB Resumable</dt>
-            <dd class="tabular">55.0 MB/s<span class="metric-note">4-stripe parallel QUIC</span></dd>
-          </div>
-          <div>
-            <dt>Notif Under Load</dt>
-            <dd class="tabular">0.95 ms<span class="metric-note">22.6&times; faster than TCP HoL</span></dd>
-          </div>
-          <div>
-            <dt>Reconnect p50</dt>
-            <dd class="tabular">1 ms<span class="metric-note">Ed25519 TLS 1.3 resumption</span></dd>
-          </div>
-          <div>
-            <dt>Cloud Accounts</dt>
-            <dd class="tabular">None<span class="metric-note">Direct QUIC sync, zero cloud tax</span></dd>
-          </div>
-        </dl>
       </div>
     </section>
 
-    <!-- How It Works -->
-    <section class="section" aria-labelledby="how-title">
-      <div class="container">
-        <div class="section-split">
-          <div>
-            <p class="label">How It Works</p>
-            <h2 id="how-title">Pair once.<br><em>Stay connected anywhere.</em></h2>
-          </div>
-          <p class="section-lead">
-            No accounts to register, no port forwarding, no Electron background process eating memory. Scan two
-            QR codes once and Brimdrop picks the fastest path automatically.
-          </p>
+    <section class="section feature-section" id="features" aria-labelledby="features-title">
+      <div class="container feature-layout">
+        <div class="feature-intro" data-reveal>
+          <p class="label">Everyday workflows</p>
+          <h2 id="features-title">Let your phone stay in your pocket.</h2>
+          <p>SwiftUI on Mac, Jetpack Compose on Android, and a direct Rust QUIC connection between them.</p>
         </div>
-
-        <ol class="hairline-grid-3">
-          <li class="hairline-item">
-            <span class="item-num tabular">01</span>
-            <h3>Install &amp; QR pair</h3>
-            <p>
-              Scan the in-app QR code on Mac to grab the free direct Android APK, then scan a single-use
-              <code>brimdrop://pair</code> code to exchange Ed25519 keys directly between devices.
-            </p>
-          </li>
-          <li class="hairline-item">
-            <span class="item-num tabular">02</span>
-            <h3>Automatic fastest route</h3>
-            <p>
-              Traffic rides <strong>LAN &gt; Tailscale HTTPS &gt; iroh direct QUIC &gt; blind relay</strong>.
-              Zero-config <code>_brimdrop._udp</code> Bonjour/NSD refreshes local IP addresses silently when Wi-Fi changes.
-            </p>
-          </li>
-          <li class="hairline-item">
-            <span class="item-num tabular">03</span>
-            <h3>Scoped, hash-verified sync</h3>
-            <p>
-              Grant Notifications, Clipboard, and Files independently per route. Large files stripe across 4
-              parallel QUIC streams with content-addressed resume and SHA-256 verification.
-            </p>
-          </li>
-        </ol>
-      </div>
-    </section>
-
-    <!-- Capabilities -->
-    <section class="section" id="features" aria-labelledby="features-title">
-      <div class="container">
-        <div class="section-split">
-          <div>
-            <p class="label">Capabilities</p>
-            <h2 id="features-title">Built native for macOS.<br><em>Engineered in Rust.</em></h2>
-          </div>
-          <p class="section-lead">
-            SwiftUI menu-bar utility on macOS and Jetpack Compose on Android, sharing a single
-            <code>iroh v1.6.0</code> QUIC transport core with zero head-of-line blocking.
-          </p>
-        </div>
-
-        <div class="hairline-grid-3">
-          <article class="hairline-item">
-            <span class="item-num tabular">01</span>
-            <h3>Inline reply &amp; two-way dismiss</h3>
-            <p>
-              Reply to incoming Android messages via native <code>RemoteInput</code> straight from the Mac menu bar.
-              Urgent control frames run at QUIC priority <code>+10</code> so notifications never stall behind bulk drops.
-            </p>
+        <div class="feature-list">
+          <article class="feature-row">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 1-8 8H5l1-3a8 8 0 1 1 14-5Z"/><path d="M9 11h6m-6 3h4"/></svg>
+            <div><h3>Answer from the menu bar.</h3><p>Reply inline and dismiss a notification on both devices. Check battery, ring your phone, or control what’s playing.</p></div>
           </article>
-
-          <article class="hairline-item">
-            <span class="item-num tabular">02</span>
-            <h3>Password-safe screenshot clipboard</h3>
-            <p>
-              Sync text and PNG/TIFF screenshots bi-directionally with SHA-256 echo-loop protection — while strictly
-              blocking 1Password, Bitwarden, Apple Passwords, and Android 13+ sensitive clipboard items.
-            </p>
+          <article class="feature-row">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5H5v14h14V5h-3m-8 0V3h8v2m-8 0v2h8V5M8 13h8m-8 3h5"/></svg>
+            <div><h3>Copy here. Paste there.</h3><p>Move text and screenshots both ways, or pull a recent photo at full resolution. Brimdrop filters clipboard items marked sensitive.</p></div>
           </article>
-
-          <article class="hairline-item">
-            <span class="item-num tabular">03</span>
-            <h3>Folder drop &amp; 4-stripe resumable QUIC</h3>
-            <p>
-              Drop nested folders or 1&nbsp;GB+ videos with live MB/s progress and pause/resume. Content-addressed
-              checkpoints survive restarts, skip identical files in 0 bytes, and block path traversal.
-            </p>
-          </article>
-
-          <article class="hairline-item">
-            <span class="item-num tabular">04</span>
-            <h3>Recent photos strip &amp; live telemetry</h3>
-            <p>
-              Glance at phone battery, charging state, and network type in the menu bar. Click any recent camera
-              thumbnail for a 1-click SHA-256 verified full-resolution pull.
-            </p>
-          </article>
-
-          <article class="hairline-item">
-            <span class="item-num tabular">05</span>
-            <h3>Ring phone, safe URLs &amp; media</h3>
-            <p>
-              Ring a misplaced phone over the alarm stream, control media playback, and open validated
-              <code>https://</code> links extracted from notifications in one click.
-            </p>
-          </article>
-
-          <article class="hairline-item">
-            <span class="item-num tabular">06</span>
-            <h3>OEM battery survival &amp; zero PII</h3>
-            <p>
-              Android 15 foreground service plus built-in Samsung, Xiaomi, OnePlus, and Pixel survival links. Opt-in
-              diagnostics export route telemetry with zero message or filename data.
-            </p>
+          <article class="feature-row">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h7l2 2h9v10H3zM8 14h8m-2-2 2 2-2 2"/></svg>
+            <div><h3>Drop the whole folder.</h3><p>Keep subfolders intact, resume interrupted transfers after a restart, and skip files that already arrived.</p></div>
           </article>
         </div>
       </div>
@@ -616,15 +496,13 @@
     <!-- High-Contrast Dark Band: Measured Benchmarks + Competitor Matrix -->
     <section class="section band-dark" id="benchmarks" aria-labelledby="benchmarks-title">
       <div class="container">
-        <div class="section-split">
+        <div class="bench-heading" data-reveal>
           <div>
-            <p class="label">Measured Performance</p>
-            <h2 id="benchmarks-title">Real <code>iroh</code> QUIC numbers.<br><em>Zero synthetic guesses.</em></h2>
+            <p class="label">Local benchmarks</p>
+            <h2 id="benchmarks-title">The file can wait.<br>The notification doesn’t.</h2>
+            <p>Dedicated QUIC streams keep replies responsive during big transfers.</p>
           </div>
-          <p class="section-lead">
-            Measured on macOS arm64 via <code>cargo run --release -p brimdrop-bench</code> over OS UDP sockets with
-            full Ed25519 TLS 1.3 encryption and per-chunk + full-file SHA-256 verification.
-          </p>
+          <div class="bench-hero-stat"><strong>55.0<span> MB/s</span></strong><span>1 GiB resumable transfer · 4 streams</span></div>
         </div>
 
         <div class="bench-layout">
@@ -662,32 +540,6 @@
                 <div class="bench-bar-track" aria-hidden="true"><div class="bench-bar-fill" style="width: 86.4%;"></div></div>
               </li>
 
-              <li class="bench-row">
-                <div>
-                  <strong>Blip</strong>
-                  <span class="bench-sub">Published LAN (file transfer only, account required)</span>
-                </div>
-                <span class="bench-value tabular">30&ndash;50 MB/s</span>
-                <div class="bench-bar-track" aria-hidden="true"><div class="bench-bar-fill" style="width: 72.7%;"></div></div>
-              </li>
-
-              <li class="bench-row">
-                <div>
-                  <strong>LocalSend</strong>
-                  <span class="bench-sub">Published 5 GHz Wi-Fi (HTTP/TLS, LAN only)</span>
-                </div>
-                <span class="bench-value tabular">~18 MB/s</span>
-                <div class="bench-bar-track" aria-hidden="true"><div class="bench-bar-fill" style="width: 32.7%;"></div></div>
-              </li>
-
-              <li class="bench-row">
-                <div>
-                  <strong>KDE Connect / Soduto</strong>
-                  <span class="bench-sub">Published local Wi-Fi (TCP/TLS)</span>
-                </div>
-                <span class="bench-value tabular">~15 MB/s</span>
-                <div class="bench-bar-track" aria-hidden="true"><div class="bench-bar-fill" style="width: 27.3%;"></div></div>
-              </li>
             </ul>
           </div>
 
@@ -700,7 +552,7 @@
             <ul class="bench-bars" aria-label="Notification latency under bulk load">
               <li class="bench-row is-brimdrop">
                 <div>
-                  <strong>Brimdrop Multiplexed QUIC</strong>
+                  <strong>Brimdrop QUIC</strong>
                   <span class="bench-sub">Priority +10 control stream vs &minus;10 bulk stream</span>
                 </div>
                 <span class="bench-value tabular">0.95 ms</span>
@@ -709,8 +561,8 @@
 
               <li class="bench-row">
                 <div>
-                  <strong>Single-Stream TCP Baseline</strong>
-                  <span class="bench-sub">Models KDE Connect / LocalSend head-of-line blocking</span>
+                  <strong>Single-stream TCP baseline</strong>
+                  <span class="bench-sub">Head-of-line blocking baseline</span>
                 </div>
                 <span class="bench-value tabular">21.44 ms</span>
                 <div class="bench-bar-track" aria-hidden="true"><div class="bench-bar-fill" style="width: 100%;"></div></div>
@@ -728,27 +580,19 @@
             </div>
 
             <p class="bench-footnote">
-              Brimdrop figures are measured locally on macOS arm64 loopback (QUIC/crypto/SHA-256/disk ceiling;
-              1&nbsp;GiB single-stream baseline was 46.2&nbsp;MB/s before 4-stripe raised it to 55.0&nbsp;MB/s).
-              Competitor rows cite published 5&nbsp;GHz Wi-Fi reviews.
+              Measured with <code>brimdrop-bench</code> on macOS arm64 loopback with TLS 1.3 and SHA-256 verification. Real throughput varies by network and hardware.
             </p>
           </div>
         </div>
 
         <!-- Honest Comparison Matrix Inside Same High-Contrast Band -->
         <div class="compare-divider" id="compare">
-          <div class="section-split">
-            <div>
-              <p class="label">Honest Comparison</p>
-              <h2 id="compare-title">One cohesive tool,<br><em>instead of three partial ones.</em></h2>
-            </div>
-            <p class="section-lead" id="compare-lead">
-              With Intel Unison shut down and Microsoft Phone Link locked to Windows, Mac + Android owners finally get
-              native companion workflows and multi-route QUIC speed in one app.
-            </p>
+          <div class="comparison-heading">
+            <div><p class="label">Compare</p><h2 id="compare-title">See how Brimdrop stacks up.</h2></div>
+            <p class="section-lead" id="compare-lead">Native Mac tools, account requirements, and what works away from home Wi-Fi. <span class="comparison-scroll-note">Scroll the table to see all apps.</span></p>
           </div>
 
-          <div class="comparison-wrap" role="region" aria-labelledby="compare-title" tabindex="0">
+          <div class="comparison-wrap" role="region" aria-labelledby="compare-title" aria-describedby="compare-lead" tabindex="0">
             <table class="comparison-table" id="compare-matrix">
               <caption class="sr-only">Feature comparison of Brimdrop against KDE Connect / Soduto, NearDrop, LocalSend, Blip, AirDroid, and Microsoft Phone Link</caption>
               <thead>
@@ -765,12 +609,12 @@
               </thead>
               <tbody>
                 <tr>
-                  <th scope="row">Native Mac Menu Bar (App Sandbox)</th>
+                  <th scope="row">Mac menu bar and sandbox</th>
                   <td class="col-brimdrop"><span class="mv mv-yes">Yes</span><span class="mv-note">SwiftUI &middot; 4 entitlements</span></td>
                   <td><span class="mv mv-no">No</span><span class="mv-note">Beta Qt / Soduto unmaintained</span></td>
                   <td><span class="mv mv-partial">Partial</span><span class="mv-note">Menu bar DMG, unsandboxed</span></td>
                   <td><span class="mv mv-partial">Partial</span><span class="mv-note">Flutter window app</span></td>
-                  <td><span class="mv mv-yes">Yes</span><span class="mv-note">Native file app</span></td>
+                  <td><span class="mv mv-partial">Partial</span><span class="mv-note">Native file app</span></td>
                   <td><span class="mv mv-no">No</span><span class="mv-note">Electron / Web</span></td>
                   <td><span class="mv mv-no">No</span><span class="mv-note">Windows only</span></td>
                 </tr>
@@ -835,7 +679,7 @@
                   <td><span class="mv mv-no">No</span><span class="mv-note">No resumable engine</span></td>
                 </tr>
                 <tr>
-                  <th scope="row">Zero Monthly Server Tax</th>
+                  <th scope="row">One-time or free option</th>
                   <td class="col-brimdrop"><span class="mv mv-yes">Yes</span><span class="mv-note">Lifetime Mac; free APK</span></td>
                   <td><span class="mv mv-yes">Yes</span><span class="mv-note">Free open source</span></td>
                   <td><span class="mv mv-yes">Yes</span><span class="mv-note">Free open source</span></td>
@@ -859,15 +703,10 @@
     <!-- Interactive Route Priority Inspector -->
     <section class="section" id="route-demo" aria-labelledby="demo-title">
       <div class="container">
-        <div class="section-split">
-          <div>
-            <p class="label">Route Policy</p>
-            <h2 id="demo-title">Test failover &amp;<br><em>per-route permissions.</em></h2>
-          </div>
-          <p class="section-lead">
-            Drag routes (or use &uarr;/&darr;) to reorder priority, toggle scopes per route, and simulate LAN loss.
-            The hero popover updates live.
-          </p>
+        <div class="workbench-heading" data-reveal>
+          <p class="label">Interactive route policy</p>
+          <h2 id="demo-title">What happens when Wi-Fi drops?</h2>
+          <p class="section-lead">Pick a network, reorder the routes, or change their permissions. The menu-bar preview updates with your changes.</p>
         </div>
 
         <div class="demo-toolbar" role="group" aria-label="Network simulation scenarios">
@@ -876,23 +715,24 @@
               Home Wi-Fi
             </button>
             <button type="button" class="scenario-btn" data-scenario="lan-down" aria-pressed="false">
-              LAN Unreachable
+              No LAN
             </button>
             <button type="button" class="scenario-btn" data-scenario="strict-nat" aria-pressed="false">
-              Strict NAT (Relay)
+              Relay only
             </button>
             <button type="button" class="scenario-btn" data-scenario="retry-lan-last" aria-pressed="false">
-              LAN Retry Last
+              Retry LAN last
             </button>
           </div>
           <button type="button" class="btn btn-ghost btn-sm" id="demo-reset-btn">Reset</button>
+          <p class="demo-mobile-route" id="demo-mobile-route" aria-hidden="true">LAN Direct</p>
         </div>
 
         <div class="demo-workbench">
           <div>
             <div class="demo-panel-header">
-              <h3>Prioritized Routes</h3>
-              <p class="demo-hint">Drag :: or press &uarr;/&darr;</p>
+              <h3>Route priority</h3>
+              <p class="demo-hint">Drag or use ↑ ↓</p>
             </div>
             <ol id="route-list" class="route-list" aria-label="Route priority list">
               <li class="route-item">
@@ -928,15 +768,16 @@
 
           <div class="demo-evaluator">
             <div id="demo-active-summary" aria-live="polite">
-              <div class="evaluator-kicker">Selected Active Route</div>
+              <div class="evaluator-kicker">Active connection</div>
               <div class="evaluator-route-title" id="demo-active-name">LAN Direct</div>
+              <div class="evaluator-endpoint" id="demo-active-endpoint" hidden></div>
               <p class="evaluator-reason" id="demo-active-reason">
                 Highest-priority reachable route selected automatically.
               </p>
             </div>
 
             <div>
-              <div class="evaluator-kicker">Effective Dial Sequence</div>
+              <div class="evaluator-kicker">Attempt order</div>
               <ol class="attempt-chips" id="demo-attempt-order" aria-label="Effective dial sequence">
                 <li>1. LAN Direct</li>
                 <li>2. Tailscale HTTPS</li>
@@ -946,167 +787,83 @@
             </div>
 
             <div>
-              <div class="evaluator-kicker">Test Payload Against Scopes</div>
+              <div class="evaluator-kicker">Test an action</div>
               <div class="action-buttons" id="demo-action-buttons">
                 <button type="button" class="btn btn-secondary btn-sm" data-test-action="notifications">
-                  Send Notification
+                  Notification
                 </button>
                 <button type="button" class="btn btn-secondary btn-sm" data-test-action="clipboard">
-                  Sync Clipboard
+                  Clipboard
                 </button>
                 <button type="button" class="btn btn-secondary btn-sm" data-test-action="files">
-                  Transfer 1&nbsp;GB File
+                  Send 1 GB
                 </button>
               </div>
               <div class="decision-output" id="demo-decision-result" role="status" aria-live="polite">
-                Click an action above to evaluate against active route scopes.
+                Pick an action to see if this route allows it.
               </div>
             </div>
 
-            <div>
-              <div class="evaluator-kicker">Policy Trace</div>
+            <details class="trace-details">
+              <summary>Policy trace</summary>
               <ul class="demo-log" id="demo-log">
                 <li>Initialized default priority: LAN &gt; Tailscale HTTPS &gt; iroh Direct QUIC &gt; Self-Hosted Relay.</li>
               </ul>
-            </div>
+            </details>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Privacy & Security -->
-    <section class="section" id="privacy" aria-labelledby="privacy-title">
-      <div class="container">
-        <div class="section-split">
-          <div>
-            <p class="label">Security &amp; Privacy</p>
-            <h2 id="privacy-title">Direct by default.<br><em>Nothing stored in our cloud.</em></h2>
-          </div>
-          <p class="section-lead">
-            Your notifications, clipboard history, and camera roll stay between your paired Mac and Android.
-          </p>
-        </div>
-
-        <div class="hairline-grid-4">
-          <article class="hairline-item">
-            <h3>End-to-End QUIC</h3>
-            <p>
-              Mutually authenticated <code>brimdrop/sync/1</code> sessions with 128-bit sliding-window replay
-              protection and &plusmn;300s clock-skew checks using keys exchanged during QR pairing.
-            </p>
-          </article>
-
-          <article class="hairline-item">
-            <h3>No Cloud Account</h3>
-            <p>
-              Zero login walls, zero remote database holding your messages or photos, and zero analytics or ad SDKs
-              in either app.
-            </p>
-          </article>
-
-          <article class="hairline-item">
-            <h3>No OTP Scraping</h3>
-            <p>
-              Respects Android 13+/15 OS redaction and explicitly drops 2FA OTP notifications plus 1Password,
-              Bitwarden, and Apple Passwords concealed clipboard items.
-            </p>
-          </article>
-
-          <article class="hairline-item">
-            <h3>Blind Relay Fallback</h3>
-            <p>
-              When strict NAT blocks direct UDP, <code>relay.brimdrop.app</code> forwards opaque TLS&nbsp;1.3
-              packets only — zero decryption keys and zero payload logging.
-            </p>
-          </article>
-        </div>
+    <section class="section privacy-section" id="privacy" aria-labelledby="privacy-title">
+      <div class="container privacy-layout">
+        <div><p class="label">Privacy</p><h2 id="privacy-title">Your devices hold the keys.</h2></div>
+        <dl class="privacy-facts">
+          <div><dt>Pair once</dt><dd>A one-time <code>brimdrop://pair</code> QR code exchanges local Ed25519 keys. When direct UDP is unavailable, <code>relay.brimdrop.app</code> forwards encrypted traffic.</dd></div>
+          <div><dt>No OTP scraping</dt><dd>One-time codes and clipboard entries marked sensitive are filtered before they leave your devices.</dd></div>
+        </dl>
       </div>
     </section>
 
-    <!-- Install & Pricing -->
-    <section class="section" id="install" aria-labelledby="pricing-title">
+    <section class="section install-section" id="install" aria-labelledby="pricing-title">
       <div class="container" id="pricing">
-        <div class="section-split">
-          <div>
-            <p class="label">Install &amp; Pricing</p>
-            <h2 id="pricing-title">Mac App Store for macOS.<br><em>Free direct APK for Android.</em></h2>
-          </div>
-          <p class="section-lead">
-            No Play Store wait required for Android, and no recurring cloud tunnel tax. Direct QUIC keeps relay
-            costs flat so pricing stays fair and transparent.
-          </p>
+        <div class="install-heading" data-reveal>
+          <h2 id="pricing-title">Brimdrop for both devices.</h2>
+          <p class="section-lead">Install the two apps, then scan <strong>Pair This Mac</strong> with Brimdrop on Android.</p>
         </div>
-
         <div class="install-grid">
           <article class="install-col install-col-accent">
-            <p class="install-kicker">macOS 14&ndash;27 &middot; com.brimdrop.app</p>
+            <p class="install-kicker">macOS 14–27 · Mac App Store</p>
             <h3>Brimdrop for Mac</h3>
-            <p class="price-line tabular">
-              <strong>7-day free trial</strong> &middot; then $19.99/year or $39.99 once for lifetime
-            </p>
-            <ul class="check-list">
-              <li>Native SwiftUI menu-bar app with every feature unlocked during trial</li>
-              <li>Clean Mac App Store Sandbox (4 minimal entitlements, zero helper daemons)</li>
-              <li>StoreKit 2 purchase &amp; Restore Purchases across your Macs</li>
-              <li>Built-in QR code to download the Android APK + instant cryptographic pairing</li>
-            </ul>
-            <div class="install-cta-wrap">
-              <a class="btn btn-appstore btn-lg" href="#waitlist">
-                <svg width="15" height="18" viewBox="0 0 17 20" fill="currentColor" aria-hidden="true">
-                  <path d="M13.54 10.62c-.02-2.08 1.7-3.09 1.78-3.14-.97-1.42-2.48-1.61-3.01-1.63-1.27-.13-2.5.76-3.15.76-.66 0-1.66-.74-2.74-.72-1.4.02-2.7.82-3.42 2.08-1.47 2.55-.38 6.31 1.04 8.37.7 1.01 1.53 2.14 2.62 2.1 1.06-.04 1.46-.68 2.74-.68 1.28 0 1.64.68 2.75.66 1.14-.02 1.85-1.02 2.54-2.04.81-1.17 1.14-2.31 1.16-2.37-.03-.01-2.29-.88-2.31-3.39zM11.49 4.54c.58-.71.97-1.68.86-2.66-.84.03-1.86.56-2.45 1.26-.53.62-1 1.62-.87 2.57.93.07 1.88-.47 2.46-1.17z"/>
-                </svg>
-                Download on the Mac App Store
-              </a>
+            <p class="price-line">7-day free trial with every feature unlocked.</p>
+            <div class="price-options">
+              <div><strong>$19.99</strong><span>per year</span></div>
+              <div><strong>$39.99</strong><span>one-time lifetime purchase</span></div>
             </div>
+            <p class="install-availability">Mac App Store listing pending.</p>
+            <a class="btn btn-primary" href="#waitlist">Mac release updates <span aria-hidden="true">↓</span></a>
           </article>
-
           <article class="install-col">
-            <p class="install-kicker">Android 8.0&ndash;16 &middot; com.brimdrop.android</p>
+            <p class="install-kicker">Android 8–16 · Signed APK</p>
             <h3>Brimdrop for Android</h3>
-            <p class="price-line">
-              <strong>Free</strong> &middot; Direct signed APK &middot; No Google Play required
-            </p>
+            <p class="price-line">Free direct companion. No Google Play account required.</p>
             <div class="qr-inline">
-              <img
-                src="assets/android-apk-qr.png"
-                width="84"
-                height="84"
-                alt="Scan with Android camera to open https://brimdrop.app/android/"
-              >
-              <p>
-                Scan with your Android camera — or open Brimdrop on Mac &rarr; <strong>Pair Device &rarr; 1. Get Android APK</strong> —
-                for instant APK download and 60-second sideload steps.
-              </p>
+              <img src="assets/android-apk-qr.png" width="80" height="80" loading="lazy" alt="QR code for brimdrop.app/android/">
+              <p>On your Mac, open <strong>Pair Device → Get Android APK</strong> to scan the install link from your phone.</p>
             </div>
-            <ul class="check-list">
-              <li>16&nbsp;KB page-aligned for Android 15/16 &middot; 0 SMS, call-log, or OTP permissions</li>
-              <li>OEM Battery Survival guide for Samsung, Pixel, Xiaomi, and OnePlus</li>
-              <li>Full notification reply, clipboard shield, recent photos, and 4-stripe QUIC</li>
-            </ul>
-            <div class="install-cta-wrap">
-              <a class="btn btn-brand btn-lg" href="android/">Download Android APK &amp; Guide &rarr;</a>
-            </div>
+            <a class="btn btn-secondary" href="android/">Android APK and install guide <span aria-hidden="true">↗</span></a>
           </article>
         </div>
       </div>
     </section>
 
     <!-- Audited FAQs (1:1 parity with FAQPage JSON-LD) -->
-    <section class="section" id="faq" aria-labelledby="faq-title">
+    <section class="section faq-section" id="faq" aria-labelledby="faq-title">
       <div class="container">
-        <div class="section-split">
-          <div>
-            <p class="label">Frequently Asked</p>
-            <h2 id="faq-title">Straight answers.<br><em>Audited against code.</em></h2>
-          </div>
-          <p class="section-lead">
-            Every technical claim below is verified directly against our Rust core, macOS App Sandbox entitlements,
-            and Android manifest.
-          </p>
-        </div>
+        <div class="faq-heading"><h2 id="faq-title">Questions, answered.</h2><a class="text-link" href="android/">Android install guide ↗</a></div>
 
         <div class="faq-list">
-          <details class="faq-item" open>
+          <details class="faq-item">
             <summary>How is Brimdrop different from LocalSend, NearDrop, Blip, and KDE Connect?</summary>
             <div class="faq-body">
               <p>
@@ -1230,20 +987,13 @@
     <section class="section" id="waitlist" aria-labelledby="waitlist-title">
       <div class="container waitlist-grid">
         <div class="waitlist-intro">
-          <p class="label">Early Access</p>
-          <h2 id="waitlist-title">Join the Mac + Android beta.</h2>
-          <p>
-            Get notified the moment Brimdrop launches on the Mac App Store, plus early TestFlight and signed Android
-            APK builds tuned for Pixel, Samsung, Xiaomi, and OnePlus.
-          </p>
-          <p class="waitlist-privacy-note">
-            Privacy promise: we only store your email, device pair, and selected workflows for beta invitations.
-            Zero trackers, zero resale, one-click removal anytime.
-          </p>
+          <h2 id="waitlist-title">Brimdrop release updates.</h2>
+          <p>Share the devices you use and the workflows you’d like to try.</p>
+          <p class="waitlist-privacy-note" id="waitlist-availability">Sign-ups are currently saved on this device only.</p>
         </div>
 
         <div class="waitlist-form-wrap">
-          <form id="waitlist-form" novalidate aria-describedby="waitlist-form-note">
+          <form id="waitlist-form" novalidate aria-describedby="waitlist-form-note waitlist-availability">
             <p id="waitlist-form-note" class="sr-only">
               All marked fields are required. Select at least one primary use case.
             </p>
@@ -1264,7 +1014,7 @@
 
             <div class="form-row-2">
               <div class="form-field">
-                <label for="waitlist-oem">Android OEM <span class="req" aria-hidden="true">*</span></label>
+                <label for="waitlist-oem">Android brand <span class="req" aria-hidden="true">*</span></label>
                 <select id="waitlist-oem" name="androidOem" required aria-describedby="waitlist-oem-error">
                   <option value="">Select OEM</option>
                   <option value="pixel">Pixel</option>
@@ -1289,7 +1039,7 @@
             </div>
 
             <fieldset class="form-fieldset" id="waitlist-usecases-fieldset" aria-describedby="waitlist-usecases-error">
-              <legend>Primary use cases <span class="req" aria-hidden="true">*</span></legend>
+              <legend>What would you use Brimdrop for? <span class="req" aria-hidden="true">*</span></legend>
               <div class="checkbox-grid">
                 <label class="checkbox-card">
                   <input type="checkbox" name="useCases" value="notifications">
@@ -1335,14 +1085,14 @@
             </div>
 
             <button id="waitlist-submit" class="btn btn-primary btn-lg btn-block" type="submit">
-              Join Early Access Waitlist
+              Save interest
             </button>
 
             <div id="waitlist-status" class="form-status" role="status" aria-live="polite"></div>
           </form>
 
           <details class="smoke-details" id="smoke-test-panel">
-            <summary>Local queue tools (offline smoke testing)</summary>
+            <summary>Local signup records</summary>
             <div class="smoke-panel">
               <div class="smoke-panel-head">
                 <div>
@@ -1380,7 +1130,6 @@
         <a href="llms.txt">llms.txt</a>
         <a href="https://github.com/yashashwi-s/brimdrop" rel="noopener">GitHub</a>
       </nav>
-      <span>Zero CDNs &middot; Zero trackers</span>
     </div>
   </footer>
 </body>
