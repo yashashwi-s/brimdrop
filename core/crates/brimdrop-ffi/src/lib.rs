@@ -17,7 +17,7 @@ use brimdrop_core::protocol::{
     MAX_CLIPBOARD_IMAGE_BYTES, MAX_CLIPBOARD_TEXT_BYTES, MAX_REPLY_BYTES, MAX_RING_SECS,
 };
 use brimdrop_core::route::{
-    is_advertisable_lan_ip, RouteEntry, RouteKind, RouteManager, RouteStatus, PROBE_TIMEOUT_MS,
+    is_advertisable_lan_ip, RouteEntry, RouteKind, RouteManager, RouteStatus,
 };
 use brimdrop_core::session::{DeviceRole, DeviceSession, RoutePermissions, ScopeKind, SessionStore};
 use brimdrop_core::transfer::{
@@ -1525,13 +1525,21 @@ impl BrimdropEngine {
             .map(|r| r.endpoint.clone());
 
         let mut last_err = String::from("no dialable routes");
-        let attempt_timeout = Duration::from_millis(PROBE_TIMEOUT_MS);
 
         for route in &candidates {
             if route.kind == RouteKind::TailscaleHttps {
                 // Tailscale HTTPS routes are probed over HTTPS/TCP, not raw QUIC dialing.
                 continue;
             }
+
+            // Use a fast 1.5s timeout on LAN so unreachable Wi-Fi fails over quickly on cellular,
+            // while giving WAN NAT traversal (8s) and encrypted relay (10s) enough headroom over 5G.
+            let attempt_timeout = match route.kind {
+                RouteKind::LanDirect => Duration::from_millis(1_500),
+                RouteKind::IrohDirect => Duration::from_millis(8_000),
+                RouteKind::IrohRelay => Duration::from_millis(10_000),
+                RouteKind::TailscaleHttps => continue,
+            };
 
             let mut addrs = BTreeSet::new();
             match route.kind {
@@ -1544,6 +1552,11 @@ impl BrimdropEngine {
                 RouteKind::IrohDirect => {
                     for &s in &all_lan_socks {
                         addrs.insert(TransportAddr::Ip(s));
+                    }
+                    if let Some(ref relay_str) = known_relay {
+                        if let Ok(rurl) = RelayUrl::from_str(relay_str) {
+                            addrs.insert(TransportAddr::Relay(rurl));
+                        }
                     }
                     let _ = transport.register_peer_hints(
                         peer_id,
@@ -1558,6 +1571,11 @@ impl BrimdropEngine {
                         }
                         let _ =
                             transport.register_peer_hints(peer_id, &[], Some(&route.endpoint));
+                    } else if let Some(ref relay_str) = known_relay {
+                        if let Ok(rurl) = RelayUrl::from_str(relay_str) {
+                            addrs.insert(TransportAddr::Relay(rurl));
+                        }
+                        let _ = transport.register_peer_hints(peer_id, &[], Some(relay_str));
                     }
                 }
                 RouteKind::TailscaleHttps => continue,
@@ -1581,7 +1599,8 @@ impl BrimdropEngine {
                     .map_err(|_| {
                         BrimdropError::Transport(format!(
                             "route {} connect timed out after {}ms",
-                            route.route_id, PROBE_TIMEOUT_MS
+                            route.route_id,
+                            attempt_timeout.as_millis()
                         ))
                     })??;
                 let (mut send, mut recv) = conn
@@ -1831,11 +1850,12 @@ impl BrimdropEngine {
         };
         let node_id = guard.local_node_id.clone();
         let device_name = guard.device_name.clone();
+        let relay_url = guard.transport.as_ref().and_then(|t| t.home_relay_url());
         let offer = guard.pairing.issue_offer(
             &node_id,
             &device_name,
             ttl,
-            None,
+            relay_url,
             effective_lan_addrs,
             tailscale_url,
             RoutePermissions::all(),
@@ -1916,7 +1936,7 @@ impl BrimdropEngine {
                     },
                 )?;
 
-                let handshake_timeout = Duration::from_millis(5_000);
+                let handshake_timeout = Duration::from_millis(10_000);
                 let live_res = self.runtime.block_on(async {
                     let conn =
                         tokio::time::timeout(handshake_timeout, transport.connect_addr(target))

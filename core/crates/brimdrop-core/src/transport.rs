@@ -168,6 +168,12 @@ impl IrohTransport {
             .await
             .map_err(|e| BrimdropError::Transport(format!("failed to bind iroh endpoint: {e}")))?;
 
+        // In production mode with relays enabled, briefly wait for the endpoint to attach to its
+        // nearest home relay so its relay URL is immediately available for QR codes and WAN dials.
+        if !matches!(config.relay_mode, TransportRelayMode::Disabled) {
+            let _ = tokio::time::timeout(Duration::from_secs(3), endpoint.online()).await;
+        }
+
         Ok(Self {
             endpoint,
             memory_lookup,
@@ -184,6 +190,20 @@ impl IrohTransport {
 
     pub fn endpoint_addr(&self) -> EndpointAddr {
         self.endpoint.addr()
+    }
+
+    /// Returns the endpoint's active home relay URL normalized without trailing dots/slashes
+    /// so it parses cleanly in both Rust `RelayUrl` and Android/Java `URI`.
+    pub fn home_relay_url(&self) -> Option<String> {
+        let raw = self.endpoint.addr().relay_urls().next()?.to_string();
+        let trimmed = raw.trim().trim_end_matches('/');
+        if let Ok(mut parsed) = url::Url::parse(trimmed) {
+            if let Some(host) = parsed.host_str().map(|h| h.trim_end_matches('.').to_string()) {
+                let _ = parsed.set_host(Some(&host));
+            }
+            return Some(parsed.to_string().trim_end_matches('/').to_string());
+        }
+        Some(trimmed.to_string())
     }
 
     pub fn bound_sockets(&self) -> Vec<SocketAddr> {
