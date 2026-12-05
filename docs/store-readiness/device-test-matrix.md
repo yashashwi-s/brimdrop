@@ -1,4 +1,4 @@
-# Wayspan — Real-Device & Multi-Network QA Test Matrix
+# Brimdrop — Real-Device & Multi-Network QA Test Matrix
 
 Release sign-off QA matrix covering Android OEMs × macOS versions, the 4-network NAT holepunching spike, and high-risk real-world edge cases. Automated telemetry capture uses [oem-overnight-harness.sh](../../scripts/oem-overnight-harness.sh).
 
@@ -10,8 +10,8 @@ Every release candidate (`v1.0.0-rc*`) must satisfy **all** hard gates below bef
 
 | Gate ID | Metric / Test | Pass Threshold | Measurement Tool / Method |
 | --- | --- | --- | --- |
-| **G1** | Direct P2P success across 4-network NAT matrix | **Direct (no relay data path) in >= 3 / 4 networks** | Active route badge + `wayspan-core` telemetry (`LanDirect` or `IrohDirect` or `TailscaleHttps`) |
-| **G2** | LAN direct throughput (same Wi-Fi 5/6) | **> 40 MB/s** sustained (128 MiB+ stream) | `wayspan-bench` & real-device 1 GiB transfer log |
+| **G1** | Direct P2P success across 4-network NAT matrix | **Direct (no relay data path) in >= 3 / 4 networks** | Active route badge + `brimdrop-core` telemetry (`LanDirect` or `IrohDirect` or `TailscaleHttps`) |
+| **G2** | LAN direct throughput (same Wi-Fi 5/6) | **> 40 MB/s** sustained (128 MiB+ stream) | `brimdrop-bench` & real-device 1 GiB transfer log |
 | **G3** | Reconnect latency (Doze wake / Wi-Fi toggle / Mac sleep-wake) | **< 3,000 ms (< 3s)** on every cycle | `./scripts/oem-overnight-harness.sh --mode reconnect` |
 | **G4** | 200-photo batch transfer (~250–400 MiB total) | **> 20 MB/s** AND **0 corrupt files** (200/200 SHA-256 match) | Batch transfer manifest summary + `shasum -a 256` audit |
 | **G5** | 1 GiB resumable file transfer under forced disconnect | Resumes from missing chunks only; **exact SHA-256 match** | `./scripts/oem-overnight-harness.sh --mode file-1gb` + mid-stream Wi-Fi toggle |
@@ -38,13 +38,13 @@ Every release candidate (`v1.0.0-rc*`) must satisfy **all** hard gates below bef
 
 ### 2.3 Per-OEM Background Survival Checklist (In-App Guided Setup)
 
-Verify that Wayspan's in-app OEM Battery Helper guides the user accurately and survives 8+ hours idle:
+Verify that Brimdrop's in-app OEM Battery Helper guides the user accurately and survives 8+ hours idle:
 
 | OEM | Required User Setting for 8h Survival | How to Verify via ADB |
 | --- | --- | --- |
-| **Pixel** | Battery usage -> **Unrestricted** (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` / system battery settings) | `adb shell dumpsys deviceidle whitelist \| grep com.wayspan.android` |
-| **Samsung (One UI)** | Settings -> Battery -> Background usage limits -> add Wayspan to **Never auto sleeping apps**; App info -> Battery -> **Unrestricted** | `adb shell am get-standby-bucket com.wayspan.android` (expect `5` EXEMPTED or `10` ACTIVE) |
-| **Xiaomi (HyperOS / MIUI)** | App info -> **Autostart = ON**; Battery saver -> **No restrictions**; Recents -> **Lock Wayspan card** | Verify `isForeground=true` and stable PID across 8h overnight CSV |
+| **Pixel** | Battery usage -> **Unrestricted** (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` / system battery settings) | `adb shell dumpsys deviceidle whitelist \| grep com.brimdrop.android` |
+| **Samsung (One UI)** | Settings -> Battery -> Background usage limits -> add Brimdrop to **Never auto sleeping apps**; App info -> Battery -> **Unrestricted** | `adb shell am get-standby-bucket com.brimdrop.android` (expect `5` EXEMPTED or `10` ACTIVE) |
+| **Xiaomi (HyperOS / MIUI)** | App info -> **Autostart = ON**; Battery saver -> **No restrictions**; Recents -> **Lock Brimdrop card** | Verify `isForeground=true` and stable PID across 8h overnight CSV |
 | **OnePlus / Realme (OxygenOS / ColorOS)** | App info -> Battery usage -> **Allow foreground activity = ON**, **Allow background activity = ON**, **Allow auto-launch = ON** | Verify `isForeground=true`, `oom_adj <= 200`, zero silent kills over 8h |
 
 ---
@@ -74,12 +74,12 @@ Execute all 4 real-world network scenarios with a physical Android phone and phy
 | --- | --- | --- | --- | --- |
 | **E1** | **VPN Active** (WireGuard / Tailscale / commercial VPN) | 1. Enable commercial VPN on Android, Mac, or both.<br>2. Also test with Tailscale active + `Tailscale HTTPS` route configured.<br>3. Send notification, clipboard, and 50 MiB file. | - With Tailscale: `Tailscale HTTPS` route connects over verified HTTPS (never cleartext), respects user priority & per-route scopes.<br>- With commercial VPN: `LAN Direct` skipped cleanly if unreachable; `iroh Direct` or `iroh Relay` succeeds in `< 3s`; zero crash or socket bind loop. | `[ ]` |
 | **E2** | **Wi-Fi AP / Client Isolation** (Cafe / Hotel / Guest SSID) | 1. Connect both Mac and Android to a router/hotspot with AP Isolation enabled (same subnet, peer-to-peer packets silently dropped).<br>2. Trigger sync and inspect route state machine. | - Learned `LAN Direct` probe times out (`2500ms` max) and transitions to **`Skipped (retry last)`**.<br>- Connection succeeds immediately via `Tailscale HTTPS` / `iroh Direct` / `iroh Relay`.<br>- `LAN Direct` is NOT re-probed aggressively (exponential backoff `60s -> 120s -> ... -> 30m` until `notify_network_changed()`). | `[ ]` |
-| **E3** | **Android App Force-Killed / Swiped from Recents** | 1. Swipe Wayspan away from Android Recents (and separately test `adb shell am force-stop com.wayspan.android`).<br>2. Observe OEM behavior and relaunch. | - Swipe from Recents: `connectedDevice` foreground service (`START_STICKY`) remains alive on Pixel/Samsung/OnePlus (and locked Xiaomi) with persistent notification.<br>- Hard `am force-stop`: OS terminates process cleanly; upon manual relaunch, `SessionStore` reloads paired device automatically (no re-pairing needed) and reconnects in `< 3s`. | `[ ]` |
+| **E3** | **Android App Force-Killed / Swiped from Recents** | 1. Swipe Brimdrop away from Android Recents (and separately test `adb shell am force-stop com.brimdrop.android`).<br>2. Observe OEM behavior and relaunch. | - Swipe from Recents: `connectedDevice` foreground service (`START_STICKY`) remains alive on Pixel/Samsung/OnePlus (and locked Xiaomi) with persistent notification.<br>- Hard `am force-stop`: OS terminates process cleanly; upon manual relaunch, `SessionStore` reloads paired device automatically (no re-pairing needed) and reconnects in `< 3s`. | `[ ]` |
 | **E4** | **Mac Sleep / Lid Close -> Wake** | 1. Keep Android connected on `LAN Direct` or `iroh Direct`.<br>2. Close MacBook lid for 5 minutes (`pmset sleepnow`).<br>3. Open lid, unlock Mac, immediately send a notification from Android. | - `NSWorkspace.didWakeNotification` calls `notify_system_wake()`.<br>- Engine races fresh connection if probe unanswered after `150ms`.<br>- Reconnect completes in **< 3,000 ms** with zero manual intervention and zero duplicate/replayed notification frames. | `[ ]` |
 | **E5** | **1 GiB Resumable File Transfer + Interrupt** | 1. Generate deterministic 1 GiB payload via `./scripts/oem-overnight-harness.sh --mode file-1gb`.<br>2. Start transfer from Android -> Mac (and Mac -> Android).<br>3. At ~40% progress, toggle Wi-Fi OFF for 10 seconds, then ON.<br>4. Also inject a corrupted chunk in unit/integration test. | - Transfer pauses cleanly without deleting partial file.<br>- On reconnect, `TransferCheckpoint` bitmap resumes **only missing chunks** (no restart from 0%).<br>- Corrupted chunk fails per-chunk SHA-256 and is re-requested automatically.<br>- Final file matches full-file SHA-256 bit-for-bit (`0` byte delta). | `[ ]` |
 | **E6** | **Overnight OEM Battery & Doze Survival (8+ Hours)** | 1. Charge phone to ~90–100%, unplug USB (use `adb tcpip 5555` wireless ADB so USB charging does NOT mask Doze!).<br>2. Run `./scripts/oem-overnight-harness.sh --mode overnight --interval 300 --duration 28800`.<br>3. Leave screen off overnight; send test notification + clipboard at hour 8. | - `overnight_metrics.csv` records `>= 96` samples across 8 hours.<br>- `fg_drops == 0` (`isForeground=true` throughout Deep Doze `IDLE`).<br>- `pid_changes == 0` (no silent OEM kill/restarts).<br>- Battery drain `<= 5%` overnight on idle phone.<br>- Morning notification arrives on Mac in `< 3s`. | `[ ]` |
 | **E7** | **Per-Route Permission Enforcement** | 1. Set `iroh Relay` scopes to `Notifications=ON, Clipboard=OFF, Files=OFF` while `LAN Direct` has all `ON`.<br>2. Switch phone off Wi-Fi to cellular (forcing relay fallback).<br>3. Trigger notification, clipboard copy, and file send. | - Notification delivers over relay.<br>- Clipboard sync and file send are **blocked locally before transmit** with clear status indicator.<br>- Returning to Wi-Fi upgrades route back to `LAN Direct` and restores all scopes automatically. | `[ ]` |
-| **E8** | **Security & Replay Rejection** | 1. Attempt to reuse an already-redeemed `wayspan://pair?...` QR code.<br>2. Attempt to redeem an expired (`> 5m`) QR code.<br>3. Revoke device from Mac and attempt to reconnect from Android. | - Single-use QR reuse rejected immediately.<br>- Expired QR rejected without creating session.<br>- Revoked Android device immediately disconnected and blocked from reconnecting until freshly paired. | `[ ]` |
+| **E8** | **Security & Replay Rejection** | 1. Attempt to reuse an already-redeemed `brimdrop://pair?...` QR code.<br>2. Attempt to redeem an expired (`> 5m`) QR code.<br>3. Revoke device from Mac and attempt to reconnect from Android. | - Single-use QR reuse rejected immediately.<br>- Expired QR rejected without creating session.<br>- Revoked Android device immediately disconnected and blocked from reconnecting until freshly paired. | `[ ]` |
 
 ---
 

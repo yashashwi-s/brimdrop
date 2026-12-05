@@ -1,7 +1,7 @@
-# Wayspan — Competitive Architecture, Feature & Benchmark Audit (macOS + Windows)
+# Brimdrop — Competitive Architecture, Feature & Benchmark Audit (macOS + Windows)
 
 **Audit Date:** 2026-12-05  
-**Scope:** Primary-source comparison of **Wayspan** against leading **macOS ↔ Android**, **Windows ↔ Android**, and **cross-platform** companion/transfer utilities.
+**Scope:** Primary-source comparison of **Brimdrop** against leading **macOS ↔ Android**, **Windows ↔ Android**, and **cross-platform** companion/transfer utilities.
 
 ---
 
@@ -17,7 +17,7 @@ On **macOS**, Android users have to stitch together 3–4 flawed tools:
 - **AirDroid / Pushbullet / Join:** Cloud-account gated, heavy cloud-proxy architecture, restrictive free quotas (e.g. AirDroid Personal 200 MB/month remote cap, ~$3.99/mo subscription), and dated WebView/browser UX.
 - **OpenMTP / MacDroid:** USB cable only — zero wireless workflow, zero notifications/clipboard.
 
-**Wayspan's Winning Position:** Combine **Microsoft Phone Link's best everyday companion UX** (inline reply & dismiss sync, live phone battery pill, instant recent photos strip, Find My Phone ring, 1-click Open URL, media remote, universal clipboard) + **Blip/Quick Share's zero-friction speed** (trusted auto-accept drag-and-drop, parallel multiplexed `iroh` QUIC streams with SHA-256 resume) + **zero cloud accounts & ~$2–$6/month fixed relay cost** + **clean Mac App Store App Sandbox compliance**.
+**Brimdrop's Winning Position:** Combine **Microsoft Phone Link's best everyday companion UX** (inline reply & dismiss sync, live phone battery pill, instant recent photos strip, Find My Phone ring, 1-click Open URL, media remote, universal clipboard) + **Blip/Quick Share's zero-friction speed** (trusted auto-accept drag-and-drop, parallel multiplexed `iroh` QUIC streams with SHA-256 resume) + **zero cloud accounts & ~$2–$6/month fixed relay cost** + **clean Mac App Store App Sandbox compliance**.
 
 ---
 
@@ -25,7 +25,7 @@ On **macOS**, Android users have to stitch together 3–4 flawed tools:
 
 | Product | Platforms | Transport & Protocol | Off-LAN / NAT Traversal | Account Required? | Mac App Store Sandbox Clean? | Server Cost Model | Key Architectural Weakness |
 |---|---|---|---|---|---|---|---|
-| **Wayspan** | **macOS 14+ (SwiftUI) + Android 8+ (Kotlin) + Rust core** | **`iroh v1.6.0` QUIC (`wayspan/sync/1`) + LAN Direct + optional Tailscale HTTPS + self-hosted `iroh-relay`** | **Yes (direct QUIC hole-punching + blind encrypted relay fallback)** | **No (local Ed25519 keys + QR pairing)** | **Yes (4 minimal entitlements, 0 private APIs, 0 helpers)** | **~$2–$6/mo flat VPS/Fly.io for thousands of users** | Requires user onboarding for strict Android OEM battery policies (mitigated via in-app OEM wizard) |
+| **Brimdrop** | **macOS 14+ (SwiftUI) + Android 8+ (Kotlin) + Rust core** | **`iroh v1.6.0` QUIC (`brimdrop/sync/1`) + LAN Direct + optional Tailscale HTTPS + self-hosted `iroh-relay`** | **Yes (direct QUIC hole-punching + blind encrypted relay fallback)** | **No (local Ed25519 keys + QR pairing)** | **Yes (4 minimal entitlements, 0 private APIs, 0 helpers)** | **~$2–$6/mo flat VPS/Fly.io for thousands of users** | Requires user onboarding for strict Android OEM battery policies (mitigated via in-app OEM wizard) |
 | **Microsoft Phone Link** | Windows 10/11 ↔ Android | Wi-Fi + Bluetooth + Microsoft Cloud / Link to Windows OEM hooks | Yes (Microsoft cloud relay) | Yes (Microsoft account) | N/A (Windows-only) | First-party Microsoft cloud | Windows-only; deepest features (screen/apps) locked to Samsung/Honor/OnePlus/Xiaomi OEM partnerships |
 | **Google Quick Share (Windows)** | Windows 10/11 ↔ Android | BLE discovery + Wi-Fi Direct / LAN sockets | No (local proximity only) | Optional Google account (needed for "Your devices" auto-accept) | N/A (Windows-only) | Zero | Windows-only; file transfer only (no notifications, clipboard, or phone telemetry) |
 | **Intel Unison** | *Discontinued (2025–Jan 2026)* | BLE + Wi-Fi + Screenovate stack | Partial | Pairing / Intel Evo PC gate | Discontinued | Shut down | Officially terminated; zero macOS support |
@@ -43,7 +43,7 @@ On **macOS**, Android users have to stitch together 3–4 flawed tools:
 
 ## 3. Feature Comparison Matrix (Mac + Windows Combined)
 
-| Feature | Wayspan | Phone Link (Win) | Quick Share (Win) | Blip | LocalSend | KDE Connect | NearDrop | AirDroid |
+| Feature | Brimdrop | Phone Link (Win) | Quick Share (Win) | Blip | LocalSend | KDE Connect | NearDrop | AirDroid |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | Native macOS Menu-Bar App (App Sandbox) | **Yes** | No | No | Yes | Flutter | Beta/Qt | Menu bar | Electron/Web |
 | Works Off-LAN Without Cloud Account | **Yes (`iroh` QUIC)** | Cloud acct | No | Email acct | No | No | No | Cloud acct |
@@ -64,7 +64,7 @@ On **macOS**, Android users have to stitch together 3–4 flawed tools:
 
 ---
 
-## 4. Published Speed & Architectural Benchmarks vs. Wayspan Targets
+## 4. Published Speed & Architectural Benchmarks vs. Brimdrop Targets
 
 Published real-world transfer rates reported across primary reviews/docs:
 - **KDE Connect:** ~10–20 MB/s on local Wi-Fi; known socket stalls and session drops when transferring hundreds of photos or multi-GB files over single-socket TLS/TCP.
@@ -72,17 +72,17 @@ Published real-world transfer rates reported across primary reviews/docs:
 - **Blip:** ~30–50+ MB/s on local Wi-Fi via native direct sockets with automatic encrypted internet relay fallback; currently the speed benchmark on macOS ↔ Android for pure file transfer, but lacks all companion features.
 - **Google Quick Share (Windows):** Saturates local Wi-Fi Direct / 5 GHz LAN (~30–60+ MB/s depending on Wi-Fi hardware), but Windows-only and proximity-only.
 
-### Why Wayspan's `iroh` QUIC Architecture Wins Technically
-1. **Zero Head-of-Line (HoL) Blocking:** In TCP-based tools (KDE Connect, LocalSend HTTP/1.1), an active 1 GB file transfer saturates the TCP stream and stalls urgent small control frames (notifications, inline replies, clipboard updates). Wayspan uses independent **QUIC bidirectional streams** (`wayspan/sync/1`): control messages run on dedicated low-latency streams while bulk file chunks stripe across parallel data streams. See measured head-to-head QUIC vs. TCP HoL numbers in [docs/benchmarks.md](benchmarks.md).
+### Why Brimdrop's `iroh` QUIC Architecture Wins Technically
+1. **Zero Head-of-Line (HoL) Blocking:** In TCP-based tools (KDE Connect, LocalSend HTTP/1.1), an active 1 GB file transfer saturates the TCP stream and stalls urgent small control frames (notifications, inline replies, clipboard updates). Brimdrop uses independent **QUIC bidirectional streams** (`brimdrop/sync/1`): control messages run on dedicated low-latency streams while bulk file chunks stripe across parallel data streams. See measured head-to-head QUIC vs. TCP HoL numbers in [docs/benchmarks.md](benchmarks.md).
 2. **Parallel Striped Chunking + Off-Reactor SHA-256:** Large files stripe across 4–8 concurrent QUIC streams with `spawn_blocking` disk I/O + per-chunk SHA-256 verification and compact checkpoint bitmaps (512 bytes tracks a 1 GiB file at 256 KiB chunks), eliminating both UDP buffer overflows and restart-from-zero failures.
 3. **Skip-Then-Retry-Last Route Engine:** Borrowed from T3 Code's verified route policy ([docs/t3-audit.md](t3-audit.md)): unreachable LAN routes don't hang coffee-shop sessions for 30 seconds — they are marked `Skipped`, fast-fail to `TailscaleHttps` / `IrohDirect` / `IrohRelay`, and are retried last only if nothing else connects.
 4. **Zero Cloud Lock-In & Zero Per-User Tunnel Tax:** Replacing Cloudflare Tunnels + Clerk with `iroh` hole-punching + a tiny self-hosted `iroh-relay v1.6.0` drops marginal relay cost from ~$4.50/user/month to ~$2–$6/month **total** for thousands of users, enabling fair indie pricing (free Android app + Mac 7-day trial / $19.99/yr or $39.99 lifetime).
 
 ---
 
-## 5. Genuine Windows & Mac Features Harvested and Deployed into Wayspan
+## 5. Genuine Windows & Mac Features Harvested and Deployed into Brimdrop
 
-Every feature below was audited from top Windows/Mac rivals and implemented end-to-end across `wayspan-core`, `wayspan-ffi`, `macos/Wayspan`, and `android/`:
+Every feature below was audited from top Windows/Mac rivals and implemented end-to-end across `brimdrop-core`, `brimdrop-ffi`, `macos/Brimdrop`, and `android/`:
 
 1. **Inline Notification Reply & Bi-Directional Dismiss Sync** *(from Microsoft Phone Link & Samsung Flow)* — Reply straight from the Mac menu bar via Android's native `RemoteInput` action; dismissing on Mac cancels the notification on Android, while strictly preserving `OtpFilter` (no OTP/SMS scraping).
 2. **Glanceable Phone Battery, Charging & Network Telemetry** *(from Microsoft Phone Link & KDE Connect)* — Live phone battery %, charging bolt, network badge, and free storage right in the Mac menu-bar header.
@@ -90,6 +90,6 @@ Every feature below was audited from top Windows/Mac rivals and implemented end-
 4. **Find My Phone (Alarm-Override Ring)** *(from KDE Connect)* — 1-click loud alarm-stream ring on Android with instant Stop action.
 5. **1-Click Open URL Handoff** *(improved over Phone Link's Edge lock-in)* — Opens directly in your default browser with strict `https://`/`http://` scheme validation (blocks `javascript:`, `file:`, `data:`, `intent:`).
 6. **Media Playback Remote** *(from KDE Connect & Phone Link)* — Play/Pause, Next, Previous, and Volume controls from the Mac menu bar.
-7. **Drag-and-Drop Trusted Auto-Accept Dropzone + Live MB/s & ETA** *(from Blip & Google Quick Share)* — Drop files directly onto Wayspan without constant manual confirmation taps on your own paired devices.
+7. **Drag-and-Drop Trusted Auto-Accept Dropzone + Live MB/s & ETA** *(from Blip & Google Quick Share)* — Drop files directly onto Brimdrop without constant manual confirmation taps on your own paired devices.
 8. **Universal Clipboard with Image Support & 10-Item History** *(improved over Phone Link OEM-only clipboard)* — Text + image clipboard sync with SHA-256 echo-loop prevention and quick history access.
 9. **Opt-In Zero-PII Beta Diagnostics Export** *(built for strict OEM 14-day Play Closed Testing)* — Exports route states, reconnect latency percentiles, and service health with zero notification text, clipboard text, or file names.

@@ -1,12 +1,12 @@
-# Hardened Caddy v2 TLS reverse proxy for Wayspan iroh-relay
+# Hardened Caddy v2 TLS reverse proxy for Brimdrop iroh-relay
 # Automatic Let's Encrypt ACME TLS + zero HTTP access logging.
 
 {
-	email {$ACME_EMAIL:ops@wayspan.app}
+	email {$ACME_EMAIL:ops@brimdrop.app}
 	admin off
 }
 
-{$RELAY_DOMAIN:relay.wayspan.app} {
+{$RELAY_DOMAIN:relay.brimdrop.app} {
 	# Zero IP / path access logging for user privacy.
 	log {
 		output discard

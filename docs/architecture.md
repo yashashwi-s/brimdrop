@@ -1,15 +1,15 @@
-# Wayspan Engineering Architecture Blueprint
+# Brimdrop Engineering Architecture Blueprint
 
 ## 1. System Overview
 
-**Wayspan** is a privacy-first, native macOS menu-bar companion for Android. It delivers real-time notification mirroring, clipboard sync, and hash-verified resumable file/photo transfers over direct peer-to-peer QUIC with zero cloud user accounts and zero developer-hosted user data.
+**Brimdrop** is a privacy-first, native macOS menu-bar companion for Android. It delivers real-time notification mirroring, clipboard sync, and hash-verified resumable file/photo transfers over direct peer-to-peer QUIC with zero cloud user accounts and zero developer-hosted user data.
 
 ### Design Principles
 
-1. **Native shells, single Rust brain:** macOS uses SwiftUI (`AppKit`/`MenuBarExtra`, StoreKit 2, App Sandbox); Android uses Kotlin + Jetpack Compose (`NotificationListenerService`, `ForegroundService`). All cryptography, pairing, session enforcement, route policy, chunked transfer logic, and QUIC networking live in one shared Rust crate (`wayspan-core`) exposed via UniFFI (`wayspan-ffi`).
+1. **Native shells, single Rust brain:** macOS uses SwiftUI (`AppKit`/`MenuBarExtra`, StoreKit 2, App Sandbox); Android uses Kotlin + Jetpack Compose (`NotificationListenerService`, `ForegroundService`). All cryptography, pairing, session enforcement, route policy, chunked transfer logic, and QUIC networking live in one shared Rust crate (`brimdrop-core`) exposed via UniFFI (`brimdrop-ffi`).
 2. **Zero external helper binaries:** No `cloudflared`, no Electron, no Node runtime, and no third-party auth SaaS (Clerk). `iroh` compiles statically into the macOS `.app` and Android `.apk`/`.aab`, ensuring clean Mac App Store App Sandbox compliance.
 3. **End-to-end encrypted on every route:** Peer identity is anchored to `iroh` Ed25519 `NodeId`/`EndpointId` keys verified by TLS 1.3 inside QUIC. Even when traffic falls back to the self-hosted `iroh-relay`, the relay sees only opaque encrypted QUIC packets and public `NodeId` routing headers.
-4. **Explicit privacy boundaries:** Wayspan **explicitly drops Android OTP / sensitive 2FA notifications** (Section 10) and enforces explicit per-route capability scopes (`notifications`, `clipboard`, `files`).
+4. **Explicit privacy boundaries:** Brimdrop **explicitly drops Android OTP / sensitive 2FA notifications** (Section 10) and enforces explicit per-route capability scopes (`notifications`, `clipboard`, `files`).
 
 ```mermaid
 flowchart LR
@@ -17,18 +17,18 @@ flowchart LR
         A_UI["Compose UI + Route List + QR Scanner"]
         A_OS["NotificationListenerService + Clipboard + SAF"]
         A_FGS["ForegroundService (connectedDevice / dataSync)"]
-        A_FFI["UniFFI Kotlin Bindings (libwayspan_ffi.so)"]
+        A_FFI["UniFFI Kotlin Bindings (libbrimdrop_ffi.so)"]
     end
 
     subgraph RustCore["Shared Rust Core (core/)"]
-        CORE["wayspan-core: pairing, session, route, transfer, protocol, transport"]
-        IROH["iroh::Endpoint (ALPN: wayspan/sync/1)"]
+        CORE["brimdrop-core: pairing, session, route, transfer, protocol, transport"]
+        IROH["iroh::Endpoint (ALPN: brimdrop/sync/1)"]
     end
 
     subgraph macOS["macOS Menu-Bar App (SwiftUI / App Sandbox)"]
         M_UI["MenuBarExtra + Route Priority UI + QR Pairing + Demo Mode"]
         M_OS["UNUserNotificationCenter + NSPasteboard + StoreKit 2"]
-        M_FFI["UniFFI Swift Bindings (libwayspan_ffi.a)"]
+        M_FFI["UniFFI Swift Bindings (libbrimdrop_ffi.a)"]
     end
 
     subgraph Paths["Transport Paths (E2E Encrypted)"]
@@ -62,30 +62,30 @@ The Cargo workspace under `core/Cargo.toml` contains four focused crates:
 
 | Crate Path | Artifact / Crate Type | Responsibility |
 | :--- | :--- | :--- |
-| `core/crates/wayspan-core` | `rlib` | Pure Rust domain engine: `pairing.rs`, `session.rs`, `route.rs`, `transfer.rs`, `protocol.rs`, `transport.rs`. Zero UI or FFI types. |
-| `core/crates/wayspan-ffi` | `staticlib`, `cdylib`, `rlib` | UniFFI proc-macro façade (`uniffi::setup_scaffolding!()`), Tokio runtime owner, flat `Record`/`Enum` types, `Arc`-backed `WayspanEngine`. |
+| `core/crates/brimdrop-core` | `rlib` | Pure Rust domain engine: `pairing.rs`, `session.rs`, `route.rs`, `transfer.rs`, `protocol.rs`, `transport.rs`. Zero UI or FFI types. |
+| `core/crates/brimdrop-ffi` | `staticlib`, `cdylib`, `rlib` | UniFFI proc-macro façade (`uniffi::setup_scaffolding!()`), Tokio runtime owner, flat `Record`/`Enum` types, `Arc`-backed `BrimdropEngine`. |
 | `core/crates/uniffi-bindgen` | binary | Version-locked CLI invoking `uniffi::uniffi_bindgen_main()` so Swift and Kotlin bindings always match the exact compiled `uniffi` crate version. |
-| `core/crates/wayspan-bench` | binary | Real local `iroh::Endpoint` benchmark suite measuring LAN QUIC throughput, 200-photo batch throughput & integrity, disconnect/reconnect latency, and interrupted/corrupted chunk resume. |
+| `core/crates/brimdrop-bench` | binary | Real local `iroh::Endpoint` benchmark suite measuring LAN QUIC throughput, 200-photo batch throughput & integrity, disconnect/reconnect latency, and interrupted/corrupted chunk resume. |
 
 ### Cross-Platform Build Outputs
 
-- **macOS (`core/scripts/build-macos.sh`):** Builds release `libwayspan_ffi.a` for `aarch64-apple-darwin` and runs `uniffi-bindgen generate` to emit Swift sources, C bridging header, and `module.modulemap` into `core/dist/macos/` (copied into `macos/` for Xcode linkage).
-- **Android (`core/scripts/build-android.sh`):** Cross-compiles release `libwayspan_ffi.so` via Android NDK 28 Clang linkers for both `aarch64-linux-android` (`arm64-v8a`) and `x86_64-linux-android` (`x86_64`), passing `-Wl,-z,max-page-size=16384` for Android 15/16 16 KB ELF page-size Google Play compliance, and generates Kotlin bindings into `core/dist/android/`.
+- **macOS (`core/scripts/build-macos.sh`):** Builds release `libbrimdrop_ffi.a` for `aarch64-apple-darwin` and runs `uniffi-bindgen generate` to emit Swift sources, C bridging header, and `module.modulemap` into `core/dist/macos/` (copied into `macos/` for Xcode linkage).
+- **Android (`core/scripts/build-android.sh`):** Cross-compiles release `libbrimdrop_ffi.so` via Android NDK 28 Clang linkers for both `aarch64-linux-android` (`arm64-v8a`) and `x86_64-linux-android` (`x86_64`), passing `-Wl,-z,max-page-size=16384` for Android 15/16 16 KB ELF page-size Google Play compliance, and generates Kotlin bindings into `core/dist/android/`.
 
 ---
 
-## 3. UniFFI Boundary (`wayspan-ffi`)
+## 3. UniFFI Boundary (`brimdrop-ffi`)
 
 To keep Swift 6 strict concurrency and Kotlin 2.x interop friction-free, the FFI surface follows four strict rules:
 
 1. **Flat value types only:** Expose `String`, `u64`, `u32`, `f64`, `bool`, `Option<T>`, `Vec<T>`, flat `#[derive(uniffi::Record)]` structs, and `#[derive(uniffi::Enum)]` enums. Avoid complex generics, trait objects with async lifetimes, or deeply nested callback re-entrancy.
-2. **Rust owns the Tokio runtime:** `WayspanEngine` holds an internal multi-threaded Tokio runtime inside an `Arc` and exposes thread-safe (`Send + Sync`) methods.
+2. **Rust owns the Tokio runtime:** `BrimdropEngine` holds an internal multi-threaded Tokio runtime inside an `Arc` and exposes thread-safe (`Send + Sync`) methods.
 3. **Pull-based event queue:** Core emits structured `CoreEvent` values into a bounded thread-safe ring/channel drained by Swift/Kotlin via `poll_events()` / `drain_events()`. This eliminates deadlock/lifetime hazards from foreign-language callbacks invoked on Tokio worker threads.
 4. **Clear OS boundary:**
    - **Swift / Kotlin own:** UI, camera QR scanning, Keychain / Android Keystore secrets wrapping, `NSPasteboard` / `ClipboardManager`, `UNUserNotificationCenter` / `NotificationListenerService`, `NSOpenPanel` / Android SAF file pickers, `NWPathMonitor` / `ConnectivityManager` callbacks, sleep/wake hooks, StoreKit 2, and Demo Mode.
    - **Rust owns:** `iroh` keypair & endpoint lifecycle, pairing token issuance & atomic redemption, session store & replay protection, route discovery/probing/ordering/failover, wire framing, and chunked SHA-256 resumable transfers.
 
-### Primary `WayspanEngine` FFI Contract
+### Primary `BrimdropEngine` FFI Contract
 
 | Category | Exported Method / Type | Semantics |
 | :--- | :--- | :--- |
@@ -93,7 +93,7 @@ To keep Swift 6 strict concurrency and Kotlin 2.x interop friction-free, the FFI
 | | `start()`, `stop()`, `local_node_id()` | Starts/stops `iroh::Endpoint` and background route/reconnect supervisors. |
 | | `notify_network_changed()`, `notify_system_wake()` | Resets silent-route backoff immediately and triggers the 150 ms fast-resume probe/replacement race. |
 | **Pairing** | `create_pairing_qr(ttl_secs, lan_addrs, tailscale_url) -> PairingOffer` | Generates a 256-bit CSPRNG one-time token (default 300 s TTL) and returns `{ uri, token_id, expires_at_unix }`. Raw token never appears in subsequent list calls. |
-| | `redeem_pairing_uri(uri, device_name) -> PairedDeviceRecord` | Parses `wayspan://pair?...`, verifies peer `NodeId`, dials over best hint, exchanges one-time token for a persistent session, and stores learned routes. |
+| | `redeem_pairing_uri(uri, device_name) -> PairedDeviceRecord` | Parses `brimdrop://pair?...`, verifies peer `NodeId`, dials over best hint, exchanges one-time token for a persistent session, and stores learned routes. |
 | **Devices & Sessions** | `list_devices()`, `revoke_device(device_id)` | Lists paired devices (metadata only) and revokes a device's session + drops live connections immediately. |
 | **Routes & Scopes** | `list_routes(device_id)` | Returns ordered `Vec<RouteRecord>` including kind, endpoint, status (`Active`, `Candidate`, `Skipped`, `Cooldown`, `Refused`), measured RTT/throughput, `learned` flag, and `RoutePermissions`. |
 | | `reorder_routes(device_id, route_ids)` | Validates exact permutation of saved route IDs and persists user priority order. |
@@ -108,11 +108,11 @@ To keep Swift 6 strict concurrency and Kotlin 2.x interop friction-free, the FFI
 
 ---
 
-## 4. Wire Protocol (`wayspan/sync/1`)
+## 4. Wire Protocol (`brimdrop/sync/1`)
 
 ### 4.1 Transport & Multiplexing
 
-- **ALPN:** `b"wayspan/sync/1"` negotiated over `iroh` QUIC (TLS 1.3 with Ed25519 peer public key verification).
+- **ALPN:** `b"brimdrop/sync/1"` negotiated over `iroh` QUIC (TLS 1.3 with Ed25519 peer public key verification).
 - **Stream Separation (Zero Head-of-Line Blocking):**
   - **Control Stream (1 bidirectional QUIC stream per authenticated session):** Carries `PairRequest`/`PairAccept`, `SessionAuth`, `Ping`/`Pong`, `RouteAdvertise`, `NotificationEvent`, `ClipboardEvent`, and `BatchManifest`/`FileOffer`/`FileResume`/`FileAck`.
   - **Bulk Data Streams (dedicated unidirectional or bidirectional QUIC streams per file transfer, max 4 concurrent streams in a batch):** Carry `FileChunk` frames so a 1 GiB file transfer never delays interactive notifications, clipboard updates, or keepalive pings.
@@ -161,12 +161,12 @@ struct WireEnvelope {
 
 ---
 
-## 5. Pairing URI (`wayspan://pair?...`) & Handshake
+## 5. Pairing URI (`brimdrop://pair?...`) & Handshake
 
 ### 5.1 URI Schema
 
 ```text
-wayspan://pair?v=1&node=<iroh_node_id>&token=<base64url_256bit>&exp=<unix_secs>&relay=<url_encoded_relay>&lan=<ip:port,...>&ts=<url_encoded_ts_https>&name=<url_encoded_host_name>
+brimdrop://pair?v=1&node=<iroh_node_id>&token=<base64url_256bit>&exp=<unix_secs>&relay=<url_encoded_relay>&lan=<ip:port,...>&ts=<url_encoded_ts_https>&name=<url_encoded_host_name>
 ```
 
 | Parameter | Required | Description |
@@ -175,7 +175,7 @@ wayspan://pair?v=1&node=<iroh_node_id>&token=<base64url_256bit>&exp=<unix_secs>&
 | `node` | Yes | Host's Ed25519 `iroh::NodeId` (public key). Authenticates the peer at QUIC handshake before any token is sent. |
 | `token` | Yes | 256-bit cryptographically random one-time pairing secret (`OsRng`, base64url unpadded, 43 chars). |
 | `exp` | Yes | Expiration timestamp (Unix seconds). Default TTL = **300 seconds (5 minutes)**. |
-| `relay` | No | Self-hosted `iroh-relay` HTTPS URL (`https://relay.wayspan.app` or user self-hosted URL). |
+| `relay` | No | Self-hosted `iroh-relay` HTTPS URL (`https://relay.brimdrop.app` or user self-hosted URL). |
 | `lan` | No | Comma-separated filtered private LAN `ip:port` hints (zero loopback, zero link-local, zero virtual NICs). |
 | `ts` | No | Optional verified `https://<machine>.ts.net[:port]/` Tailscale HTTPS endpoint. |
 | `name` | No | Display label of the Mac host (presentation only; never trusted for authorization). |
@@ -189,18 +189,18 @@ wayspan://pair?v=1&node=<iroh_node_id>&token=<base64url_256bit>&exp=<unix_secs>&
    - Verify revocation epoch has not advanced concurrently.
    - **Only if every check passes** mark `consumed = true` and issue the device session. A failed scope check or malformed request does not burn a valid token, while a second attempt with an already-consumed token fails immediately with `AlreadyUsed`.
 3. **Zero secret exposure in read models:** `PairingOffer` returns `token` / `uri` once upon creation. Any listing or diagnostic state exposes only `token_id`, `created_at`, `expires_at`, and `status`.
-4. **Store-build deep-link guard:** Production Android/macOS builds never silently auto-redeem an external `wayspan://pair` intent from a web link or third-party app without explicit user confirmation showing the target device name and `NodeId` fingerprint (adopting T3 Code's `ConnectionsNewRouteScreen.tsx` defense).
+4. **Store-build deep-link guard:** Production Android/macOS builds never silently auto-redeem an external `brimdrop://pair` intent from a web link or third-party app without explicit user confirmation showing the target device name and `NodeId` fingerprint (adopting T3 Code's `ConnectionsNewRouteScreen.tsx` defense).
 
 ```mermaid
 sequenceDiagram
-    participant Mac as Mac Host (wayspan-core)
+    participant Mac as Mac Host (brimdrop-core)
     participant QR as QR Display / Scanner
-    participant Android as Android Client (wayspan-core)
+    participant Android as Android Client (brimdrop-core)
 
     Mac->>Mac: Generate 256-bit OsRng token (TTL 300s)
-    Mac->>QR: Render wayspan://pair?v=1&node=...&token=...&lan=...&relay=...
+    Mac->>QR: Render brimdrop://pair?v=1&node=...&token=...&lan=...&relay=...
     QR->>Android: Scan QR (or confirmed manual entry)
-    Android->>Mac: QUIC Dial (ALPN wayspan/sync/1) verifying Ed25519 NodeId
+    Android->>Mac: QUIC Dial (ALPN brimdrop/sync/1) verifying Ed25519 NodeId
     Note over Android,Mac: Mutual TLS 1.3 proves NodeId before token leaves device
     Android->>Mac: PairRequest(token, device_name, requested_scopes)
     Mac->>Mac: Atomic check (valid, unconsumed, unexpired, scope overlap) -> consume
@@ -258,7 +258,7 @@ pub struct RoutePermissions {
 
 ### 7.1 Route Kinds & Learned Endpoint Filtering
 
-Wayspan manages four route types per paired device, ranked by default speed/locality:
+Brimdrop manages four route types per paired device, ranked by default speed/locality:
 
 | Default Rank | `RouteKind` | Transport | Typical Latency / Throughput |
 | :--- | :--- | :--- | :--- |
@@ -361,7 +361,7 @@ struct TransferCheckpoint {
 ### 9.1 `iroh` Direct QUIC & Self-Hosted `iroh-relay`
 
 - **Direct path (`LanDirect` + `IrohDirect`):** `iroh::Endpoint` binds local UDP sockets, learns reflexive addresses via STUN/relay discovery, injects learned LAN addresses from `RouteAdvertise`, and executes simultaneous UDP hole-punching to establish direct peer-to-peer QUIC connections across NATs (targeting direct traversal in `>= 3/4` real-world NAT pairings).
-- **Relay fallback (`IrohRelay`):** When symmetric NATs or strict corporate firewalls block direct UDP, `iroh` seamlessly routes the **same end-to-end encrypted QUIC connection** through Wayspan's self-hosted `iroh-relay` (`relay/`).
+- **Relay fallback (`IrohRelay`):** When symmetric NATs or strict corporate firewalls block direct UDP, `iroh` seamlessly routes the **same end-to-end encrypted QUIC connection** through Brimdrop's self-hosted `iroh-relay` (`relay/`).
   - **Zero plaintext visibility:** The relay never terminates QUIC TLS 1.3 and never holds session keys; it routes frames strictly by public `NodeId`.
   - **Predictable fixed cost:** Runs on a single ~$4–5/mo VPS (or Fly.io micro VM) with Caddy TLS + `iroh-relay`, replacing T3 Connect's Cloudflare Tunnel API + Workers + PlanetScale + Clerk SaaS stack.
 
@@ -372,13 +372,13 @@ struct TransferCheckpoint {
   - Enforces strict `https://` scheme and valid host (rejects `http://`, loopback, or embedded credentials).
   - Probes the endpoint's public health/identity descriptor verifying the expected `NodeId` BEFORE transmitting any session credential (preventing credential leakage to another service on port 443).
   - Integrates as a first-class route inside `RouteManager` (default rank between `LanDirect` and `IrohDirect`, user-reorderable, with full per-route `RoutePermissions`).
-- **Sandbox boundary:** Unlike T3 Code's CLI (`packages/tailscale/src/tailscale.ts`), Wayspan's Mac App Store build does **not** spawn external `tailscale` CLI subprocesses inside the App Sandbox; users configure Tailscale Serve externally if desired and paste/advertise the resulting HTTPS URL.
+- **Sandbox boundary:** Unlike T3 Code's CLI (`packages/tailscale/src/tailscale.ts`), Brimdrop's Mac App Store build does **not** spawn external `tailscale` CLI subprocesses inside the App Sandbox; users configure Tailscale Serve externally if desired and paste/advertise the resulting HTTPS URL.
 
 ---
 
 ## 10. Explicit Policy: Dropping Android OTP Interception
 
-> **Architectural Decision:** Wayspan **explicitly does not intercept, read, forward, or attempt to bypass OS protections on Android one-time password (OTP) / 2FA notifications.**
+> **Architectural Decision:** Brimdrop **explicitly does not intercept, read, forward, or attempt to bypass OS protections on Android one-time password (OTP) / 2FA notifications.**
 
 ### Rationale
 
@@ -388,7 +388,7 @@ struct TransferCheckpoint {
 ### Defense-in-Depth Enforcement
 
 1. **Android `NotificationListenerService` (Source Filter):** Drops notifications flagged as sensitive/redacted by Android (`FLAG_SENSITIVE` / redacted public version / known OTP categories) before crossing JNI/UniFFI.
-2. **Rust Core Policy Guard (`protocol.rs` & `wayspan-ffi`):** `send_notification(..., is_sensitive_otp: bool)` explicitly rejects and drops any call where `is_sensitive_otp == true`, and `NotificationEvent` validation on the receiver rejects any frame marked sensitive—ensuring OTP content is never serialized onto the wire even if a caller misbehaves.
+2. **Rust Core Policy Guard (`protocol.rs` & `brimdrop-ffi`):** `send_notification(..., is_sensitive_otp: bool)` explicitly rejects and drops any call where `is_sensitive_otp == true`, and `NotificationEvent` validation on the receiver rejects any frame marked sensitive—ensuring OTP content is never serialized onto the wire even if a caller misbehaves.
 3. **Transparent Store Disclosure:** Documented verbatim in Google Play Data Safety declarations (`docs/store-readiness/play-data-safety.md`) and Mac App Store Review Notes (`docs/store-readiness/app-store-submission.md`).
 
 ---
@@ -414,11 +414,11 @@ struct TransferCheckpoint {
 
 | Gate | Target Threshold | Automated Local Verification | Real-Device / Multi-Network Verification |
 | :--- | :--- | :--- | :--- |
-| **Pairing, Sessions, Replay, Route Policy, Chunk Resume** | 100% pass across all 5 core invariants | `cargo test --workspace` (`wayspan-core` unit tests) | Validated end-to-end via macOS + Android UI |
-| **LAN / Loopback QUIC Throughput** | `> 40 MB/s` | `wayspan-bench` (>= 128 MiB real `iroh` transfer) | Same Wi-Fi benchmark on Pixel/Samsung/Xiaomi/OnePlus |
-| **200-Photo Batch Transfer** | `> 20 MB/s`, `0` corrupt files | `wayspan-bench` (200 synthetic photos ~250–300 MiB, per-file SHA-256) | Real 200-photo gallery batch via Android SAF |
-| **Reconnect Latency** | `< 3,000 ms` | `wayspan-bench` forced drop + re-auth benchmark | `scripts/oem-overnight-harness.sh --mode reconnect` |
-| **1 GiB Interrupted File Resume** | Exact SHA-256 match, missing chunks only | `wayspan-bench` mid-stream cut + corrupt chunk injection | `scripts/oem-overnight-harness.sh --mode file-1gb` |
+| **Pairing, Sessions, Replay, Route Policy, Chunk Resume** | 100% pass across all 5 core invariants | `cargo test --workspace` (`brimdrop-core` unit tests) | Validated end-to-end via macOS + Android UI |
+| **LAN / Loopback QUIC Throughput** | `> 40 MB/s` | `brimdrop-bench` (>= 128 MiB real `iroh` transfer) | Same Wi-Fi benchmark on Pixel/Samsung/Xiaomi/OnePlus |
+| **200-Photo Batch Transfer** | `> 20 MB/s`, `0` corrupt files | `brimdrop-bench` (200 synthetic photos ~250–300 MiB, per-file SHA-256) | Real 200-photo gallery batch via Android SAF |
+| **Reconnect Latency** | `< 3,000 ms` | `brimdrop-bench` forced drop + re-auth benchmark | `scripts/oem-overnight-harness.sh --mode reconnect` |
+| **1 GiB Interrupted File Resume** | Exact SHA-256 match, missing chunks only | `brimdrop-bench` mid-stream cut + corrupt chunk injection | `scripts/oem-overnight-harness.sh --mode file-1gb` |
 | **NAT Hole-Punch Direct Rate** | Direct QUIC in `>= 3/4` networks | N/A (requires real NATs) | 4-network matrix (same Wi-Fi, 5G->home, 5G->cafe/office, Mac hotspot) |
 | **Overnight OEM Doze Survival** | `>= 8 hours` alive, zero OOM kill | `--dry-run` harness validation | `scripts/oem-overnight-harness.sh --mode overnight` across OEM matrix |
 | **Native Bindings & Packaging** | Clean macOS + Android release artifacts | `core/scripts/build-macos.sh`, `core/scripts/build-android.sh` | Xcode Sandbox archive + Android Play Closed Testing (14 days, 12+ testers) |

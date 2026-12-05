@@ -1,4 +1,4 @@
-# Multi-stage Dockerfile for self-hosted Wayspan iroh-relay (v1.6.0)
+# Multi-stage Dockerfile for self-hosted Brimdrop iroh-relay (v1.6.0)
 # Verified against crates.io iroh-relay 1.6.0 (MSRV: Rust 1.91, required bin feature: server)
 
 ARG RUST_VERSION=1.91
@@ -26,8 +26,8 @@ RUN cargo install \
 
 FROM debian:bookworm-slim AS runtime
 
-LABEL org.opencontainers.image.title="wayspan-iroh-relay" \
-      org.opencontainers.image.description="Hardened self-hosted iroh-relay server for Wayspan" \
+LABEL org.opencontainers.image.title="brimdrop-iroh-relay" \
+      org.opencontainers.image.description="Hardened self-hosted iroh-relay server for Brimdrop" \
       org.opencontainers.image.source="https://github.com/n0-computer/iroh" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0"
 

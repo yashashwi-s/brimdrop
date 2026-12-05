@@ -3,9 +3,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MACOS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-ARCHIVE_PATH="$MACOS_DIR/build/Wayspan.xcarchive"
-APP_PATH="$ARCHIVE_PATH/Products/Applications/Wayspan.app"
-BINARY_PATH="$APP_PATH/Contents/MacOS/Wayspan"
+ARCHIVE_PATH="$MACOS_DIR/build/Brimdrop.xcarchive"
+APP_PATH="$ARCHIVE_PATH/Products/Applications/Brimdrop.app"
+BINARY_PATH="$APP_PATH/Contents/MacOS/Brimdrop"
 
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 XCODEGEN_BIN="${XCODEGEN_BIN:-$(command -v xcodegen || echo /opt/homebrew/bin/xcodegen)}"
@@ -24,8 +24,8 @@ echo "==> [3/7] Building Release .xcarchive (arm64, App Sandbox entitlements emb
 rm -rf "$ARCHIVE_PATH"
 mkdir -p "$MACOS_DIR/build"
 xcodebuild \
-    -project "$MACOS_DIR/Wayspan.xcodeproj" \
-    -scheme Wayspan \
+    -project "$MACOS_DIR/Brimdrop.xcodeproj" \
+    -scheme Brimdrop \
     -configuration Release \
     -destination 'platform=macOS,arch=arm64' \
     -archivePath "$ARCHIVE_PATH" \
@@ -77,7 +77,7 @@ if [[ -n "$PRIVATE_SYMS" ]]; then
     echo "$PRIVATE_SYMS" >&2
     exit 1
 fi
-echo "PASS: Zero sendmsg_x / recvmsg_x private symbols in Wayspan binary."
+echo "PASS: Zero sendmsg_x / recvmsg_x private symbols in Brimdrop binary."
 
 OTOOL_OUT="$(otool -L "$BINARY_PATH")"
 echo "$OTOOL_OUT"
@@ -98,13 +98,19 @@ if find "$APP_PATH" -iname '*cloudflared*' | grep -q .; then
     echo "ERROR: Forbidden cloudflared artifact found inside app bundle!" >&2
     exit 1
 fi
-echo "PASS: Zero cloudflared or unexpected helper binaries inside Wayspan.app."
+echo "PASS: Zero cloudflared or unexpected helper binaries inside Brimdrop.app."
 
-echo "==> [7/7] Validating Info.plist metadata..."
+echo "==> [7/7] Validating Info.plist metadata & embedded AppIcon..."
 plutil -lint "$APP_PATH/Contents/Info.plist"
 defaults read "$APP_PATH/Contents/Info.plist" LSApplicationCategoryType
 defaults read "$APP_PATH/Contents/Info.plist" NSLocalNetworkUsageDescription
 defaults read "$APP_PATH/Contents/Info.plist" LSUIElement
+if [[ ! -f "$APP_PATH/Contents/Resources/AppIcon.icns" && ! -f "$APP_PATH/Contents/Resources/Assets.car" ]]; then
+    echo "ERROR: Missing compiled AppIcon.icns / Assets.car inside archived app bundle!" >&2
+    exit 1
+fi
+ls -lh "$APP_PATH/Contents/Resources/AppIcon.icns" "$APP_PATH/Contents/Resources/Assets.car" 2>/dev/null || true
+echo "PASS: Embedded AppIcon resources present."
 
 echo ""
 echo "ALL MAC APP STORE SANDBOX ARCHIVE CHECKS PASSED: $ARCHIVE_PATH"

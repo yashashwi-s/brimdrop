@@ -7,9 +7,9 @@ REPO_ROOT="$(cd "$ANDROID_DIR/.." && pwd)"
 CORE_DIST="$REPO_ROOT/core/dist/android"
 TARGET_MAIN="$ANDROID_DIR/app/src/main"
 
-ARM64_SO="$CORE_DIST/jniLibs/arm64-v8a/libwayspan_ffi.so"
-X86_64_SO="$CORE_DIST/jniLibs/x86_64/libwayspan_ffi.so"
-UNIFFI_KT="$CORE_DIST/kotlin/uniffi/wayspan_ffi/wayspan_ffi.kt"
+ARM64_SO="$CORE_DIST/jniLibs/arm64-v8a/libbrimdrop_ffi.so"
+X86_64_SO="$CORE_DIST/jniLibs/x86_64/libbrimdrop_ffi.so"
+UNIFFI_KT="$CORE_DIST/kotlin/uniffi/brimdrop_ffi/brimdrop_ffi.kt"
 
 if [[ ! -f "$ARM64_SO" || ! -f "$X86_64_SO" || ! -f "$UNIFFI_KT" ]]; then
     echo "==> [sync-rust-android] Prebuilt Rust Android artifacts missing; invoking core/scripts/build-android.sh..."
@@ -29,8 +29,8 @@ done
 
 echo "==> [sync-rust-android] Copying JNI shared libraries to $TARGET_MAIN/jniLibs/..."
 mkdir -p "$TARGET_MAIN/jniLibs/arm64-v8a" "$TARGET_MAIN/jniLibs/x86_64"
-cp -f "$ARM64_SO" "$TARGET_MAIN/jniLibs/arm64-v8a/libwayspan_ffi.so"
-cp -f "$X86_64_SO" "$TARGET_MAIN/jniLibs/x86_64/libwayspan_ffi.so"
+cp -f "$ARM64_SO" "$TARGET_MAIN/jniLibs/arm64-v8a/libbrimdrop_ffi.so"
+cp -f "$X86_64_SO" "$TARGET_MAIN/jniLibs/x86_64/libbrimdrop_ffi.so"
 
 echo "==> [sync-rust-android] Copying UniFFI Kotlin bindings to $TARGET_MAIN/java/uniffi/..."
 rm -rf "$TARGET_MAIN/java/uniffi"
@@ -40,7 +40,7 @@ cp -R "$CORE_DIST/kotlin/uniffi/." "$TARGET_MAIN/java/uniffi/"
 # UniFFI 0.33.0 Kotlin codegen emits both `val message: kotlin.String` and `override val message`
 # on Throwable subclasses when a Rust uniffi::Error variant names its field `message`.
 # Normalize the synced Kotlin copy to `override val message: kotlin.String` (ABI/checksum untouched).
-SYNCED_KT="$TARGET_MAIN/java/uniffi/wayspan_ffi/wayspan_ffi.kt"
+SYNCED_KT="$TARGET_MAIN/java/uniffi/brimdrop_ffi/brimdrop_ffi.kt"
 python3 - "$SYNCED_KT" <<'PY'
 import re, sys
 path = sys.argv[1]
@@ -58,6 +58,6 @@ if count > 0:
 PY
 
 echo "==> [sync-rust-android] Synced successfully:"
-ls -lh "$TARGET_MAIN/jniLibs/arm64-v8a/libwayspan_ffi.so" \
-       "$TARGET_MAIN/jniLibs/x86_64/libwayspan_ffi.so" \
-       "$TARGET_MAIN/java/uniffi/wayspan_ffi/wayspan_ffi.kt"
+ls -lh "$TARGET_MAIN/jniLibs/arm64-v8a/libbrimdrop_ffi.so" \
+       "$TARGET_MAIN/jniLibs/x86_64/libbrimdrop_ffi.so" \
+       "$TARGET_MAIN/java/uniffi/brimdrop_ffi/brimdrop_ffi.kt"

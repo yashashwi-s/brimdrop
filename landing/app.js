@@ -1,8 +1,8 @@
 (function (root) {
   "use strict";
 
-  const STORAGE_KEY_WAITLIST = "wayspan_waitlist_queue_v1";
-  const STORAGE_KEY_THEME = "wayspan_theme_preference_v1";
+  const STORAGE_KEY_WAITLIST = "brimdrop_waitlist_queue_v1";
+  const STORAGE_KEY_THEME = "brimdrop_theme_preference_v1";
 
   const ALLOWED_ANDROID_OEMS = Object.freeze({
     pixel: "Pixel",
@@ -19,9 +19,11 @@
   });
 
   const ALLOWED_USE_CASES = Object.freeze({
-    notifications: "Notification mirroring",
-    clipboard: "Shared clipboard",
+    notifications: "Notifications + inline reply",
+    clipboard: "Universal clipboard",
     "file-transfers": "200-photo & 1 GB transfers",
+    "phone-status": "Live battery & recent photos",
+    "remote-actions": "Ring, open URL & media remote",
     "tailscale-lan": "Private LAN / Tailscale sync",
     "replace-cloud": "Replace cloud sync fees",
   });
@@ -36,6 +38,12 @@
     notifications: "Notification mirror event",
     clipboard: "Shared clipboard payload",
     files: "1 GB resumable file transfer",
+  });
+
+  const MEDIA_ACTION_LABELS = Object.freeze({
+    previous: "Previous track",
+    "play-pause": "Play / Pause",
+    next: "Next track",
   });
 
   const CSV_COLUMNS = Object.freeze([
@@ -78,7 +86,7 @@
         id: "iroh-direct",
         kind: "iroh-direct",
         label: "iroh Direct QUIC",
-        endpoint: "wayspan/sync/1 (direct)",
+        endpoint: "brimdrop/sync/1 (direct)",
         transport: "NAT-traversed peer-to-peer QUIC",
         reachable: true,
         skipped: false,
@@ -88,7 +96,7 @@
         id: "iroh-relay",
         kind: "iroh-relay",
         label: "Self-Hosted Relay",
-        endpoint: "relay.wayspan.app",
+        endpoint: "relay.brimdrop.app",
         transport: "Blind encrypted iroh-relay fallback",
         reachable: true,
         skipped: false,
@@ -181,7 +189,6 @@
           route.skipped = false;
         }
       } else if (scenarioId === "retry-lan-last") {
-        // LAN was previously marked skipped, then WAN routes fail, so policy retries LAN last and recovers.
         if (route.kind === "lan") {
           route.reachable = true;
           route.skipped = true;
@@ -291,6 +298,41 @@
       routeLabel: route.label,
       message: `Blocked by per-route policy: "${scopeLabel}" is disabled on ${route.label}. Enable it or switch to a permitted route.`,
     };
+  }
+
+  function validateSafeHandoffUrl(raw) {
+    if (typeof raw !== "string") {
+      return { valid: false, normalized: null, error: "Enter a URL starting with https:// or http://." };
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return { valid: false, normalized: null, error: "Enter a URL starting with https:// or http://." };
+    }
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+        return {
+          valid: false,
+          normalized: null,
+          error: `Blocked scheme "${parsed.protocol}" — Brimdrop only allows https:// and http:// links.`,
+        };
+      }
+      if (!parsed.hostname) {
+        return { valid: false, normalized: null, error: "Enter a valid host name." };
+      }
+      return { valid: true, normalized: parsed.toString(), error: null };
+    } catch {
+      return { valid: false, normalized: null, error: "Enter a valid https:// or http:// URL." };
+    }
+  }
+
+  function formatByteSize(bytes) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n < 0) return "0 B";
+    if (n < 1024) return `${Math.round(n)} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
   }
 
   /* --------------------------------------------------------------------------
@@ -435,7 +477,7 @@
       macosVersion: normalized.macosVersion,
       macosVersionLabel: ALLOWED_MACOS_VERSIONS[normalized.macosVersion],
       useCases: [...normalized.useCases],
-      source: info.source || "wayspan-landing",
+      source: info.source || "brimdrop-landing",
       submittedAt: info.submittedAt || new Date().toISOString(),
     };
   }
@@ -549,7 +591,7 @@
     }
 
     const payload = buildWaitlistPayload(validation.normalized, {
-      source: opts.source || "wayspan-landing",
+      source: opts.source || "brimdrop-landing",
       submittedAt: opts.submittedAt,
     });
 
@@ -578,7 +620,7 @@
             queue: saved.queue,
             message: saved.updatedExisting
               ? "Waitlist entry updated and submitted successfully."
-              : "You are on the Wayspan early access waitlist.",
+              : "You are on the Brimdrop early access waitlist.",
           };
         }
 
@@ -621,7 +663,7 @@
       queue: saved.queue,
       message: saved.updatedExisting
         ? "Updated your existing local smoke-test waitlist entry. Use Export JSON/CSV below."
-        : "Saved to the local smoke-test queue. Configure window.WAYSPAN_WAITLIST_ENDPOINT for live submissions, or export JSON/CSV below.",
+        : "Saved to the local smoke-test queue. Configure window.BRIMDROP_WAITLIST_ENDPOINT for live submissions, or export JSON/CSV below.",
     };
   }
 
@@ -782,6 +824,10 @@
         if (!getStored()) {
           const next = ev.matches ? "dark" : "light";
           toggleBtn.setAttribute("aria-pressed", String(ev.matches));
+          toggleBtn.setAttribute(
+            "aria-label",
+            ev.matches ? "Switch to light color theme" : "Switch to dark color theme"
+          );
           if (themeLabel) {
             themeLabel.textContent = next === "dark" ? "Light" : "Dark";
           }
@@ -790,7 +836,7 @@
     }
   }
 
-  function initRouteDemo() {
+  function initRouteDemoAndPopover() {
     const routeListEl = document.getElementById("route-list");
     const activeNameEl = document.getElementById("demo-active-name");
     const activeReasonEl = document.getElementById("demo-active-reason");
@@ -799,7 +845,9 @@
     const logEl = document.getElementById("demo-log");
     const resetBtn = document.getElementById("demo-reset-btn");
     const heroActiveRouteEl = document.getElementById("hero-active-route-label");
+    const heroConnBadgeEl = document.getElementById("hero-connection-badge");
     const heroChainEl = document.getElementById("hero-route-chain");
+    const heroStatusEl = document.getElementById("hero-action-status");
     const scenarioBtns = Array.from(document.querySelectorAll(".scenario-btn"));
     const actionBtns = Array.from(document.querySelectorAll("[data-test-action]"));
 
@@ -810,6 +858,7 @@
     let routes = createDefaultRoutes();
     let currentScenario = "normal";
     let draggedIndex = null;
+    let isRinging = false;
     const traceLog = [
       "Initialized default priority: LAN > Tailscale HTTPS > iroh Direct QUIC > Self-Hosted Relay.",
     ];
@@ -819,6 +868,12 @@
       if (traceLog.length > 8) {
         traceLog.pop();
       }
+    }
+
+    function setHeroStatus(kind, message) {
+      if (!heroStatusEl) return;
+      heroStatusEl.className = kind ? `popover-status is-${kind}` : "popover-status";
+      heroStatusEl.textContent = message;
     }
 
     function syncScenarioButtons() {
@@ -834,6 +889,15 @@
         heroActiveRouteEl.textContent = resolution.activeRoute
           ? resolution.activeRoute.label
           : "Offline (No Route)";
+      }
+      if (heroConnBadgeEl) {
+        if (resolution.activeRoute) {
+          heroConnBadgeEl.className = "badge badge-success";
+          heroConnBadgeEl.textContent = "Connected";
+        } else {
+          heroConnBadgeEl.className = "badge badge-danger";
+          heroConnBadgeEl.textContent = "Offline";
+        }
       }
       if (!heroChainEl) return;
 
@@ -857,7 +921,8 @@
           right.textContent = "Unreachable";
         } else {
           const allowedCount = Object.values(route.scopes).filter(Boolean).length;
-          right.textContent = allowedCount === 1 && route.scopes.notifications ? "Notif only" : "Standby";
+          right.textContent =
+            allowedCount === 1 && route.scopes.notifications ? "Notif only" : "Standby";
         }
 
         li.append(left, right);
@@ -885,7 +950,6 @@
         if (isSkippedLan && !isActive) li.classList.add("is-skipped-route");
         if (!route.reachable) li.classList.add("is-unreachable-route");
 
-        // Drag-and-drop handlers
         li.addEventListener("dragstart", (ev) => {
           draggedIndex = index;
           li.classList.add("is-dragging");
@@ -907,7 +971,8 @@
         li.addEventListener("drop", (ev) => {
           ev.preventDefault();
           li.classList.remove("is-drag-over");
-          const from = draggedIndex !== null ? draggedIndex : Number(ev.dataTransfer?.getData("text/plain"));
+          const from =
+            draggedIndex !== null ? draggedIndex : Number(ev.dataTransfer?.getData("text/plain"));
           if (Number.isInteger(from) && from !== index) {
             const movedLabel = routes[from]?.label || "Route";
             routes = reorderRoutes(routes, from, index);
@@ -921,7 +986,6 @@
           li.classList.remove("is-dragging");
         });
 
-        // Top Row
         const topRow = document.createElement("div");
         topRow.className = "route-row-top";
 
@@ -1008,7 +1072,6 @@
         controls.append(statusBadge, upBtn, downBtn);
         topRow.append(titleGroup, controls);
 
-        // Bottom Row: Permission Scopes + Reachability Toggle
         const bottomRow = document.createElement("div");
         bottomRow.className = "route-row-bottom";
 
@@ -1045,9 +1108,7 @@
         reachBtn.addEventListener("click", () => {
           currentScenario = "custom";
           routes = setRouteReachability(routes, route.id, !route.reachable);
-          pushLog(
-            `Marked ${route.label} as ${!route.reachable ? "reachable" : "unreachable"}.`
-          );
+          pushLog(`Marked ${route.label} as ${!route.reachable ? "reachable" : "unreachable"}.`);
           render();
         });
 
@@ -1056,7 +1117,6 @@
         routeListEl.appendChild(li);
       });
 
-      // Live Evaluator Summary
       activeNameEl.textContent = resolution.activeRoute
         ? `${resolution.activeRoute.label} (${resolution.activeRoute.endpoint})`
         : "Offline — No Reachable Route";
@@ -1094,6 +1154,7 @@
       }
     }
 
+    // Route Demo controls
     for (const btn of scenarioBtns) {
       btn.addEventListener("click", () => {
         const scenario = btn.dataset.scenario || "normal";
@@ -1115,6 +1176,7 @@
           decisionEl.textContent =
             "Click an action above to evaluate against the active route's permissions.";
         }
+        setHeroStatus("", "Ready on LAN Direct. Try any action above to test per-route scope enforcement.");
         render();
       });
     }
@@ -1130,6 +1192,222 @@
         }
         pushLog(verdict.message);
         render();
+      });
+    }
+
+    // Hero Interactive Popover wiring (synced live with route state)
+    const replyToggleBtn = document.getElementById("hero-reply-toggle");
+    const replyDrawer = document.getElementById("hero-reply-drawer");
+    const replyInput = document.getElementById("hero-reply-input");
+    const dismissBtn = document.getElementById("hero-dismiss-btn");
+    const notifCard = document.getElementById("hero-notif-card");
+    const notifDismissed = document.getElementById("hero-notif-dismissed");
+    const notifRestoreBtn = document.getElementById("hero-notif-restore");
+    const photoBtns = Array.from(document.querySelectorAll("#hero-photo-strip .photo-thumb"));
+    const ringBtn = document.getElementById("hero-ring-btn");
+    const mediaBtns = Array.from(document.querySelectorAll("[data-media-action]"));
+    const clipboardBtn = document.getElementById("hero-clipboard-btn");
+    const urlToggleBtn = document.getElementById("hero-url-toggle");
+    const urlForm = document.getElementById("hero-url-form");
+    const urlInput = document.getElementById("hero-url-input");
+    const dropzone = document.getElementById("hero-dropzone");
+    const autoAcceptBox = document.getElementById("hero-auto-accept");
+    const sampleDropBtn = document.getElementById("hero-sample-drop-btn");
+    const fileInput = document.getElementById("hero-file-input");
+
+    replyToggleBtn?.addEventListener("click", () => {
+      if (!replyDrawer) return;
+      const opening = replyDrawer.hidden;
+      replyDrawer.hidden = !opening;
+      replyToggleBtn.setAttribute("aria-expanded", String(opening));
+      if (opening && replyInput) {
+        replyInput.focus();
+      }
+    });
+
+    replyDrawer?.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const text = replyInput ? replyInput.value.trim() : "";
+      if (!text) {
+        setHeroStatus("blocked", "Type a reply message before sending.");
+        replyInput?.focus();
+        return;
+      }
+      const resolution = resolveRouteState(routes);
+      const verdict = evaluateActionOnRoute(resolution, "notifications");
+      if (!verdict.allowed) {
+        setHeroStatus("blocked", verdict.message);
+        return;
+      }
+      setHeroStatus(
+        "allowed",
+        `Inline reply "${text}" sent over ${verdict.routeLabel} (0.95 ms QUIC priority +10).`
+      );
+      if (replyInput) replyInput.value = "";
+      replyDrawer.hidden = true;
+      replyToggleBtn?.setAttribute("aria-expanded", "false");
+    });
+
+    dismissBtn?.addEventListener("click", () => {
+      const resolution = resolveRouteState(routes);
+      const verdict = evaluateActionOnRoute(resolution, "notifications");
+      if (!verdict.allowed) {
+        setHeroStatus("blocked", verdict.message);
+        return;
+      }
+      if (notifCard) notifCard.hidden = true;
+      if (notifDismissed) notifDismissed.hidden = false;
+      if (replyDrawer) replyDrawer.hidden = true;
+      replyToggleBtn?.setAttribute("aria-expanded", "false");
+      setHeroStatus("allowed", `NotificationDismiss synced over ${verdict.routeLabel}.`);
+    });
+
+    notifRestoreBtn?.addEventListener("click", () => {
+      if (notifCard) notifCard.hidden = false;
+      if (notifDismissed) notifDismissed.hidden = true;
+      setHeroStatus("", "Sample notification restored.");
+    });
+
+    for (const thumb of photoBtns) {
+      thumb.addEventListener("click", () => {
+        const resolution = resolveRouteState(routes);
+        const verdict = evaluateActionOnRoute(resolution, "files");
+        if (!verdict.allowed) {
+          setHeroStatus("blocked", verdict.message);
+          return;
+        }
+        const name = thumb.dataset.photoName || "photo.jpg";
+        const size = formatByteSize(Number(thumb.dataset.photoSize || 0));
+        thumb.classList.add("is-pulled");
+        setHeroStatus(
+          "allowed",
+          `Pulled ${name} (${size}) over ${verdict.routeLabel} — SHA-256 verified.`
+        );
+      });
+    }
+
+    ringBtn?.addEventListener("click", () => {
+      const resolution = resolveRouteState(routes);
+      if (!resolution.activeRoute) {
+        setHeroStatus("blocked", "Cannot ring Pixel 9 Pro: no reachable route is active.");
+        return;
+      }
+      isRinging = !isRinging;
+      ringBtn.setAttribute("aria-pressed", String(isRinging));
+      ringBtn.textContent = isRinging ? "Stop ringing" : "Ring phone";
+      setHeroStatus(
+        "allowed",
+        isRinging
+          ? `Alarm-override ring active on Pixel 9 Pro via ${resolution.activeRoute.label}.`
+          : `Stopped ringing on Pixel 9 Pro via ${resolution.activeRoute.label}.`
+      );
+    });
+
+    for (const mBtn of mediaBtns) {
+      mBtn.addEventListener("click", () => {
+        const resolution = resolveRouteState(routes);
+        if (!resolution.activeRoute) {
+          setHeroStatus("blocked", "Media control unavailable: no reachable route is active.");
+          return;
+        }
+        const action = mBtn.dataset.mediaAction || "play-pause";
+        const label = MEDIA_ACTION_LABELS[action] || action;
+        setHeroStatus("allowed", `MediaControl (${label}) sent over ${resolution.activeRoute.label}.`);
+      });
+    }
+
+    clipboardBtn?.addEventListener("click", () => {
+      const resolution = resolveRouteState(routes);
+      const verdict = evaluateActionOnRoute(resolution, "clipboard");
+      if (!verdict.allowed) {
+        setHeroStatus("blocked", verdict.message);
+        return;
+      }
+      setHeroStatus(
+        "allowed",
+        `Universal clipboard item synced over ${verdict.routeLabel} (SHA-256 loop guard active).`
+      );
+    });
+
+    urlToggleBtn?.addEventListener("click", () => {
+      if (!urlForm) return;
+      const opening = urlForm.hidden;
+      urlForm.hidden = !opening;
+      urlToggleBtn.setAttribute("aria-expanded", String(opening));
+      if (opening && urlInput) {
+        urlInput.focus();
+      }
+    });
+
+    urlForm?.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const rawUrl = urlInput ? urlInput.value : "";
+      const checked = validateSafeHandoffUrl(rawUrl);
+      if (!checked.valid) {
+        urlInput?.setAttribute("aria-invalid", "true");
+        setHeroStatus("blocked", checked.error);
+        return;
+      }
+      urlInput?.setAttribute("aria-invalid", "false");
+      const resolution = resolveRouteState(routes);
+      if (!resolution.activeRoute) {
+        setHeroStatus("blocked", "Cannot hand off link: no reachable route is active.");
+        return;
+      }
+      setHeroStatus(
+        "allowed",
+        `OpenUrl (${checked.normalized}) dispatched over ${resolution.activeRoute.label}.`
+      );
+    });
+
+    function handleFileDrop(fileCount, totalBytes, labelOverride) {
+      const resolution = resolveRouteState(routes);
+      const verdict = evaluateActionOnRoute(resolution, "files");
+      if (!verdict.allowed) {
+        setHeroStatus("blocked", verdict.message);
+        return;
+      }
+      const autoAccept = Boolean(autoAcceptBox && autoAcceptBox.checked);
+      const summary = labelOverride || `${fileCount} file(s) (${formatByteSize(totalBytes)})`;
+      const modeText = autoAccept
+        ? "trusted auto-accept started immediately"
+        : "awaiting 1-tap accept on Pixel 9 Pro";
+      setHeroStatus(
+        "allowed",
+        `Sending ${summary} over ${verdict.routeLabel} — ${modeText}, SHA-256 resumable.`
+      );
+    }
+
+    sampleDropBtn?.addEventListener("click", () => {
+      handleFileDrop(200, 250 * 1024 * 1024, "200-photo batch (250.0 MB, 8 QUIC streams)");
+    });
+
+    fileInput?.addEventListener("change", () => {
+      const files = Array.from(fileInput.files || []);
+      if (files.length === 0) return;
+      const totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
+      handleFileDrop(files.length, totalBytes);
+      fileInput.value = "";
+    });
+
+    if (dropzone) {
+      dropzone.addEventListener("dragover", (ev) => {
+        ev.preventDefault();
+        dropzone.classList.add("is-drag-over");
+      });
+      dropzone.addEventListener("dragleave", () => {
+        dropzone.classList.remove("is-drag-over");
+      });
+      dropzone.addEventListener("drop", (ev) => {
+        ev.preventDefault();
+        dropzone.classList.remove("is-drag-over");
+        const files = Array.from(ev.dataTransfer?.files || []);
+        if (files.length > 0) {
+          const totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
+          handleFileDrop(files.length, totalBytes);
+        } else {
+          handleFileDrop(1, 1024 * 1024 * 1024, "1.00 GB resumable archive");
+        }
       });
     }
 
@@ -1163,7 +1441,7 @@
 
     function getConfiguredEndpoint() {
       return normalizeEndpointUrl(
-        typeof window !== "undefined" ? window.WAYSPAN_WAITLIST_ENDPOINT : null
+        typeof window !== "undefined" ? window.BRIMDROP_WAITLIST_ENDPOINT : null
       );
     }
 
@@ -1250,7 +1528,7 @@
           endpoint: getConfiguredEndpoint(),
           storage,
           fetchImpl: typeof fetch === "function" ? fetch.bind(window) : null,
-          source: "wayspan-landing",
+          source: "brimdrop-landing",
         });
 
         if (result.status === "validation-error") {
@@ -1298,7 +1576,7 @@
         return;
       }
       const json = exportWaitlistToJson(entries);
-      triggerFileDownload("wayspan-waitlist-queue.json", json, "application/json;charset=utf-8");
+      triggerFileDownload("brimdrop-waitlist-queue.json", json, "application/json;charset=utf-8");
       setStatus("success", `Exported ${entries.length} waitlist record(s) as JSON.`);
     });
 
@@ -1309,7 +1587,7 @@
         return;
       }
       const csv = exportWaitlistToCsv(entries);
-      triggerFileDownload("wayspan-waitlist-queue.csv", csv, "text/csv;charset=utf-8");
+      triggerFileDownload("brimdrop-waitlist-queue.csv", csv, "text/csv;charset=utf-8");
       setStatus("success", `Exported ${entries.length} waitlist record(s) as CSV.`);
     });
 
@@ -1325,7 +1603,7 @@
   function initApp() {
     const storage = getBrowserStorage();
     initThemeToggle(storage);
-    initRouteDemo();
+    initRouteDemoAndPopover();
     initWaitlistForm(storage);
   }
 
@@ -1343,6 +1621,8 @@
     applyNetworkScenario,
     resolveRouteState,
     evaluateActionOnRoute,
+    validateSafeHandoffUrl,
+    formatByteSize,
     isValidEmail,
     validateWaitlistInput,
     buildWaitlistPayload,
@@ -1364,7 +1644,7 @@
     module.exports = api;
   }
   if (root) {
-    root.WayspanLanding = api;
+    root.BrimdropLanding = api;
   }
 
   if (typeof document !== "undefined") {

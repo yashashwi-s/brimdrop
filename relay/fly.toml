@@ -1,14 +1,14 @@
-# Fly.io Apps V2 deployment for Wayspan self-hosted iroh-relay
+# Fly.io Apps V2 deployment for Brimdrop self-hosted iroh-relay
 # Estimated cost: ~$2.19/mo continuous compute (shared-cpu-1x, 256mb RAM)
 # plus $0.02/GB outbound egress in North America/Europe (Fly shared IPv4 + IPv6 free).
 #
 # Quick start:
-#   fly apps create wayspan-relay
-#   fly certs create relay.wayspan.app
+#   fly apps create brimdrop-relay
+#   fly certs create relay.brimdrop.app
 #   # Update relay_urls in relay-proxy.toml to match your custom domain
 #   fly deploy --config fly.toml
 
-app = "wayspan-relay"
+app = "brimdrop-relay"
 primary_region = "iad"
 
 [build]
@@ -24,7 +24,7 @@ primary_region = "iad"
 [http_service]
   internal_port = 3340
   force_https = true
-  # Keep at least 1 warm machine running so Wayspan clients never incur cold-start
+  # Keep at least 1 warm machine running so Brimdrop clients never incur cold-start
   # latency against the <3000ms reconnect target.
   auto_stop_machines = "off"
   auto_start_machines = true

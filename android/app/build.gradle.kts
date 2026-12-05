@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "com.wayspan.android"
+    namespace = "com.brimdrop.android"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.wayspan.android"
+        applicationId = "com.brimdrop.android"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -73,7 +73,7 @@ android {
 }
 
 dependencies {
-    // JNA runtime required by UniFFI 0.33.0 generated Kotlin bindings (uniffi.wayspan_ffi)
+    // JNA runtime required by UniFFI 0.33.0 generated Kotlin bindings (uniffi.brimdrop_ffi)
     // JNA 5.17.0 ships 16 KB page-aligned libjnidispatch.so for Android 15/16.
     implementation("net.java.dev.jna:jna:5.17.0@aar")
 

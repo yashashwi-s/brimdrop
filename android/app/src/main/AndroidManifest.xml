@@ -23,14 +23,20 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
+    <!-- Optional scoped photo read solely for Instant Recent Photos Strip (falls back gracefully when denied) -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+
     <!--
         Explicit Privacy Policy:
-        Wayspan NEVER declares READ_SMS, RECEIVE_SMS, or RECEIVE_SENSITIVE_NOTIFICATIONS.
+        Brimdrop NEVER declares READ_SMS, RECEIVE_SMS, or RECEIVE_SENSITIVE_NOTIFICATIONS.
         Android OTP / 2FA notifications are explicitly dropped on-device before FFI handoff.
     -->
 
     <application
-        android:name=".WayspanApplication"
+        android:name=".BrimdropApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -38,7 +44,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Wayspan">
+        android:theme="@style/Theme.Brimdrop">
 
         <activity
             android:name=".MainActivity"
@@ -56,17 +62,17 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:host="pair"
-                    android:scheme="wayspan" />
+                    android:scheme="brimdrop" />
             </intent-filter>
         </activity>
 
         <service
-            android:name=".service.WayspanForegroundService"
+            android:name=".service.BrimdropForegroundService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice|dataSync" />
 
         <service
-            android:name=".service.WayspanNotificationListener"
+            android:name=".service.BrimdropNotificationListener"
             android:exported="true"
             android:label="@string/notification_listener_label"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">

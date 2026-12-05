@@ -1,5 +1,5 @@
 # =============================================================================
-# Wayspan Self-Hosted iroh-relay Configuration (Native TLS + QUIC Address Discovery)
+# Brimdrop Self-Hosted iroh-relay Configuration (Native TLS + QUIC Address Discovery)
 # =============================================================================
 # Verified against iroh-relay v1.6.0 (`src/main.rs` Config / TlsConfig / Limits /
 # AccessConfig structs).
@@ -44,7 +44,7 @@ listen_backlog = 1024
 
 # Canonical public HTTPS URLs used by clients to reach this relay.
 # Enables relay protocol v3 URL-bound handshake signatures.
-relay_urls = ["https://relay.wayspan.app/"]
+relay_urls = ["https://relay.brimdrop.app/"]
 
 # Require iroh-relay-v3 (added in iroh-relay 1.6.0) to prevent malicious relays
 # from replaying client handshake signatures to this relay.
@@ -59,15 +59,15 @@ access = "everyone"
 # access.shared_token = ["replace-with-32-byte-random-token"]
 # access.allowlist = ["<hex-ed25519-endpoint-id>"]
 # [access.http]
-# url = "https://auth.wayspan.app/relay-access"
+# url = "https://auth.brimdrop.app/relay-access"
 # bearer_token = "replace-or-set-IROH_RELAY_HTTP_BEARER_TOKEN"
 
 [tls]
 https_bind_addr = "[::]:443"
 quic_bind_addr = "[::]:7842"
 cert_mode = "LetsEncrypt"
-hostname = "relay.wayspan.app"
-contact = "ops@wayspan.app"
+hostname = "relay.brimdrop.app"
+contact = "ops@brimdrop.app"
 cert_dir = "/var/lib/iroh-relay/certs"
 prod_tls = true
 

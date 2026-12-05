@@ -1,0 +1,24 @@
+[package]
+name = "brimdrop-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "brimdrop_ffi"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+brimdrop-core = { path = "../brimdrop-core" }
+iroh.workspace = true
+sha2.workspace = true
+hex.workspace = true
+uniffi.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

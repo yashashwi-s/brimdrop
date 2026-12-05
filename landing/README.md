@@ -1,13 +1,14 @@
-# Wayspan — Day 1–2 Landing Page & Waitlist Validation Package
+# Brimdrop — Day 1–2 Landing Page & Waitlist Validation Package
 
-Zero-dependency static landing page, interactive route priority & scope demo, waitlist capture form, and Node verification suite for **Wayspan** (*"Native Mac menu-bar companion for Android. Direct QUIC sync, zero monthly server tax."*).
+Zero-dependency static landing page, interactive menu-bar preview, route priority & scope workbench, measured benchmark showcase, verified competitor comparison matrix, waitlist capture form, and Node verification suite for **Brimdrop** (*"Your Android, native in the Mac menu bar. Direct QUIC sync, zero cloud tax."*).
 
 ## Files
 
-- `index.html` — Semantic, accessible static landing page with hero menu-bar preview, interactive Route Priority & Scope Demo, architecture & privacy comparison, pricing overview, and waitlist form.
-- `styles.css` — Responsive stylesheet with `prefers-color-scheme` support, manual light/dark override, `prefers-reduced-motion` support, and zero external CDN fonts or frameworks.
-- `app.js` — Zero-dependency client logic for theme switching, drag-to-reorder + keyboard-accessible route demo (with unreachable-LAN skip-then-retry simulation and per-route permission enforcement), strict waitlist validation, honeypot spam rejection, configurable webhook submission (`window.WAYSPAN_WAITLIST_ENDPOINT`), `localStorage` queue fallback, and JSON/CSV export.
-- `verify.mjs` — Local Node verification suite validating HTML structure, CSS/JS syntax, route policy behavior, waitlist validation, honeypot blocking, endpoint dispatch/fallback, and RFC 4180 CSV export.
+- `index.html` — Semantic, accessible static landing page integrating the studio Brimdrop Option B icons (`assets/brimdrop-*.png`) and inline Device Bridge SVG mark, interactive hero menu-bar popover (live battery pill, expandable inline reply + two-way dismiss, recent photos strip, ring/media/safe-URL controls, auto-accept dropzone), measured `brimdrop-bench` comparison bars, interactive Route Priority & Scope Demo, 7-competitor matrix, privacy & pricing cards (`com.brimdrop.app` / `com.brimdrop.android`), and waitlist form.
+- `styles.css` — Precision Industrial / Swiss Tooling stylesheet strictly implementing `docs/design-system.md` tokens (`#0B0F17` / `#F7F9FC`, `#2563EB` / `#3B82F6`, `#06B6D4` / `#0891B2`, `#10B981`, `#F59E0B`), `cubic-bezier(0.22, 1, 0.36, 1)` motion on explicit properties (zero `transition: all`), `tabular-nums`, dark/light mode (`prefers-color-scheme` + `[data-theme]`), and `prefers-reduced-motion`.
+- `app.js` — Zero-dependency client logic syncing the hero popover with the drag-to-reorder & keyboard-accessible route demo (skip-then-retry-last for unreachable LAN + per-route scope enforcement), strict `https://`/`http://` URL handoff validation, waitlist validation, honeypot spam rejection, configurable `window.BRIMDROP_WAITLIST_ENDPOINT` dispatch, `localStorage` queue fallback (`brimdrop_waitlist_queue_v1`), and JSON/CSV export.
+- `assets/` — Pre-generated verified studio app icons (`brimdrop-favicon-64.png`, `brimdrop-icon-192.png`, `brimdrop-icon-512.png`).
+- `verify.mjs` — Local zero-dependency Node verification suite validating files, bespoke assets, HTML structure, zero forbidden/legacy strings, CSS design-system tokens & motion hygiene, JS syntax, route demo, safe URL handoff, waitlist validation, honeypot blocking, endpoint dispatch/fallback, and RFC 4180 CSV export.
 
 ---
 
@@ -22,16 +23,16 @@ Run targeted outreach in macOS + Android communities (e.g., r/macapps, r/android
 | Unique visitor → waitlist signup rate | **>= 12%** | 6% – 11.9% | < 6% |
 | Total validated signups (48 h) | **>= 40 signups** | 15 – 39 signups | < 15 signups |
 | High-intent multi-use-case share (2+ boxes checked) | **>= 65%** | 40% – 64% | < 40% |
-| Direct route demo interaction rate (optional check) | Engaged testers reference LAN/Tailscale or per-route scopes in feedback | Clarify value of skip-then-retry & zero server tax | Revisit positioning |
+| Interactive popover / route demo feedback | Testers cite inline reply, recent photos, LAN/Tailscale priority, or zero cloud tax | Clarify differentiators vs Phone Link / Blip / LocalSend | Revisit positioning |
 
 **Decision rules:**
-- **Go:** Proceed directly into Week 2 Google Play Closed Testing invites and TestFlight onboarding using the captured OEM/macOS cohorts.
-- **Iterate:** A/B test headline clarity (e.g., lead with 200-photo / 1 GB LAN transfers vs notification mirroring) and audit drop-off between hero and waitlist form.
-- **Re-scope:** Interview early responders to identify whether pricing, Android OEM support, or specific workflows (e.g., Tailscale HTTPS vs direct QUIC) caused hesitation.
+- **Go:** Proceed directly into Week 2 Google Play 14-day closed testing invites and macOS TestFlight onboarding using the captured OEM/macOS cohorts.
+- **Iterate:** Test headline emphasis (e.g., lead with Phone Link-for-Mac workflow vs 51.8 MB/s direct QUIC transfers) and audit drop-off between hero and waitlist form.
+- **Re-scope:** Interview early responders to identify whether pricing ($19.99/yr or $39.99 lifetime after 7-day trial), OEM coverage, or specific workflows caused hesitation.
 
 ### 2. Android OEM & macOS Distribution Goals
 
-Android OEM background battery/Doze policies vary drastically. Before launching Google Play's **14-day closed test** (minimum 12+ opted-in testers), aim for a balanced real-device waitlist cohort:
+Android OEM background battery/Doze policies vary drastically. Before launching Google Play's **14-day closed test** (minimum 12+ continuously opted-in testers), target a balanced real-device waitlist cohort:
 
 | Android OEM | Waitlist Target Share | Minimum Closed-Test Cohort | Why It Matters |
 | --- | --- | --- | --- |
@@ -44,13 +45,13 @@ Android OEM background battery/Doze policies vary drastically. Before launching 
 **macOS Version Coverage Goals:**
 - **macOS 14 Sonoma:** >= 15% of testers (minimum baseline compatibility)
 - **macOS 15 Sequoia:** >= 50% of testers (primary install base)
-- **macOS 26/27:** >= 20% of testers (current/next-gen AppKit/SwiftUI menu-bar & Network.framework verification)
+- **macOS 26/27:** >= 20% of testers (current/next-gen SwiftUI menu-bar & Network.framework verification)
 
 Use the local smoke-test panel (or exported CSV) to monitor OEM distribution in real time and direct recruitment toward any underrepresented OEM before Week 2.
 
 ### 3. Primary Use-Case Signal Tracking
 
-Each signup selects one or more primary use cases (`notifications`, `clipboard`, `file-transfers`, `tailscale-lan`, `replace-cloud`). Track which two capabilities rank highest so onboarding defaults, App Store screenshots, and Demo Mode walkthroughs emphasize the workflows users care about most.
+Each signup selects one or more primary use cases (`notifications`, `clipboard`, `file-transfers`, `phone-status`, `remote-actions`, `tailscale-lan`, `replace-cloud`). Track which capabilities rank highest so onboarding defaults, App Store screenshots, and Demo Mode walkthroughs emphasize top user demand.
 
 ---
 
@@ -62,10 +63,10 @@ Each signup selects one or more primary use cases (`notifications`, `clipboard`,
 
 ### Product Privacy Claims Checked Against Architecture
 
-- **End-to-end encrypted peer-to-peer QUIC (`wayspan/sync/1`):** Paired devices talk directly over LAN, Tailscale HTTPS, or iroh direct QUIC with mutual device authentication and replay protection.
-- **Zero cloud account & zero message/file storage:** No login server and no developer database storing notifications, clipboard contents, or transferred files.
-- **No OTP scraping:** Android 13+/15 blocks sensitive OTP notifications for non-companion apps; Wayspan respects OS redaction and explicitly drops sensitive OTP notifications rather than abusing Accessibility permissions.
-- **Blind relay fallback only:** When strict NAT requires relaying, the self-hosted `iroh-relay` forwards encrypted packets and public NodeIds only, with zero payload inspection or payload logging.
+- **End-to-end encrypted peer-to-peer QUIC (`brimdrop/sync/1`):** Paired devices authenticate mutually via one-time `brimdrop://pair` QR keys with 128-bit sliding-window replay protection and `±300s` clock-skew guards.
+- **Zero cloud account & zero message/file storage:** No login server and no developer database storing notifications, clipboard history, or photos.
+- **No OTP scraping:** Android 13+/15 blocks sensitive OTP notifications for non-companion apps; Brimdrop respects OS redaction and explicitly drops sensitive OTP notifications rather than requesting invasive Accessibility workarounds.
+- **Blind relay fallback only:** When strict NAT requires relaying, `relay.brimdrop.app` (`iroh-relay v1.6.0`) forwards encrypted packets and public NodeIds only — zero payload decryption and zero payload logging.
 - **Landing page hygiene:** Zero third-party analytics scripts, zero external CDN requests, and an off-screen honeypot field (`company_website`) that rejects automated form spam before queueing or posting.
 
 ### Waitlist Data Retention & Deletion
@@ -80,15 +81,15 @@ Each signup selects one or more primary use cases (`notifications`, `clipboard`,
 
 ### Default Mode (Day 1–2 Offline / Local Smoke Test)
 
-When `window.WAYSPAN_WAITLIST_ENDPOINT` is unset, submissions validate strictly on the client, reject honeypot spam, deduplicate by normalized email, and save to `localStorage` under `wayspan_waitlist_queue_v1`. Use the **Export JSON** and **Export CSV** buttons in the **Local Smoke-Test Queue** panel to inspect captured records.
+When `window.BRIMDROP_WAITLIST_ENDPOINT` is unset, submissions validate strictly on the client, reject honeypot spam, deduplicate by normalized email, and save to `localStorage` under `brimdrop_waitlist_queue_v1`. Use the **Export JSON** and **Export CSV** buttons in the **Local Smoke-Test Queue** panel to inspect captured records.
 
 ### Connecting Formspree or a Custom JSON Webhook
 
-Set `window.WAYSPAN_WAITLIST_ENDPOINT` before `app.js` loads (for example via an inline config tag in `index.html` at deploy time or a small `config.js` loaded ahead of `app.js`):
+Set `window.BRIMDROP_WAITLIST_ENDPOINT` before `app.js` loads:
 
 ```html
 <script>
-  window.WAYSPAN_WAITLIST_ENDPOINT = "https://formspree.io/f/YOUR_FORM_ID";
+  window.BRIMDROP_WAITLIST_ENDPOINT = "https://formspree.io/f/YOUR_FORM_ID";
 </script>
 <script src="app.js" defer></script>
 ```
@@ -103,9 +104,9 @@ Set `window.WAYSPAN_WAITLIST_ENDPOINT` before `app.js` loads (for example via an
   "androidOemLabel": "Samsung",
   "macosVersion": "macos-15-sequoia",
   "macosVersionLabel": "15 Sequoia",
-  "useCases": ["notifications", "file-transfers"],
-  "source": "wayspan-landing",
-  "submittedAt": "2026-12-05T09:15:00.000Z"
+  "useCases": ["notifications", "file-transfers", "phone-status"],
+  "source": "brimdrop-landing",
+  "submittedAt": "2026-12-05T14:20:00.000Z"
 }
 ```
 
@@ -138,7 +139,7 @@ npx --yes serve landing -l 8080
 
 ## Static Deployment Commands
 
-> Note: Run these commands only when you are ready to publish publicly after reviewing diffs and setting `window.WAYSPAN_WAITLIST_ENDPOINT`.
+> Note: Run these commands only when you are ready to publish publicly after reviewing diffs and setting `window.BRIMDROP_WAITLIST_ENDPOINT`.
 
 ### Option A: Cloudflare Pages (Recommended)
 
@@ -147,15 +148,15 @@ npx --yes serve landing -l 8080
 npx wrangler login
 
 # 2. Create the Pages project (one-time)
-npx wrangler pages project create wayspan-landing --production-branch main
+npx wrangler pages project create brimdrop-landing --production-branch main
 
 # 3. Deploy the static landing/ directory
-npx wrangler pages deploy landing --project-name wayspan-landing
+npx wrangler pages deploy landing --project-name brimdrop-landing
 ```
 
 ### Option B: GitHub Pages
 
-Using a static branch publish from `landing/` via a temporary git worktree (keeps `main` clean and publishes only the static files):
+Publish the static `landing/` directory to `gh-pages` while keeping `main` clean:
 
 ```bash
 # 1. Verify before publishing

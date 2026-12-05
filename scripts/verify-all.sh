@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Wayspan Unified End-to-End Verification Suite
+# Brimdrop Unified End-to-End Verification Suite
 # =============================================================================
 # Runs all 7 local verification gates from repository root:
 #   1. Landing page & waitlist Node verification
-#   2. Rust core workspace unit tests (wayspan-core + wayspan-ffi)
-#   3. Real iroh v1.6.0 QUIC spike & HoL benchmarks (wayspan-bench)
+#   2. Rust core workspace clippy (-D warnings) + unit tests (brimdrop-core + brimdrop-ffi)
+#   3. Real iroh v1.6.0 QUIC spike & HoL benchmarks (brimdrop-bench)
 #   4. Native macOS App Sandbox release archive validation + XCTest suite
 #   5. Native Android Rust sync, release unit tests, R8 APK, 16 KB align & perms
 #   6. Relay TOML/YAML config validation + OEM overnight ADB harness dry-run
-#   7. Trademark & hygiene audit (zero andmac / t3code / T3 Code / cloudflared in apps/UI)
+#   7. Trademark, anti-slop, path hygiene & bespoke brand asset audit
 # =============================================================================
 
 set -euo pipefail
@@ -21,7 +21,7 @@ cd "$REPO_ROOT"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 
-TMP_LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/wayspan-verify-all.XXXXXX")"
+TMP_LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/brimdrop-verify-all.XXXXXX")"
 cleanup() {
     rm -rf "$TMP_LOG_DIR"
 }
@@ -50,9 +50,15 @@ step_1_landing() {
 }
 
 # -----------------------------------------------------------------------------
-# Step 2: Rust workspace unit tests
+# Step 2: Rust workspace clippy (-D warnings) + unit tests
 # -----------------------------------------------------------------------------
 step_2_rust_tests() {
+    echo "--> [2a] Running cargo clippy --workspace --all-targets -- -D warnings..."
+    (cd "$REPO_ROOT/core" && cargo clippy --workspace --all-targets -- -D warnings)
+    echo "PASS: cargo clippy exited with 0 warnings."
+
+    echo ""
+    echo "--> [2b] Running cargo test --workspace..."
     (cd "$REPO_ROOT/core" && cargo test --workspace)
 }
 
@@ -60,7 +66,7 @@ step_2_rust_tests() {
 # Step 3: Real iroh spike benchmarks
 # -----------------------------------------------------------------------------
 step_3_iroh_bench() {
-    (cd "$REPO_ROOT/core" && cargo run --release -p wayspan-bench)
+    (cd "$REPO_ROOT/core" && cargo run --release -p brimdrop-bench)
 }
 
 # -----------------------------------------------------------------------------
@@ -70,11 +76,17 @@ step_4_macos() {
     echo "--> [4a] Validating macOS App Sandbox Release .xcarchive..."
     DEVELOPER_DIR="$DEVELOPER_DIR" "$REPO_ROOT/macos/scripts/validate-sandbox-archive.sh"
 
+    local mac_bin="$REPO_ROOT/macos/build/Brimdrop.xcarchive/Products/Applications/Brimdrop.app/Contents/MacOS/Brimdrop"
+    if [[ -f "$mac_bin" ]]; then
+        echo "MACOS_ARCHIVE_BINARY_BYTES=$(stat -f "%z" "$mac_bin")"
+        ls -lh "$mac_bin"
+    fi
+
     echo ""
     echo "--> [4b] Running macOS XCTest suite (arm64)..."
     DEVELOPER_DIR="$DEVELOPER_DIR" xcodebuild test \
-        -project "$REPO_ROOT/macos/Wayspan.xcodeproj" \
-        -scheme Wayspan \
+        -project "$REPO_ROOT/macos/Brimdrop.xcodeproj" \
+        -scheme Brimdrop \
         -destination 'platform=macOS,arch=arm64' \
         -derivedDataPath "$REPO_ROOT/macos/DerivedData" \
         CODE_SIGN_IDENTITY="-" \
@@ -99,6 +111,8 @@ step_5_android() {
         echo "ERROR: Expected release APK not found at $apk_path" >&2
         return 1
     fi
+    echo "ANDROID_RELEASE_APK_BYTES=$(stat -f "%z" "$apk_path")"
+    ls -lh "$apk_path"
 
     local build_tools_dir=""
     if [[ -d "$ANDROID_HOME/build-tools" ]]; then
@@ -113,12 +127,12 @@ step_5_android() {
     local zipalign_out
     zipalign_out="$("$build_tools_dir/zipalign" -c -P 16 -v 4 "$apk_path")"
     printf '%s\n' "$zipalign_out" | grep -E 'lib/.*\.so|Verification'
-    if ! printf '%s\n' "$zipalign_out" | grep -q 'lib/arm64-v8a/libwayspan_ffi.so (OK'; then
-        echo "ERROR: arm64-v8a libwayspan_ffi.so missing or not 16 KB aligned in APK" >&2
+    if ! printf '%s\n' "$zipalign_out" | grep -q 'lib/arm64-v8a/libbrimdrop_ffi.so (OK'; then
+        echo "ERROR: arm64-v8a libbrimdrop_ffi.so missing or not 16 KB aligned in APK" >&2
         return 1
     fi
-    if ! printf '%s\n' "$zipalign_out" | grep -q 'lib/x86_64/libwayspan_ffi.so (OK'; then
-        echo "ERROR: x86_64 libwayspan_ffi.so missing or not 16 KB aligned in APK" >&2
+    if ! printf '%s\n' "$zipalign_out" | grep -q 'lib/x86_64/libbrimdrop_ffi.so (OK'; then
+        echo "ERROR: x86_64 libbrimdrop_ffi.so missing or not 16 KB aligned in APK" >&2
         return 1
     fi
 
@@ -218,19 +232,19 @@ PY
 }
 
 # -----------------------------------------------------------------------------
-# Step 7: Trademark & hygiene audit
+# Step 7: Trademark, anti-slop, path hygiene & bespoke brand asset audit
 # -----------------------------------------------------------------------------
 step_7_trademark_hygiene() {
-    echo "--> [7a] Scanning macOS app, Android app, and Landing UI for forbidden terms (andmac / t3code / T3 Code / cloudflared)..."
+    echo "--> [7a] Scanning macOS app, Android app, and Landing UI for forbidden terms (wayspan / pairspan / andmac / t3code / T3 Code / cloudflared)..."
     local hits=""
     set +e
-    hits="$(grep -rnI -iE 'andmac|t3code|t3 code|cloudflared' \
+    hits="$(grep -rnI -iE 'wayspan|pairspan|andmac|t3code|t3 code|cloudflared' \
         --exclude-dir=jniLibs \
         --exclude-dir=build \
         --exclude-dir=DerivedData \
         --exclude='*.a' \
         --exclude='*.so' \
-        "$REPO_ROOT/macos/Wayspan" \
+        "$REPO_ROOT/macos/Brimdrop" \
         "$REPO_ROOT/macos/project.yml" \
         "$REPO_ROOT/android/app/src/main" \
         "$REPO_ROOT/android/app/build.gradle.kts" \
@@ -245,12 +259,87 @@ step_7_trademark_hygiene() {
         printf '%s\n' "$hits" >&2
         return 1
     fi
-    echo "PASS: Zero andmac / t3code / T3 Code / cloudflared references in macos/Wayspan/, android/app/src/main/, project configs, or landing/ UI."
+    echo "PASS: Zero wayspan / pairspan / andmac / t3code / T3 Code / cloudflared references in macos/Brimdrop/, android/app/src/main/, project configs, or landing/ UI."
 
-    echo "--> [7b] Confirming clean Wayspan bundle & application identifiers..."
-    grep -q 'PRODUCT_BUNDLE_IDENTIFIER: com.wayspan.app' "$REPO_ROOT/macos/project.yml"
-    grep -q 'applicationId = "com.wayspan.android"' "$REPO_ROOT/android/app/build.gradle.kts"
-    echo "PASS: Bundle/package IDs verified (com.wayspan.app, com.wayspan.android)."
+    echo "--> [7b] Confirming clean Brimdrop bundle & application identifiers..."
+    grep -q 'PRODUCT_BUNDLE_IDENTIFIER: com.brimdrop.app' "$REPO_ROOT/macos/project.yml"
+    grep -q 'applicationId = "com.brimdrop.android"' "$REPO_ROOT/android/app/build.gradle.kts"
+    echo "PASS: Bundle/package IDs verified (com.brimdrop.app, com.brimdrop.android)."
+
+    echo "--> [7c] Auditing macOS & Android UI for zero purple/magenta AI slop..."
+    local purple_hits=""
+    set +e
+    purple_hits="$(grep -rnI -iE 'purple|magenta|#7c3aed|#8b5cf6|#a855f7|#9333ea|#6d28d9|0xff7c3aed|0xff8b5cf6|0xffa855f7|0xff6650a4|0xffd0bcff' \
+        --exclude-dir=Generated \
+        "$REPO_ROOT/macos/Brimdrop" \
+        "$REPO_ROOT/android/app/src/main/java/com/brimdrop/android/ui" 2>/dev/null)"
+    local purple_rc=$?
+    set -e
+    if [[ $purple_rc -eq 0 && -n "$purple_hits" ]]; then
+        echo "ERROR: Disallowed purple/magenta UI styling detected:" >&2
+        printf '%s\n' "$purple_hits" >&2
+        return 1
+    fi
+    echo "PASS: Zero purple/magenta UI slop in macOS & Android UI."
+
+    echo "--> [7d] Auditing landing/styles.css for zero 'transition: all'..."
+    local trans_hits=""
+    set +e
+    trans_hits="$(grep -rnI -iE 'transition[[:space:]]*:[[:space:]]*all\b' "$REPO_ROOT/landing/styles.css" 2>/dev/null)"
+    local trans_rc=$?
+    set -e
+    if [[ $trans_rc -eq 0 && -n "$trans_hits" ]]; then
+        echo "ERROR: Disallowed 'transition: all' found in landing/styles.css:" >&2
+        printf '%s\n' "$trans_hits" >&2
+        return 1
+    fi
+    echo "PASS: Zero 'transition: all' rules in landing/styles.css."
+
+    echo "--> [7e] Auditing tracked repo files for zero hardcoded local home paths..."
+    local local_home_user
+    local_home_user="$(printf '%s%s' 'yashashwi' 'singhania')"
+    local home_hits=""
+    set +e
+    home_hits="$(grep -rnI -E "(${local_home_user}|/Users/[A-Za-z0-9._-]+/)" \
+        --exclude-dir=.git \
+        --exclude-dir=target \
+        --exclude-dir=build \
+        --exclude-dir=DerivedData \
+        --exclude-dir=.gradle \
+        --exclude-dir=jniLibs \
+        --exclude-dir=dist \
+        --exclude-dir=Generated \
+        "$REPO_ROOT/core" \
+        "$REPO_ROOT/macos/Brimdrop" \
+        "$REPO_ROOT/android/app/src" \
+        "$REPO_ROOT/landing" \
+        "$REPO_ROOT/docs" \
+        "$REPO_ROOT/relay" \
+        "$REPO_ROOT/scripts" \
+        "$REPO_ROOT/README.md" 2>/dev/null)"
+    local home_rc=$?
+    set -e
+    if [[ $home_rc -eq 0 && -n "$home_hits" ]]; then
+        echo "ERROR: Hardcoded local home path detected in tracked repo files:" >&2
+        printf '%s\n' "$home_hits" >&2
+        return 1
+    fi
+    echo "PASS: Zero hardcoded local home paths across tracked repo files."
+
+    echo "--> [7f] Verifying bespoke Brimdrop brand assets exist and are non-empty..."
+    local asset_rel
+    for asset_rel in \
+        "assets/brimdrop-icon-1024.png" \
+        "assets/brimdrop-mark.svg" \
+        "macos/Brimdrop/Resources/Assets.xcassets/AppIcon.appiconset/icon_512x512@2x.png" \
+        "android/app/src/main/res/drawable/ic_launcher_monochrome.xml" \
+        "landing/assets/brimdrop-icon-512.png"; do
+        if [[ ! -s "$REPO_ROOT/$asset_rel" ]]; then
+            echo "ERROR: Missing or empty bespoke brand asset: $asset_rel" >&2
+            return 1
+        fi
+    done
+    echo "PASS: All 5 bespoke Brimdrop brand assets verified present and non-empty."
 }
 
 # -----------------------------------------------------------------------------
@@ -276,7 +365,7 @@ import re, sys
 txt = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 passed = sum(int(m.group(1)) for m in re.finditer(r'test result: ok\. (\d+) passed;', txt))
 failed = sum(int(m.group(1)) for m in re.finditer(r'test result: .*?(\d+) failed;', txt))
-print(f"{passed} passed, {failed} failed")
+print(f"0 clippy warnings; {passed} passed, {failed} failed")
 PY
             ;;
         3)
@@ -301,12 +390,14 @@ PY
 import re, sys
 txt = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 m = re.findall(r"Executed (\d+) tests?, with (\d+) failures?", txt)
+bm = re.search(r"MACOS_ARCHIVE_BINARY_BYTES=(\d+)", txt)
+sz = f" ({int(bm.group(1)) / (1024*1024):.1f} MiB)" if bm else ""
 if m:
-    # Last line matching AndMacTests.xctest summary
+    # Last line matching BrimdropTests.xctest summary
     t, f = m[-1]
-    print(f"Sandbox .xcarchive OK; {t} XCTests, {f} failures")
+    print(f"Sandbox .xcarchive{sz} OK; {t} XCTests, {f} failures")
 else:
-    print("Sandbox .xcarchive OK; XCTests passed")
+    print(f"Sandbox .xcarchive{sz} OK; XCTests passed")
 PY
             ;;
         5)
@@ -314,17 +405,19 @@ PY
 import re, sys
 txt = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 m = re.search(r'ANDROID_UNIT_TESTS_TOTAL=(\d+) FAILURES=(\d+) ERRORS=(\d+)', txt)
+am = re.search(r'ANDROID_RELEASE_APK_BYTES=(\d+)', txt)
+sz = f" ({int(am.group(1)) / (1024*1024):.1f} MiB)" if am else ""
 if m:
-    print(f"{m.group(1)}/{m.group(1)} unit tests; R8 APK 16KB OK; perms clean")
+    print(f"{m.group(1)}/{m.group(1)} tests; R8 APK{sz} 16KB OK; perms clean")
 else:
-    print("Unit tests + R8 APK 16KB + perms OK")
+    print(f"Unit tests + R8 APK{sz} 16KB + perms OK")
 PY
             ;;
         6)
             echo "Harness dry-run OK; 3 TOML + 1 YAML valid"
             ;;
         7)
-            echo "0 forbidden refs; bundle IDs clean"
+            echo "0 forbidden/slop/home refs; 5 brand assets OK"
             ;;
         *)
             echo "Passed"
@@ -370,24 +463,24 @@ run_step() {
     STEP_DETAILS+=("$detail")
 }
 
-echo "Wayspan Unified Verification Suite"
+echo "Brimdrop Unified Verification Suite"
 echo "Repository: $REPO_ROOT"
 echo "Timestamp:  $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
 run_step 1 "Landing Page Verification"                 step_1_landing
-run_step 2 "Rust Core Workspace Unit Tests"            step_2_rust_tests
+run_step 2 "Rust Clippy (-D warnings) & Unit Tests"    step_2_rust_tests
 run_step 3 "Real iroh QUIC Spike Benchmarks"           step_3_iroh_bench
 run_step 4 "macOS Sandbox Archive & XCTest Suite"      step_4_macos
 run_step 5 "Android Release Tests, R8 APK & 16KB/Perms" step_5_android
 run_step 6 "Relay Configs & OEM ADB Harness Dry-Run"   step_6_relay_and_harness
-run_step 7 "Trademark & Hygiene Audit"                 step_7_trademark_hygiene
+run_step 7 "Hygiene, Anti-Slop & Brand Asset Audit"    step_7_trademark_hygiene
 
 SUITE_END_TS="$(date +%s)"
 TOTAL_ELAPSED=$(( SUITE_END_TS - SUITE_START_TS ))
 
 echo ""
 echo "================================================================================"
-echo "  WAYSPAN VERIFICATION SUMMARY (Total elapsed: ${TOTAL_ELAPSED}s)"
+echo "  BRIMDROP VERIFICATION SUMMARY (Total elapsed: ${TOTAL_ELAPSED}s)"
 echo "================================================================================"
 printf "| %-4s | %-44s | %-6s | %-6s | %-58s |\n" "Step" "Verification Gate" "Status" "Time" "Key Result"
 printf "|-%-4s-|-%-44s-|-%-6s-|-%-6s-|-%-58s-|\n" "----" "--------------------------------------------" "------" "------" "----------------------------------------------------------"

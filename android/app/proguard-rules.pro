@@ -1,11 +1,11 @@
 # =============================================================================
-# Wayspan Android Release ProGuard / R8 Rules
+# Brimdrop Android Release ProGuard / R8 Rules
 # =============================================================================
 
 # Keep generated UniFFI bindings, FFI converters, structures, and JNA direct mappings
--keep class uniffi.wayspan_ffi.** { *; }
--keep interface uniffi.wayspan_ffi.** { *; }
--keep enum uniffi.wayspan_ffi.** { *; }
+-keep class uniffi.brimdrop_ffi.** { *; }
+-keep interface uniffi.brimdrop_ffi.** { *; }
+-keep enum uniffi.brimdrop_ffi.** { *; }
 
 # Keep JNA runtime classes, Structure subclasses, Callbacks, and native methods
 -keep class com.sun.jna.** { *; }
@@ -35,7 +35,7 @@
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,Exceptions
 
 # Keep Android service/worker/receiver components
--keep class com.wayspan.android.service.** { *; }
+-keep class com.brimdrop.android.service.** { *; }
 
 # JNA optional AWT/Desktop classes that do not exist on Android
 -dontwarn java.awt.**

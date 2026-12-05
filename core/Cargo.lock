@@ -260,6 +260,55 @@ dependencies = [
 ]
 
 [[package]]
+name = "brimdrop-bench"
+version = "0.1.0"
+dependencies = [
+ "brimdrop-core",
+ "hex",
+ "iroh",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "brimdrop-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "getrandom 0.4.3",
+ "hex",
+ "iroh",
+ "postcard",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "brimdrop-ffi"
+version = "0.1.0"
+dependencies = [
+ "brimdrop-core",
+ "hex",
+ "iroh",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uniffi",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3762,58 +3811,6 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
-]
-
-[[package]]
-name = "wayspan-bench"
-version = "0.1.0"
-dependencies = [
- "hex",
- "iroh",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "wayspan-core",
-]
-
-[[package]]
-name = "wayspan-core"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "bytes",
- "getrandom 0.4.3",
- "hex",
- "iroh",
- "postcard",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "wayspan-ffi"
-version = "0.1.0"
-dependencies = [
- "hex",
- "iroh",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "uniffi",
- "url",
- "wayspan-core",
 ]
 
 [[package]]

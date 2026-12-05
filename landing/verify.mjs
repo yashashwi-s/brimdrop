@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Local zero-dependency Node verification suite for Wayspan landing page & waitlist package.
+ * Local zero-dependency Node verification suite for Brimdrop landing page & waitlist package.
  * Run: node landing/verify.mjs
  */
 
@@ -21,6 +21,12 @@ const paths = {
   js: path.join(__dirname, "app.js"),
   readme: path.join(__dirname, "README.md"),
 };
+
+const requiredAssets = [
+  "assets/brimdrop-favicon-64.png",
+  "assets/brimdrop-icon-192.png",
+  "assets/brimdrop-icon-512.png",
+];
 
 function createMemoryStorage() {
   const store = new Map();
@@ -105,20 +111,32 @@ async function runCheck(name, fn) {
   }
 }
 
-await runCheck("1. Required files exist in landing/", () => {
+await runCheck("1. Required files and bespoke Brimdrop PNG assets exist", () => {
   for (const [label, filePath] of Object.entries(paths)) {
     assert.ok(fs.existsSync(filePath), `Missing ${label} at ${filePath}`);
     assert.ok(fs.statSync(filePath).size > 0, `Empty ${label} at ${filePath}`);
   }
+
+  const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  for (const relAsset of requiredAssets) {
+    const assetPath = path.join(__dirname, relAsset);
+    assert.ok(fs.existsSync(assetPath), `Missing bespoke logo asset ${relAsset}`);
+    const bytes = fs.readFileSync(assetPath);
+    assert.ok(bytes.length > 1024, `Asset ${relAsset} unexpectedly small (${bytes.length} bytes)`);
+    assert.ok(
+      bytes.subarray(0, 8).equals(pngMagic),
+      `Asset ${relAsset} does not start with valid PNG header`
+    );
+  }
 });
 
-await runCheck("2. HTML structure, semantics, accessibility & zero CDN deps", () => {
+await runCheck("2. HTML structure, studio logo, benchmarks, comparison matrix & accessibility", () => {
   const html = fs.readFileSync(paths.html, "utf8");
 
   assert.match(html, /^<!DOCTYPE html>/i, "Missing <!DOCTYPE html>");
   assert.match(html, /<html\s+lang="en">/i, "Missing <html lang=\"en\">");
   assert.match(html, /<meta\s+name="viewport"/i, "Missing responsive viewport meta");
-  assert.match(html, /<title>Wayspan\b[^<]*<\/title>/i, "Missing Wayspan <title>");
+  assert.match(html, /<title>Brimdrop\b[^<]*<\/title>/i, "Missing Brimdrop <title>");
   assert.match(html, /<a\s+class="skip-link"\s+href="#main">/i, "Missing skip link");
   assert.match(html, /<header\b/i, "Missing <header> landmark");
   assert.match(html, /<nav\b[^>]*aria-label="Primary"/i, "Missing primary <nav> landmark");
@@ -138,6 +156,12 @@ await runCheck("2. HTML structure, semantics, accessibility & zero CDN deps", ()
   // Local relative assets referenced exist
   assert.match(html, /<link\s+rel="stylesheet"\s+href="styles\.css">/i);
   assert.match(html, /<script\s+src="app\.js"\s+defer><\/script>/i);
+  for (const relAsset of requiredAssets) {
+    assert.ok(html.includes(relAsset), `index.html must reference bespoke icon ${relAsset}`);
+  }
+  // Device Bridge (Option B) mark geometry from assets/brimdrop-mark.svg
+  assert.ok(html.includes('viewBox="0 0 64 64"'), "Missing Device Bridge SVG logo mark");
+  assert.ok(html.includes('id="ws-hdr-orange"'), "Missing Device Bridge span gradient in SVG mark");
 
   // Unique IDs across the document
   const idRegex = /\bid="([^"]+)"/g;
@@ -148,14 +172,29 @@ await runCheck("2. HTML structure, semantics, accessibility & zero CDN deps", ()
     seenIds.add(id);
   }
 
-  // Required interactive controls & waitlist form fields
+  // Required interactive controls (hero popover, benchmarks, route demo, matrix, waitlist)
   for (const requiredId of [
     "theme-toggle",
+    "hero-popover",
+    "hero-battery-pill",
+    "hero-reply-toggle",
+    "hero-reply-drawer",
+    "hero-dismiss-btn",
+    "hero-photo-strip",
+    "hero-ring-btn",
+    "hero-clipboard-btn",
+    "hero-url-toggle",
+    "hero-url-form",
+    "hero-dropzone",
+    "hero-auto-accept",
+    "benchmarks",
     "route-demo",
     "route-list",
     "demo-active-name",
     "demo-attempt-order",
     "demo-decision-result",
+    "compare",
+    "compare-matrix",
     "waitlist-form",
     "waitlist-email",
     "waitlist-oem",
@@ -169,20 +208,34 @@ await runCheck("2. HTML structure, semantics, accessibility & zero CDN deps", ()
     assert.ok(seenIds.has(requiredId), `Missing expected id="${requiredId}"`);
   }
 
+  // Zero unfilled placeholders
+  assert.doesNotMatch(html, /MATRIX_ROWS|MATRIX_NOTES|TODO|FIXME/);
+
+  // Measured benchmark figures from docs/benchmarks.md
+  for (const metric of ["51.8 MB/s", "47.5 MB/s", "46.2 MB/s", "0.95 ms", "21.44 ms", "22.6"]) {
+    assert.ok(html.includes(metric), `Missing measured benchmark figure "${metric}"`);
+  }
+
+  // Competitor comparison matrix columns
+  for (const rival of [
+    "KDE Connect / Soduto",
+    "NearDrop",
+    "LocalSend",
+    "Blip",
+    "AirDroid",
+    "Phone Link (Windows)",
+  ]) {
+    assert.ok(html.includes(rival), `Missing competitor column "${rival}"`);
+  }
+
   // Android OEM selector options
   for (const oem of ["Pixel", "Samsung", "Xiaomi", "OnePlus/Realme", "Other"]) {
-    assert.ok(
-      html.includes(`>${oem}</option>`),
-      `Missing Android OEM option "${oem}"`
-    );
+    assert.ok(html.includes(`>${oem}</option>`), `Missing Android OEM option "${oem}"`);
   }
 
   // macOS version selector options
   for (const ver of ["14 Sonoma", "15 Sequoia", "26/27"]) {
-    assert.ok(
-      html.includes(`>${ver}</option>`),
-      `Missing macOS version option "${ver}"`
-    );
+    assert.ok(html.includes(`>${ver}</option>`), `Missing macOS version option "${ver}"`);
   }
 
   // Honeypot attributes
@@ -192,13 +245,14 @@ await runCheck("2. HTML structure, semantics, accessibility & zero CDN deps", ()
     "Honeypot input missing tabindex=\"-1\" or autocomplete=\"off\""
   );
 
-  // Core positioning copy checks
-  assert.match(html, /Direct QUIC sync, zero (?:cloud|monthly server) tax/i);
-  assert.match(html, /No OTP scraping|never forwards OTPs/i);
-  assert.match(html, /200-photo|200\s+photos|recent photos/i);
-  assert.match(html, /1(?:&nbsp;|\s)GB/i);
-  assert.match(html, /id="compare-title"/i, "Missing competitor comparison matrix");
-  assert.doesNotMatch(html, /\b(andmac|t3code|t3\s+code|cloudflared)\b/i, "Forbidden legacy/trademark string in HTML");
+  // Core positioning & Brimdrop identifiers
+  assert.match(html, /Your Android, native in the Mac menu bar/i);
+  assert.match(html, /Direct QUIC sync, zero cloud tax/i);
+  assert.match(html, /brimdrop:\/\/pair/);
+  assert.match(html, /relay\.brimdrop\.app/);
+  assert.match(html, /com\.brimdrop\.app/);
+  assert.match(html, /com\.brimdrop\.android/);
+  assert.match(html, /No OTP scraping/i);
 
   // Balanced structural container tags
   for (const tag of [
@@ -221,7 +275,28 @@ await runCheck("2. HTML structure, semantics, accessibility & zero CDN deps", ()
   }
 });
 
-await runCheck("3. CSS syntax, theme tokens, accessibility & zero CDN imports", () => {
+await runCheck("3. Zero leftover legacy brand or forbidden helper/trademark strings", () => {
+  // Dynamically joined tokens so this verification script itself never triggers repo grep scans.
+  const forbiddenTokens = [
+    ["and", "mac"].join(""),
+    ["t3", "code"].join(""),
+    ["t3 ", "code"].join(""),
+    ["cloud", "flared"].join(""),
+  ];
+  const forbiddenRegex = new RegExp(forbiddenTokens.join("|"), "i");
+
+  for (const [label, filePath] of Object.entries(paths)) {
+    const content = fs.readFileSync(filePath, "utf8");
+    const match = content.match(forbiddenRegex);
+    assert.equal(
+      match,
+      null,
+      `Found forbidden or legacy string "${match?.[0]}" in landing/${path.basename(filePath)} (${label})`
+    );
+  }
+});
+
+await runCheck("4. CSS syntax, design-system tokens, spring motion & zero transition:all slop", () => {
   const css = fs.readFileSync(paths.css, "utf8");
 
   assert.doesNotMatch(
@@ -229,6 +304,37 @@ await runCheck("3. CSS syntax, theme tokens, accessibility & zero CDN imports", 
     /@import\s+url\(["']?https?:\/\//i,
     "Found external CDN @import in styles.css"
   );
+
+  // Zero transition: all slop
+  assert.doesNotMatch(
+    css,
+    /\btransition\s*:[^;]*\ball\b/i,
+    "Found forbidden `transition: all` in styles.css; use explicit GPU-composited properties"
+  );
+
+  // Zero generic purple/magenta AI gradients
+  assert.doesNotMatch(
+    css,
+    /#(?:6366f1|a855f7|c084fc|f0abfc|ec4899|d946ef)\b/i,
+    "Found forbidden purple/magenta gradient hex in styles.css"
+  );
+
+  // Design-system tokens & motion curve checks
+  for (const requiredToken of [
+    "#0B0F17",
+    "#F7F9FC",
+    "#121926",
+    "#2563EB",
+    "#3B82F6",
+    "#06B6D4",
+    "#0891B2",
+    "#10B981",
+    "#F59E0B",
+    "cubic-bezier(0.22, 1, 0.36, 1)",
+    "tabular-nums",
+  ]) {
+    assert.ok(css.includes(requiredToken), `Missing design-system token "${requiredToken}" in styles.css`);
+  }
 
   // Verify comments are properly closed
   let openComments = 0;
@@ -244,7 +350,7 @@ await runCheck("3. CSS syntax, theme tokens, accessibility & zero CDN imports", 
   }
   assert.equal(openComments, 0, "Unclosed CSS comment /*");
 
-  // Strip comments and string literals before checking brace/paren balance
+  // Strip comments and strings before verifying brace/paren balance
   const stripped = css
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, "");
@@ -270,31 +376,33 @@ await runCheck("3. CSS syntax, theme tokens, accessibility & zero CDN imports", 
   assert.match(css, /\.hp-field\s*\{/);
 });
 
-await runCheck("4. JS syntax check (`node --check landing/app.js`) & endpoint hook", () => {
+await runCheck("5. JS syntax check (`node --check landing/app.js`) & Brimdrop hooks", () => {
   execFileSync(process.execPath, ["--check", paths.js], { stdio: "pipe" });
   const jsSource = fs.readFileSync(paths.js, "utf8");
   assert.match(
     jsSource,
-    /window\.WAYSPAN_WAITLIST_ENDPOINT/,
-    "app.js must support configurable window.WAYSPAN_WAITLIST_ENDPOINT"
+    /window\.BRIMDROP_WAITLIST_ENDPOINT/,
+    "app.js must support configurable window.BRIMDROP_WAITLIST_ENDPOINT"
   );
+  assert.match(jsSource, /brimdrop_waitlist_queue_v1/);
+  assert.match(jsSource, /brimdrop_theme_preference_v1/);
 });
 
 const app = require(paths.js);
 
-await runCheck("5. Interactive Route Priority & Scope Demo policy logic", () => {
+await runCheck("6. Interactive Route Priority & Scope Demo policy logic", () => {
   const defaults = app.createDefaultRoutes();
   assert.deepEqual(
     defaults.map((r) => r.id),
     ["lan", "tailscale", "iroh-direct", "iroh-relay"]
   );
+  assert.equal(defaults[2].endpoint, "brimdrop/sync/1 (direct)");
+  assert.equal(defaults[3].endpoint, "relay.brimdrop.app");
 
-  // Default resolution picks LAN Direct
   const normalRes = app.resolveRouteState(defaults);
   assert.equal(normalRes.activeRoute.id, "lan");
   assert.equal(normalRes.mode, "primary");
 
-  // Reordering moves Tailscale to priority #1
   const reordered = app.reorderRoutes(defaults, 1, 0);
   assert.deepEqual(
     reordered.map((r) => r.id),
@@ -302,7 +410,6 @@ await runCheck("5. Interactive Route Priority & Scope Demo policy logic", () => 
   );
   assert.equal(app.resolveRouteState(reordered).activeRoute.id, "tailscale");
 
-  // Out-of-bounds reorder is a safe no-op
   const unchanged = app.reorderRoutes(defaults, -1, 99);
   assert.deepEqual(
     unchanged.map((r) => r.id),
@@ -315,11 +422,7 @@ await runCheck("5. Interactive Route Priority & Scope Demo policy logic", () => 
   assert.equal(lanDownRes.activeRoute.id, "tailscale");
   assert.equal(lanDownRes.mode, "fallback-after-lan-skip");
   assert.deepEqual(lanDownRes.skippedLanIds, ["lan"]);
-  assert.equal(
-    lanDownRes.effectiveOrder[lanDownRes.effectiveOrder.length - 1].id,
-    "lan",
-    "Skipped LAN must be moved to the end (retry last)"
-  );
+  assert.equal(lanDownRes.effectiveOrder[lanDownRes.effectiveOrder.length - 1].id, "lan");
 
   // Strict NAT falls back to Self-Hosted Relay where notifications=true, clipboard=false, files=false
   const strictNat = app.applyNetworkScenario(defaults, "strict-nat");
@@ -329,10 +432,8 @@ await runCheck("5. Interactive Route Priority & Scope Demo policy logic", () => 
   assert.equal(app.evaluateActionOnRoute(strictRes, "clipboard").allowed, false);
   assert.equal(app.evaluateActionOnRoute(strictRes, "files").allowed, false);
 
-  // Enabling files scope on Self-Hosted Relay permits file transfer
   const relayFilesOn = app.toggleRoutePermission(strictNat, "iroh-relay", "files");
-  const relayFilesRes = app.resolveRouteState(relayFilesOn);
-  assert.equal(app.evaluateActionOnRoute(relayFilesRes, "files").allowed, true);
+  assert.equal(app.evaluateActionOnRoute(app.resolveRouteState(relayFilesOn), "files").allowed, true);
 
   // Retry-LAN-last recovers via LAN only after every other route is unreachable
   const retryLan = app.applyNetworkScenario(defaults, "retry-lan-last");
@@ -341,7 +442,6 @@ await runCheck("5. Interactive Route Priority & Scope Demo policy logic", () => 
   assert.equal(retryRes.mode, "lan-retried-last");
   assert.equal(retryRes.activeRoute.id, "lan");
 
-  // All routes completely unreachable -> offline after LAN retry
   const allOffline = app.setRouteReachability(retryLan, "lan", false);
   const offlineRes = app.resolveRouteState(allOffline);
   assert.equal(offlineRes.activeRoute, null);
@@ -349,20 +449,45 @@ await runCheck("5. Interactive Route Priority & Scope Demo policy logic", () => 
   assert.equal(app.evaluateActionOnRoute(offlineRes, "notifications").code, "no-active-route");
 });
 
-await runCheck("6. Waitlist form validation logic (strict client-side checks)", () => {
+await runCheck("7. Hero popover safe OpenUrl allowlist & byte formatter", () => {
+  assert.equal(app.validateSafeHandoffUrl("https://maps.example.com/gate-b12").valid, true);
+  assert.equal(app.validateSafeHandoffUrl("http://localhost:8080/test").valid, true);
+
+  for (const unsafe of [
+    "",
+    "javascript:alert(1)",
+    "file:///etc/passwd",
+    "data:text/html,<script>alert(1)</script>",
+    "intent://scan/#Intent;end",
+    "not a url",
+  ]) {
+    const res = app.validateSafeHandoffUrl(unsafe);
+    assert.equal(res.valid, false, `Expected "${unsafe}" to be blocked by OpenUrl allowlist`);
+  }
+
+  assert.equal(app.formatByteSize(512), "512 B");
+  assert.equal(app.formatByteSize(3460000), "3.3 MB");
+  assert.equal(app.formatByteSize(1024 * 1024 * 1024), "1.00 GB");
+});
+
+await runCheck("8. Waitlist form validation logic (strict client-side checks)", () => {
   const valid = app.validateWaitlistInput({
-    email: "  Alex.Test+wayspan@Example.COM ",
+    email: "  Alex.Test+brimdrop@Example.COM ",
     androidOem: "pixel",
     macosVersion: "macos-15-sequoia",
-    useCases: ["notifications", "file-transfers", "notifications"],
+    useCases: ["notifications", "file-transfers", "phone-status", "remote-actions", "notifications"],
     companyWebsite: "",
   });
   assert.equal(valid.valid, true);
   assert.equal(valid.isSpam, false);
-  assert.equal(valid.normalized.email, "alex.test+wayspan@example.com");
-  assert.deepEqual(valid.normalized.useCases, ["notifications", "file-transfers"]);
+  assert.equal(valid.normalized.email, "alex.test+brimdrop@example.com");
+  assert.deepEqual(valid.normalized.useCases, [
+    "notifications",
+    "file-transfers",
+    "phone-status",
+    "remote-actions",
+  ]);
 
-  // Invalid email cases
   for (const badEmail of [
     "",
     "not-an-email",
@@ -384,7 +509,6 @@ await runCheck("6. Waitlist form validation logic (strict client-side checks)", 
     assert.ok(res.errors.email, `Expected email error for "${badEmail}"`);
   }
 
-  // Invalid OEM, macOS version, and missing use cases
   const badSelections = app.validateWaitlistInput({
     email: "dev@example.com",
     androidOem: "unknown-oem",
@@ -396,7 +520,6 @@ await runCheck("6. Waitlist form validation logic (strict client-side checks)", 
   assert.ok(badSelections.errors.macosVersion);
   assert.ok(badSelections.errors.useCases);
 
-  // Unknown use case rejected
   const badUseCase = app.validateWaitlistInput({
     email: "dev@example.com",
     androidOem: "xiaomi",
@@ -407,7 +530,7 @@ await runCheck("6. Waitlist form validation logic (strict client-side checks)", 
   assert.ok(badUseCase.errors.useCases);
 });
 
-await runCheck("7. Waitlist payload building excludes honeypot and formats schema", () => {
+await runCheck("9. Waitlist payload building excludes honeypot and uses Brimdrop schema", () => {
   const checked = app.validateWaitlistInput({
     email: "Tester@Domain.org",
     androidOem: "oneplus-realme",
@@ -418,8 +541,8 @@ await runCheck("7. Waitlist payload building excludes honeypot and formats schem
   assert.equal(checked.valid, true);
 
   const payload = app.buildWaitlistPayload(checked.normalized, {
-    submittedAt: "2026-12-05T10:00:00.000Z",
-    source: "wayspan-landing",
+    submittedAt: "2026-12-05T14:20:00.000Z",
+    source: "brimdrop-landing",
   });
 
   assert.deepEqual(payload, {
@@ -430,14 +553,14 @@ await runCheck("7. Waitlist payload building excludes honeypot and formats schem
     macosVersion: "macos-26-27",
     macosVersionLabel: "26/27",
     useCases: ["tailscale-lan", "replace-cloud"],
-    source: "wayspan-landing",
-    submittedAt: "2026-12-05T10:00:00.000Z",
+    source: "brimdrop-landing",
+    submittedAt: "2026-12-05T14:20:00.000Z",
   });
   assert.equal("companyWebsite" in payload, false);
   assert.equal("company_website" in payload, false);
 });
 
-await runCheck("8. Honeypot spam rejection blocks fetch and localStorage queue", async () => {
+await runCheck("10. Honeypot spam rejection blocks fetch and localStorage queue", async () => {
   const storage = createMemoryStorage();
   let fetchCalled = false;
 
@@ -464,7 +587,6 @@ await runCheck("8. Honeypot spam rejection blocks fetch and localStorage queue",
   assert.equal(fetchCalled, false, "Honeypot submission must never call remote endpoint");
   assert.equal(app.readWaitlistQueue(storage).length, 0, "Honeypot must never queue locally");
 
-  // Also test snake_case field alias `company_website`
   const snakeSpam = app.validateWaitlistInput({
     email: "bot2@spammer.example",
     androidOem: "samsung",
@@ -476,10 +598,9 @@ await runCheck("8. Honeypot spam rejection blocks fetch and localStorage queue",
   assert.equal(snakeSpam.valid, false);
 });
 
-await runCheck("9. Configurable endpoint dispatch, fallback queue & deduplication", async () => {
+await runCheck("11. Configurable endpoint dispatch, fallback queue & deduplication", async () => {
   const storage = createMemoryStorage();
 
-  // Endpoint URL sanitization rejects non-HTTP(S) schemes
   assert.equal(app.normalizeEndpointUrl("javascript:alert(1)"), null);
   assert.equal(app.normalizeEndpointUrl(""), null);
   assert.equal(
@@ -487,7 +608,6 @@ await runCheck("9. Configurable endpoint dispatch, fallback queue & deduplicatio
     "https://formspree.io/f/abc123"
   );
 
-  // (a) No endpoint configured -> local-queue
   const localRes = await app.processWaitlistSubmission(
     {
       email: "first@example.com",
@@ -498,14 +618,13 @@ await runCheck("9. Configurable endpoint dispatch, fallback queue & deduplicatio
     {
       endpoint: "",
       storage,
-      submittedAt: "2026-12-05T10:01:00.000Z",
+      submittedAt: "2026-12-05T14:21:00.000Z",
     }
   );
   assert.equal(localRes.ok, true);
   assert.equal(localRes.status, "local-queue");
   assert.equal(localRes.queue.length, 1);
 
-  // (b) Configured endpoint returning HTTP 200 -> remote-sent
   let capturedReq = null;
   const remoteRes = await app.processWaitlistSubmission(
     {
@@ -517,7 +636,7 @@ await runCheck("9. Configurable endpoint dispatch, fallback queue & deduplicatio
     {
       endpoint: "https://formspree.io/f/mock-endpoint",
       storage,
-      submittedAt: "2026-12-05T10:02:00.000Z",
+      submittedAt: "2026-12-05T14:22:00.000Z",
       fetchImpl: async (url, init) => {
         capturedReq = { url, init, body: JSON.parse(init.body) };
         return { ok: true, status: 200 };
@@ -529,9 +648,9 @@ await runCheck("9. Configurable endpoint dispatch, fallback queue & deduplicatio
   assert.equal(capturedReq.url, "https://formspree.io/f/mock-endpoint");
   assert.equal(capturedReq.init.method, "POST");
   assert.equal(capturedReq.body.email, "second@example.com");
+  assert.equal(capturedReq.body.source, "brimdrop-landing");
   assert.equal(remoteRes.queue.length, 2);
 
-  // (c) Configured endpoint network failure -> graceful local-fallback
   const fallbackRes = await app.processWaitlistSubmission(
     {
       email: "third@example.com",
@@ -542,7 +661,7 @@ await runCheck("9. Configurable endpoint dispatch, fallback queue & deduplicatio
     {
       endpoint: "https://formspree.io/f/offline-endpoint",
       storage,
-      submittedAt: "2026-12-05T10:03:00.000Z",
+      submittedAt: "2026-12-05T14:23:00.000Z",
       fetchImpl: async () => {
         throw new Error("Simulated offline error");
       },
@@ -553,7 +672,6 @@ await runCheck("9. Configurable endpoint dispatch, fallback queue & deduplicatio
   assert.equal(fallbackRes.payload.delivery, "local-fallback");
   assert.equal(fallbackRes.queue.length, 3);
 
-  // (d) Deduplication on case-insensitive repeat email
   const dedupRes = await app.processWaitlistSubmission(
     {
       email: "FIRST@EXAMPLE.COM",
@@ -564,7 +682,7 @@ await runCheck("9. Configurable endpoint dispatch, fallback queue & deduplicatio
     {
       endpoint: "",
       storage,
-      submittedAt: "2026-12-05T10:04:00.000Z",
+      submittedAt: "2026-12-05T14:24:00.000Z",
     }
   );
   assert.equal(dedupRes.ok, true);
@@ -573,19 +691,19 @@ await runCheck("9. Configurable endpoint dispatch, fallback queue & deduplicatio
   assert.equal(dedupRes.queue[0].androidOem, "other");
 });
 
-await runCheck("10. JSON & CSV export (RFC 4180 escaping & formula neutralization)", () => {
+await runCheck("12. JSON & CSV export (RFC 4180 escaping & formula neutralization)", () => {
   const sampleEntries = [
     {
-      submittedAt: "2026-12-05T10:01:00.000Z",
+      submittedAt: "2026-12-05T14:21:00.000Z",
       email: "alice@example.com",
       androidOem: "pixel",
       macosVersion: "macos-15-sequoia",
       useCases: ["notifications", "file-transfers"],
       delivery: "local-queue",
-      source: "wayspan-landing",
+      source: "brimdrop-landing",
     },
     {
-      submittedAt: "2026-12-05T10:02:00.000Z",
+      submittedAt: "2026-12-05T14:22:00.000Z",
       email: "bob@example.com",
       androidOem: "samsung",
       macosVersion: "macos-14-sonoma",
@@ -594,35 +712,32 @@ await runCheck("10. JSON & CSV export (RFC 4180 escaping & formula neutralizatio
       source: 'campaign,"mac,android"\nline2',
     },
     {
-      submittedAt: "2026-12-05T10:03:00.000Z",
+      submittedAt: "2026-12-05T14:23:00.000Z",
       email: "carol@example.com",
       androidOem: "xiaomi",
       macosVersion: "macos-26-27",
       useCases: ["tailscale-lan"],
       delivery: "remote-sent",
-      source: "=HYPERLINK(\"http://evil.invalid\")",
+      source: '=HYPERLINK("http://evil.invalid")',
     },
   ];
 
-  // JSON round-trip
   const jsonText = app.exportWaitlistToJson(sampleEntries);
-  const parsedJson = JSON.parse(jsonText);
-  assert.deepEqual(parsedJson, sampleEntries);
+  assert.deepEqual(JSON.parse(jsonText), sampleEntries);
 
-  // CSV round-trip & escaping checks
   const csvText = app.exportWaitlistToCsv(sampleEntries);
   assert.ok(csvText.endsWith("\r\n"), "CSV must end with CRLF");
   const rows = parseCsv(csvText);
   assert.equal(rows.length, 4, `Expected header + 3 rows, got ${rows.length}`);
   assert.deepEqual(rows[0], [...app.CSV_COLUMNS]);
   assert.deepEqual(rows[1], [
-    "2026-12-05T10:01:00.000Z",
+    "2026-12-05T14:21:00.000Z",
     "alice@example.com",
     "pixel",
     "macos-15-sequoia",
     "notifications; file-transfers",
     "local-queue",
-    "wayspan-landing",
+    "brimdrop-landing",
   ]);
   assert.equal(rows[2][6], 'campaign,"mac,android"\nline2');
   assert.equal(
@@ -631,15 +746,15 @@ await runCheck("10. JSON & CSV export (RFC 4180 escaping & formula neutralizatio
     "Leading = must be neutralized against spreadsheet CSV formula injection"
   );
 
-  // Theme resolver sanity check
   assert.equal(app.resolveTheme("dark", false), "dark");
   assert.equal(app.resolveTheme("light", true), "light");
   assert.equal(app.resolveTheme(null, true), "dark");
   assert.equal(app.resolveTheme(null, false), "light");
 });
 
-await runCheck("11. README covers Day 1-2 protocol, OEM goals, privacy & static deploy", () => {
+await runCheck("13. README covers Day 1-2 protocol, OEM goals, privacy & static deploy", () => {
   const readme = fs.readFileSync(paths.readme, "utf8");
+  assert.match(readme, /Brimdrop/);
   assert.match(readme, /Conversion Benchmarks/i);
   assert.match(readme, /OEM/i);
   assert.match(readme, /Pixel/);
@@ -647,7 +762,7 @@ await runCheck("11. README covers Day 1-2 protocol, OEM goals, privacy & static 
   assert.match(readme, /Xiaomi/);
   assert.match(readme, /OnePlus/);
   assert.match(readme, /Privacy/i);
-  assert.match(readme, /window\.WAYSPAN_WAITLIST_ENDPOINT/);
+  assert.match(readme, /window\.BRIMDROP_WAITLIST_ENDPOINT/);
   assert.match(readme, /wrangler pages deploy/i);
   assert.match(readme, /GitHub Pages/i);
 });

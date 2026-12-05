@@ -1,6 +1,6 @@
-name: Wayspan
+name: Brimdrop
 options:
-  bundleIdPrefix: com.wayspan
+  bundleIdPrefix: com.brimdrop
   deploymentTarget:
     macOS: "14.0"
   xcodeVersion: "16.0"
@@ -18,25 +18,25 @@ settings:
     GENERATE_INFOPLIST_FILE: NO
 
 targets:
-  Wayspan:
+  Brimdrop:
     type: application
     platform: macOS
     deploymentTarget: "14.0"
     sources:
-      - path: Wayspan
+      - path: Brimdrop
         excludes:
           - "Resources/Info.plist"
-          - "Resources/Wayspan.entitlements"
+          - "Resources/Brimdrop.entitlements"
           - "Resources/Products.storekit"
           - "Bridge/Generated/*.a"
           - "Bridge/Generated/*.h"
           - "Bridge/Generated/*.modulemap"
     settings:
       base:
-        PRODUCT_NAME: Wayspan
-        PRODUCT_BUNDLE_IDENTIFIER: com.wayspan.app
-        INFOPLIST_FILE: Wayspan/Resources/Info.plist
-        CODE_SIGN_ENTITLEMENTS: Wayspan/Resources/Wayspan.entitlements
+        PRODUCT_NAME: Brimdrop
+        PRODUCT_BUNDLE_IDENTIFIER: com.brimdrop.app
+        INFOPLIST_FILE: Brimdrop/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Brimdrop/Resources/Brimdrop.entitlements
         ENABLE_APP_SANDBOX: YES
         ENABLE_OUTGOING_NETWORK_CONNECTIONS: YES
         ENABLE_INCOMING_NETWORK_CONNECTIONS: YES
@@ -44,12 +44,12 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         COMBINE_HIDPI_IMAGES: YES
-        SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/Wayspan/Bridge/Generated"
-        HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Wayspan/Bridge/Generated"
-        LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Wayspan/Bridge/Generated"
+        SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/Brimdrop/Bridge/Generated"
+        HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Brimdrop/Bridge/Generated"
+        LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Brimdrop/Bridge/Generated"
         OTHER_LDFLAGS:
           - "$(inherited)"
-          - "-lwayspan_ffi"
+          - "-lbrimdrop_ffi"
           - "-liconv"
           - "-lresolv"
           - "-framework"
@@ -71,38 +71,38 @@ targets:
           SWIFT_OPTIMIZATION_LEVEL: "-O"
           SWIFT_COMPILATION_MODE: wholemodule
 
-  WayspanTests:
+  BrimdropTests:
     type: bundle.unit-test
     platform: macOS
     deploymentTarget: "14.0"
     sources:
-      - path: WayspanTests
+      - path: BrimdropTests
     dependencies:
-      - target: Wayspan
+      - target: Brimdrop
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.wayspan.app.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.brimdrop.app.tests
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual
         DEVELOPMENT_TEAM: ""
-        SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/Wayspan/Bridge/Generated"
-        HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Wayspan/Bridge/Generated"
+        SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/Brimdrop/Bridge/Generated"
+        HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Brimdrop/Bridge/Generated"
 
 schemes:
-  Wayspan:
+  Brimdrop:
     build:
       targets:
-        Wayspan: all
-        WayspanTests: [test]
+        Brimdrop: all
+        BrimdropTests: [test]
     run:
       config: Debug
-      storeKitConfiguration: Wayspan/Resources/Products.storekit
+      storeKitConfiguration: Brimdrop/Resources/Products.storekit
     test:
       config: Debug
       gatherCoverageData: false
       targets:
-        - name: WayspanTests
+        - name: BrimdropTests
     profile:
       config: Release
     analyze:

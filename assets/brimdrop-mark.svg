@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="ws-bg" x1="32" y1="0" x2="32" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22252B"/>
+      <stop offset="65%" stop-color="#15171C"/>
+      <stop offset="100%" stop-color="#0F1115"/>
+    </linearGradient>
+    <linearGradient id="ws-rim" x1="32" y1="0" x2="32" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+    </linearGradient>
+    <linearGradient id="ws-white" x1="32" y1="17" x2="32" y2="47" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FAFBFC"/>
+      <stop offset="100%" stop-color="#E6E9EE"/>
+    </linearGradient>
+    <linearGradient id="ws-orange" x1="31" y1="28" x2="31" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF5D2B"/>
+      <stop offset="55%" stop-color="#FF4D1A"/>
+      <stop offset="100%" stop-color="#E53E0E"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14.5" fill="url(#ws-bg)"/>
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="13.75" stroke="url(#ws-rim)" stroke-width="1.5"/>
+  <!-- Android phone pill (left) -->
+  <rect x="12.5" y="17" width="10.5" height="30" rx="3.4" fill="url(#ws-white)"/>
+  <!-- Mac display frame (right) -->
+  <rect x="31.5" y="17" width="20" height="30" rx="4.5" fill="#F4F5F7" fill-opacity="0.13" stroke="url(#ws-white)" stroke-width="2.4"/>
+  <!-- International Orange bridge span -->
+  <rect x="18" y="28" width="26" height="8" rx="4" fill="url(#ws-orange)"/>
+</svg>

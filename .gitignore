@@ -12,8 +12,8 @@ core/dist/
 macos/build/
 macos/DerivedData/
 macos/*.xcarchive/
-macos/Wayspan.xcodeproj/xcuserdata/
-macos/Wayspan/Bridge/Generated/
+macos/Brimdrop.xcodeproj/xcuserdata/
+macos/Brimdrop/Bridge/Generated/
 
 # Android / Gradle
 android/.gradle/

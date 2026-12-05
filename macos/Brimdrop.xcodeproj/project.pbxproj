@@ -1,0 +1,602 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		04CCE4917984DA1F0B6A5AA7 /* CoreBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C5F6D92870379648492501E /* CoreBridge.swift */; };
+		0F3FD2D3B14527546DAAE65E /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF9E0659C78EFDC6619EC5A /* SettingsView.swift */; };
+		3AF3D512E75F437EA6D96058 /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 454CA210468B168C8C230FE2 /* DevicesView.swift */; };
+		51C5FFA4EBB6C7CB5BE92F96 /* BrimdropApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2319BA149F04527AEDAD3BC /* BrimdropApp.swift */; };
+		5ED508D6F8733EA02E9A1AFA /* LocalNetworkDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61927BA4ACE3167EF15AA4E9 /* LocalNetworkDiscovery.swift */; };
+		642F12EC5D95E5192CCF057A /* BrimdropDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5437F6C029F7EEC0DE90215 /* BrimdropDesign.swift */; };
+		6557F105F8246D2B581EBF48 /* CoreBridgeIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D24522015B2E3D82D2772299 /* CoreBridgeIntegrationTests.swift */; };
+		6B4753FF7B5A470D6E766CA9 /* AppModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF3E7D8B0C4839B4AB06C26E /* AppModels.swift */; };
+		7A950E9556077A76C5172BC6 /* ClipboardWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9ADBE6983B990F2B806EE18 /* ClipboardWatcher.swift */; };
+		830904CAA40FC80AE3C6E72C /* QRCodeGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89A1B9429FAE8E5EC3DC029D /* QRCodeGenerator.swift */; };
+		A5457EC57F4844711D290020 /* PaywallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CFEA69031BA87336085C7D /* PaywallView.swift */; };
+		A9EF42DE1CF3823363239435 /* StoreManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50DE32866B5AB543BDEB6ADE /* StoreManagerTests.swift */; };
+		B522CE017C74C757B6F4FC96 /* QRCodeGeneratorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6211EDB5C6F31128EE9E1219 /* QRCodeGeneratorTests.swift */; };
+		B7B47C198576EDD9C81A78EC /* ClipboardWatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAC27B8400798DABEEFEC26B /* ClipboardWatcherTests.swift */; };
+		B897507C8AC0D7F044FD3D28 /* brimdrop_ffi.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D62C568E1DE0AAC2F6D60D3 /* brimdrop_ffi.swift */; };
+		BC863DC05D4431D140949693 /* PairingSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5BE8654E8FD268F495891D6 /* PairingSheetView.swift */; };
+		BC88F425C5861FA137844D3F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 21B0B75602A92C8BB12FD3A3 /* Assets.xcassets */; };
+		C2913A1952B41B0034B8C750 /* MenuBarPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3CC680B3F42D1C98C02A4D3 /* MenuBarPopoverView.swift */; };
+		C5F1289DEE42D0B87ACE8E67 /* DemoModeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 567D8335E8C2AE542554B628 /* DemoModeService.swift */; };
+		D4100F6B17FAB9D8AFEF822B /* RoutesSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A282567F625134AE3D426E9 /* RoutesSettingsView.swift */; };
+		D414C8E88C806FB2E36C8C9C /* StoreManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC156D13593D7CD00F9F708 /* StoreManager.swift */; };
+		D5CF0606BD1490176D1AA731 /* DemoModeServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D72A6E6F3037CE640F41090B /* DemoModeServiceTests.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		EC274A5EEA28232FBE20E3C4 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8E0FE19D22CDE8B43493A7C7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E03EC2C9D58BF085EBDEA7AE;
+			remoteInfo = Brimdrop;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		21B0B75602A92C8BB12FD3A3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		2A282567F625134AE3D426E9 /* RoutesSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutesSettingsView.swift; sourceTree = "<group>"; };
+		33CFEA69031BA87336085C7D /* PaywallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaywallView.swift; sourceTree = "<group>"; };
+		454CA210468B168C8C230FE2 /* DevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesView.swift; sourceTree = "<group>"; };
+		50DE32866B5AB543BDEB6ADE /* StoreManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreManagerTests.swift; sourceTree = "<group>"; };
+		567D8335E8C2AE542554B628 /* DemoModeService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoModeService.swift; sourceTree = "<group>"; };
+		61927BA4ACE3167EF15AA4E9 /* LocalNetworkDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalNetworkDiscovery.swift; sourceTree = "<group>"; };
+		6211EDB5C6F31128EE9E1219 /* QRCodeGeneratorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCodeGeneratorTests.swift; sourceTree = "<group>"; };
+		6C5F6D92870379648492501E /* CoreBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreBridge.swift; sourceTree = "<group>"; };
+		89A1B9429FAE8E5EC3DC029D /* QRCodeGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCodeGenerator.swift; sourceTree = "<group>"; };
+		9BF9E0659C78EFDC6619EC5A /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		9D62C568E1DE0AAC2F6D60D3 /* brimdrop_ffi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = brimdrop_ffi.swift; sourceTree = "<group>"; };
+		ABC156D13593D7CD00F9F708 /* StoreManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreManager.swift; sourceTree = "<group>"; };
+		B3CC680B3F42D1C98C02A4D3 /* MenuBarPopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarPopoverView.swift; sourceTree = "<group>"; };
+		C5437F6C029F7EEC0DE90215 /* BrimdropDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrimdropDesign.swift; sourceTree = "<group>"; };
+		C5BE8654E8FD268F495891D6 /* PairingSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingSheetView.swift; sourceTree = "<group>"; };
+		D2319BA149F04527AEDAD3BC /* BrimdropApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrimdropApp.swift; sourceTree = "<group>"; };
+		D24522015B2E3D82D2772299 /* CoreBridgeIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreBridgeIntegrationTests.swift; sourceTree = "<group>"; };
+		D72A6E6F3037CE640F41090B /* DemoModeServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoModeServiceTests.swift; sourceTree = "<group>"; };
+		D803B845874A17B82C2CD41A /* BrimdropTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BrimdropTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		E65A2580E5E0225526126580 /* Brimdrop.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Brimdrop.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E9ADBE6983B990F2B806EE18 /* ClipboardWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardWatcher.swift; sourceTree = "<group>"; };
+		EAC27B8400798DABEEFEC26B /* ClipboardWatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardWatcherTests.swift; sourceTree = "<group>"; };
+		EF3E7D8B0C4839B4AB06C26E /* AppModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModels.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		0A183C6A283440F7CC5E691D /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				C5437F6C029F7EEC0DE90215 /* BrimdropDesign.swift */,
+				454CA210468B168C8C230FE2 /* DevicesView.swift */,
+				B3CC680B3F42D1C98C02A4D3 /* MenuBarPopoverView.swift */,
+				C5BE8654E8FD268F495891D6 /* PairingSheetView.swift */,
+				33CFEA69031BA87336085C7D /* PaywallView.swift */,
+				2A282567F625134AE3D426E9 /* RoutesSettingsView.swift */,
+				9BF9E0659C78EFDC6619EC5A /* SettingsView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		42B7AABAE8783B513744F9C9 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				E65A2580E5E0225526126580 /* Brimdrop.app */,
+				D803B845874A17B82C2CD41A /* BrimdropTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		43C0FF432C209EFC084F377F /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				EF3E7D8B0C4839B4AB06C26E /* AppModels.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		66E85EA06BAEA39B4B19A650 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				21B0B75602A92C8BB12FD3A3 /* Assets.xcassets */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		90C882FEDF0F1CE7999EB96A /* Bridge */ = {
+			isa = PBXGroup;
+			children = (
+				6C5F6D92870379648492501E /* CoreBridge.swift */,
+				61927BA4ACE3167EF15AA4E9 /* LocalNetworkDiscovery.swift */,
+				D698D8588BD321CBD9BBFAD5 /* Generated */,
+			);
+			path = Bridge;
+			sourceTree = "<group>";
+		};
+		9BD4D309295AFCBDC30EAE31 = {
+			isa = PBXGroup;
+			children = (
+				B1DEF5E6480CB2B6D372B946 /* Brimdrop */,
+				DA8B71A0750C0013AF648A7C /* BrimdropTests */,
+				42B7AABAE8783B513744F9C9 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		9FAE2B119A30FF4A6E6D065C /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				E9ADBE6983B990F2B806EE18 /* ClipboardWatcher.swift */,
+				567D8335E8C2AE542554B628 /* DemoModeService.swift */,
+				89A1B9429FAE8E5EC3DC029D /* QRCodeGenerator.swift */,
+				ABC156D13593D7CD00F9F708 /* StoreManager.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		B1DEF5E6480CB2B6D372B946 /* Brimdrop */ = {
+			isa = PBXGroup;
+			children = (
+				D2319BA149F04527AEDAD3BC /* BrimdropApp.swift */,
+				90C882FEDF0F1CE7999EB96A /* Bridge */,
+				43C0FF432C209EFC084F377F /* Models */,
+				66E85EA06BAEA39B4B19A650 /* Resources */,
+				9FAE2B119A30FF4A6E6D065C /* Services */,
+				0A183C6A283440F7CC5E691D /* Views */,
+			);
+			path = Brimdrop;
+			sourceTree = "<group>";
+		};
+		D698D8588BD321CBD9BBFAD5 /* Generated */ = {
+			isa = PBXGroup;
+			children = (
+				9D62C568E1DE0AAC2F6D60D3 /* brimdrop_ffi.swift */,
+			);
+			path = Generated;
+			sourceTree = "<group>";
+		};
+		DA8B71A0750C0013AF648A7C /* BrimdropTests */ = {
+			isa = PBXGroup;
+			children = (
+				EAC27B8400798DABEEFEC26B /* ClipboardWatcherTests.swift */,
+				D24522015B2E3D82D2772299 /* CoreBridgeIntegrationTests.swift */,
+				D72A6E6F3037CE640F41090B /* DemoModeServiceTests.swift */,
+				6211EDB5C6F31128EE9E1219 /* QRCodeGeneratorTests.swift */,
+				50DE32866B5AB543BDEB6ADE /* StoreManagerTests.swift */,
+			);
+			path = BrimdropTests;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		AB6BF9B72919FABE25DBA519 /* BrimdropTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7882D76349DE74C0E126290D /* Build configuration list for PBXNativeTarget "BrimdropTests" */;
+			buildPhases = (
+				427EBB5064CC71AC9D448584 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				8355797C2DF32A5252AAC547 /* PBXTargetDependency */,
+			);
+			name = BrimdropTests;
+			packageProductDependencies = (
+			);
+			productName = BrimdropTests;
+			productReference = D803B845874A17B82C2CD41A /* BrimdropTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		E03EC2C9D58BF085EBDEA7AE /* Brimdrop */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F2079799E7D8A08CBBF1A8EA /* Build configuration list for PBXNativeTarget "Brimdrop" */;
+			buildPhases = (
+				496D81BBE299E61CF80F86BA /* Sources */,
+				FE8196B2480FB286E5FB0175 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Brimdrop;
+			packageProductDependencies = (
+			);
+			productName = Brimdrop;
+			productReference = E65A2580E5E0225526126580 /* Brimdrop.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		8E0FE19D22CDE8B43493A7C7 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					AB6BF9B72919FABE25DBA519 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+					E03EC2C9D58BF085EBDEA7AE = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+				};
+			};
+			buildConfigurationList = B4538827DC18D6F7048E77E0 /* Build configuration list for PBXProject "Brimdrop" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 9BD4D309295AFCBDC30EAE31;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 42B7AABAE8783B513744F9C9 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				E03EC2C9D58BF085EBDEA7AE /* Brimdrop */,
+				AB6BF9B72919FABE25DBA519 /* BrimdropTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		FE8196B2480FB286E5FB0175 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BC88F425C5861FA137844D3F /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		427EBB5064CC71AC9D448584 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B7B47C198576EDD9C81A78EC /* ClipboardWatcherTests.swift in Sources */,
+				6557F105F8246D2B581EBF48 /* CoreBridgeIntegrationTests.swift in Sources */,
+				D5CF0606BD1490176D1AA731 /* DemoModeServiceTests.swift in Sources */,
+				B522CE017C74C757B6F4FC96 /* QRCodeGeneratorTests.swift in Sources */,
+				A9EF42DE1CF3823363239435 /* StoreManagerTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		496D81BBE299E61CF80F86BA /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6B4753FF7B5A470D6E766CA9 /* AppModels.swift in Sources */,
+				51C5FFA4EBB6C7CB5BE92F96 /* BrimdropApp.swift in Sources */,
+				642F12EC5D95E5192CCF057A /* BrimdropDesign.swift in Sources */,
+				7A950E9556077A76C5172BC6 /* ClipboardWatcher.swift in Sources */,
+				04CCE4917984DA1F0B6A5AA7 /* CoreBridge.swift in Sources */,
+				C5F1289DEE42D0B87ACE8E67 /* DemoModeService.swift in Sources */,
+				3AF3D512E75F437EA6D96058 /* DevicesView.swift in Sources */,
+				5ED508D6F8733EA02E9A1AFA /* LocalNetworkDiscovery.swift in Sources */,
+				C2913A1952B41B0034B8C750 /* MenuBarPopoverView.swift in Sources */,
+				BC863DC05D4431D140949693 /* PairingSheetView.swift in Sources */,
+				A5457EC57F4844711D290020 /* PaywallView.swift in Sources */,
+				830904CAA40FC80AE3C6E72C /* QRCodeGenerator.swift in Sources */,
+				D4100F6B17FAB9D8AFEF822B /* RoutesSettingsView.swift in Sources */,
+				0F3FD2D3B14527546DAAE65E /* SettingsView.swift in Sources */,
+				D414C8E88C806FB2E36C8C9C /* StoreManager.swift in Sources */,
+				B897507C8AC0D7F044FD3D28 /* brimdrop_ffi.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		8355797C2DF32A5252AAC547 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E03EC2C9D58BF085EBDEA7AE /* Brimdrop */;
+			targetProxy = EC274A5EEA28232FBE20E3C4 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		28C74DA456AD2082333B32E8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		5E280B7BDFEB3B93565AAD16 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		64CE65B0C626B39AC90CF696 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Brimdrop/Resources/Brimdrop.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_INCOMING_NETWORK_CONNECTIONS = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				ENABLE_USER_SELECTED_FILES = readwrite;
+				HEADER_SEARCH_PATHS = "$(inherited) $(SRCROOT)/Brimdrop/Bridge/Generated";
+				INFOPLIST_FILE = Brimdrop/Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(inherited) $(SRCROOT)/Brimdrop/Bridge/Generated";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lbrimdrop_ffi",
+					"-liconv",
+					"-lresolv",
+					"-framework",
+					SystemConfiguration,
+					"-framework",
+					Security,
+					"-framework",
+					CoreFoundation,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.brimdrop.app;
+				PRODUCT_NAME = Brimdrop;
+				SDKROOT = macosx;
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/Brimdrop/Bridge/Generated";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		659F5A942949493132C6A048 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = "$(inherited) $(SRCROOT)/Brimdrop/Bridge/Generated";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.brimdrop.app.tests;
+				SDKROOT = macosx;
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/Brimdrop/Bridge/Generated";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Brimdrop.app/Contents/MacOS/Brimdrop";
+			};
+			name = Release;
+		};
+		7648F9F0846753046AB51006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Brimdrop/Resources/Brimdrop.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_INCOMING_NETWORK_CONNECTIONS = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				ENABLE_USER_SELECTED_FILES = readwrite;
+				HEADER_SEARCH_PATHS = "$(inherited) $(SRCROOT)/Brimdrop/Bridge/Generated";
+				INFOPLIST_FILE = Brimdrop/Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(inherited) $(SRCROOT)/Brimdrop/Bridge/Generated";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lbrimdrop_ffi",
+					"-liconv",
+					"-lresolv",
+					"-framework",
+					SystemConfiguration,
+					"-framework",
+					Security,
+					"-framework",
+					CoreFoundation,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.brimdrop.app;
+				PRODUCT_NAME = Brimdrop;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/Brimdrop/Bridge/Generated";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+		F5A5544575DE1F905C7CE64C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = "$(inherited) $(SRCROOT)/Brimdrop/Bridge/Generated";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.brimdrop.app.tests;
+				SDKROOT = macosx;
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/Brimdrop/Bridge/Generated";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Brimdrop.app/Contents/MacOS/Brimdrop";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		7882D76349DE74C0E126290D /* Build configuration list for PBXNativeTarget "BrimdropTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F5A5544575DE1F905C7CE64C /* Debug */,
+				659F5A942949493132C6A048 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B4538827DC18D6F7048E77E0 /* Build configuration list for PBXProject "Brimdrop" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E280B7BDFEB3B93565AAD16 /* Debug */,
+				28C74DA456AD2082333B32E8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F2079799E7D8A08CBBF1A8EA /* Build configuration list for PBXNativeTarget "Brimdrop" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				64CE65B0C626B39AC90CF696 /* Debug */,
+				7648F9F0846753046AB51006 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 8E0FE19D22CDE8B43493A7C7 /* Project object */;
+}

@@ -1,4 +1,4 @@
-# Wayspan self-hosted iroh-relay deployment (Caddy TLS proxy + iroh-relay)
+# Brimdrop self-hosted iroh-relay deployment (Caddy TLS proxy + iroh-relay)
 # Total memory ceiling: 224 MiB (fits comfortably on a $4-5/mo 512 MiB VPS).
 #
 # Default deployment (Caddy TLS proxy + iroh-relay):
@@ -12,8 +12,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: wayspan/iroh-relay:1.6.0
-    container_name: wayspan-iroh-relay
+    image: brimdrop/iroh-relay:1.6.0
+    container_name: brimdrop-iroh-relay
     restart: unless-stopped
     command: ["--config-path", "/etc/iroh-relay/relay-proxy.toml"]
     environment:
@@ -52,14 +52,14 @@ services:
 
   caddy:
     image: caddy:2.10-alpine
-    container_name: wayspan-relay-caddy
+    container_name: brimdrop-relay-caddy
     restart: unless-stopped
     depends_on:
       iroh-relay:
         condition: service_healthy
     environment:
-      RELAY_DOMAIN: "${RELAY_DOMAIN:-relay.wayspan.app}"
-      ACME_EMAIL: "${ACME_EMAIL:-ops@wayspan.app}"
+      RELAY_DOMAIN: "${RELAY_DOMAIN:-relay.brimdrop.app}"
+      ACME_EMAIL: "${ACME_EMAIL:-ops@brimdrop.app}"
     ports:
       - "80:80/tcp"
       - "443:443/tcp"
@@ -95,8 +95,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: wayspan/iroh-relay:1.6.0
-    container_name: wayspan-iroh-relay-qad
+    image: brimdrop/iroh-relay:1.6.0
+    container_name: brimdrop-iroh-relay-qad
     restart: unless-stopped
     command: ["--config-path", "/etc/iroh-relay/relay.toml"]
     environment:

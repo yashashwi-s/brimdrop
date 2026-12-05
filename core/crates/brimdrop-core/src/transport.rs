@@ -1,0 +1,1368 @@
+use std::collections::BTreeSet;
+use std::fs;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use iroh::address_lookup::memory::MemoryLookup;
+use iroh::endpoint::{presets, Connection, MtuDiscoveryConfig, QuicTransportConfig};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr};
+use tokio::io::AsyncWriteExt;
+use tokio::sync::Semaphore;
+
+/// High QUIC stream priority for latency-sensitive control streams (notifications, replies, media, clipboard).
+pub const CONTROL_STREAM_PRIORITY: i32 = 10;
+/// Low QUIC stream priority for bulk file transfers so control streams preempt immediately.
+pub const BULK_STREAM_PRIORITY: i32 = -10;
+
+use crate::error::{BrimdropError, Result};
+use crate::pairing::{now_unix_millis, now_unix_secs};
+use crate::protocol::{
+    read_envelope, read_framed, write_envelope, write_framed, WireEnvelope, WireFrame, BRIMDROP_ALPN,
+};
+use crate::route::{RouteManager, WAKE_RACE_THRESHOLD_MS};
+use crate::transfer::{
+    BatchManifest, BatchTransferSummary, ChunkFrame, FileManifest, FileReceiver, FileSender,
+    TransferCheckpoint,
+};
+
+#[derive(Debug, Clone)]
+pub enum TransportRelayMode {
+    /// Use iroh's default relay servers.
+    Default,
+    /// Disable relay completely (pure direct LAN/loopback, ideal for local tests & offline LAN).
+    Disabled,
+    /// Use self-hosted Brimdrop relay URL(s).
+    Custom(Vec<String>),
+}
+
+#[derive(Debug, Clone)]
+pub struct TransportConfig {
+    pub data_dir: PathBuf,
+    pub relay_mode: TransportRelayMode,
+    /// Enables public n0 DNS/Pkarr address lookup when `true`; `false` uses local `MemoryLookup` only.
+    pub enable_n0_discovery: bool,
+    /// Optional explicit IPv4/IPv6 bind socket address (e.g. `127.0.0.1:0` for isolated loopback).
+    pub bind_addr: Option<SocketAddr>,
+}
+
+impl TransportConfig {
+    pub fn local_direct(data_dir: impl AsRef<Path>) -> Self {
+        Self {
+            data_dir: data_dir.as_ref().to_path_buf(),
+            relay_mode: TransportRelayMode::Disabled,
+            enable_n0_discovery: false,
+            bind_addr: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
+        }
+    }
+
+    pub fn production(data_dir: impl AsRef<Path>, custom_relays: Option<Vec<String>>) -> Self {
+        let relay_mode = match custom_relays {
+            Some(urls) if !urls.is_empty() => TransportRelayMode::Custom(urls),
+            _ => TransportRelayMode::Default,
+        };
+        Self {
+            data_dir: data_dir.as_ref().to_path_buf(),
+            relay_mode,
+            enable_n0_discovery: true,
+            bind_addr: None,
+        }
+    }
+}
+
+/// Loads an existing 32-byte Ed25519 iroh `SecretKey` from `<data_dir>/node.key`, or creates one.
+pub fn load_or_generate_secret_key(data_dir: &Path) -> Result<SecretKey> {
+    fs::create_dir_all(data_dir)?;
+    let key_path = data_dir.join("node.key");
+    if key_path.exists() {
+        let raw = fs::read_to_string(&key_path)?;
+        let bytes = hex::decode(raw.trim())
+            .map_err(|e| BrimdropError::Storage(format!("corrupt node.key hex: {e}")))?;
+        let arr: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| BrimdropError::Storage("node.key must be 32 bytes".into()))?;
+        Ok(SecretKey::from_bytes(&arr))
+    } else {
+        let key = SecretKey::generate();
+        let encoded = hex::encode(key.to_bytes());
+        let tmp = key_path.with_extension("key.tmp");
+        fs::write(&tmp, encoded)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+        }
+        fs::rename(&tmp, &key_path)?;
+        Ok(key)
+    }
+}
+
+/// Real `iroh` QUIC transport wrapper with learned-address injection (`MemoryLookup`),
+/// fast reconnect targeting `<3s`, and streaming file/batch transfers.
+#[derive(Clone)]
+pub struct IrohTransport {
+    endpoint: Endpoint,
+    memory_lookup: MemoryLookup,
+}
+
+impl IrohTransport {
+    pub async fn bind(config: &TransportConfig) -> Result<Self> {
+        let secret_key = load_or_generate_secret_key(&config.data_dir)?;
+        let memory_lookup = MemoryLookup::new();
+
+        let relay_mode = match &config.relay_mode {
+            TransportRelayMode::Default => RelayMode::Default,
+            TransportRelayMode::Disabled => RelayMode::Disabled,
+            TransportRelayMode::Custom(urls) => {
+                let mut parsed = Vec::with_capacity(urls.len());
+                for u in urls {
+                    let r = RelayUrl::from_str(u.trim()).map_err(|e| {
+                        BrimdropError::InvalidRouteUrl(format!("invalid relay URL '{u}': {e}"))
+                    })?;
+                    parsed.push(r);
+                }
+                RelayMode::custom(parsed)
+            }
+        };
+
+        let mut builder = if config.enable_n0_discovery {
+            Endpoint::builder(presets::N0)
+        } else {
+            Endpoint::builder(presets::Minimal)
+        };
+
+        if let Some(sock) = config.bind_addr {
+            builder = builder
+                .clear_ip_transports()
+                .bind_addr(sock)
+                .map_err(|e| BrimdropError::Transport(format!("invalid bind_addr {sock}: {e}")))?;
+        }
+
+        // RFC 8899 DPLPMTUD safely keeps standard Wi-Fi/WAN at 1452 while discovering
+        // larger payloads up to 8972 bytes (below macOS 9216 UDP maxdgram) on loopback/jumbo LANs.
+        let mut mtu_cfg = MtuDiscoveryConfig::default();
+        mtu_cfg.upper_bound(8972);
+
+        let quic_cfg = QuicTransportConfig::builder()
+            .receive_window((32 * 1024 * 1024u32).into())
+            .stream_receive_window((16 * 1024 * 1024u32).into())
+            .send_window(32 * 1024 * 1024u64)
+            .max_concurrent_bidi_streams(128u32.into())
+            .mtu_discovery_config(Some(mtu_cfg))
+            .keep_alive_interval(Duration::from_secs(5))
+            .build();
+
+        let endpoint = builder
+            .secret_key(secret_key)
+            .alpns(vec![BRIMDROP_ALPN.to_vec()])
+            .relay_mode(relay_mode)
+            .transport_config(quic_cfg)
+            .address_lookup(memory_lookup.clone())
+            .bind()
+            .await
+            .map_err(|e| BrimdropError::Transport(format!("failed to bind iroh endpoint: {e}")))?;
+
+        Ok(Self {
+            endpoint,
+            memory_lookup,
+        })
+    }
+
+    pub fn endpoint(&self) -> &Endpoint {
+        &self.endpoint
+    }
+
+    pub fn node_id(&self) -> EndpointId {
+        self.endpoint.id()
+    }
+
+    pub fn endpoint_addr(&self) -> EndpointAddr {
+        self.endpoint.addr()
+    }
+
+    pub fn bound_sockets(&self) -> Vec<SocketAddr> {
+        self.endpoint.bound_sockets()
+    }
+
+    /// Injects learned LAN socket addresses and optional relay URL into iroh's `MemoryLookup`.
+    pub fn register_peer_hints(
+        &self,
+        peer_id: EndpointId,
+        lan_addrs: &[SocketAddr],
+        relay_url: Option<&str>,
+    ) -> Result<EndpointAddr> {
+        let mut addrs: BTreeSet<TransportAddr> = BTreeSet::new();
+        for &sock in lan_addrs {
+            addrs.insert(TransportAddr::Ip(sock));
+        }
+        if let Some(r) = relay_url.map(str::trim).filter(|s| !s.is_empty()) {
+            let parsed = RelayUrl::from_str(r).map_err(|e| {
+                BrimdropError::InvalidRouteUrl(format!("invalid peer relay URL '{r}': {e}"))
+            })?;
+            addrs.insert(TransportAddr::Relay(parsed));
+        }
+        let ep_addr = EndpointAddr { id: peer_id, addrs };
+        self.memory_lookup.add_endpoint_info(ep_addr.clone());
+        Ok(ep_addr)
+    }
+
+    /// Connects directly to a peer using `BRIMDROP_ALPN` and returns the established QUIC `Connection`.
+    pub async fn connect_addr(&self, addr: EndpointAddr) -> Result<Connection> {
+        self.endpoint
+            .connect(addr, BRIMDROP_ALPN)
+            .await
+            .map_err(|e| BrimdropError::Transport(format!("iroh connect failed: {e}")))
+    }
+
+    /// Accepts the next incoming QUIC connection for `BRIMDROP_ALPN`.
+    pub async fn accept_connection(&self) -> Result<Connection> {
+        let incoming = self
+            .endpoint
+            .accept()
+            .await
+            .ok_or_else(|| BrimdropError::Transport("iroh endpoint closed".into()))?;
+        incoming
+            .await
+            .map_err(|e| BrimdropError::Transport(format!("iroh accept failed: {e}")))
+    }
+
+    /// Notifies the underlying QUIC socket stack of a network interface change or system wake.
+    pub async fn notify_network_change(&self) {
+        self.endpoint.network_change().await;
+    }
+
+    /// Fast reconnect state machine targeting `<3s` recovery after sleep/wake or network change.
+    /// Triggers `network_change()`, uses tight backoff (25ms -> 50ms -> 100ms -> 200ms),
+    /// and returns `(Connection, elapsed_ms)`.
+    pub async fn fast_reconnect(
+        &self,
+        target: EndpointAddr,
+        budget: Duration,
+    ) -> Result<(Connection, u64)> {
+        let started = Instant::now();
+        self.endpoint.network_change().await;
+
+        let mut backoff_ms = 25u64;
+        let mut last_err = String::new();
+
+        while started.elapsed() < budget {
+            let remaining = budget.saturating_sub(started.elapsed());
+            let attempt_timeout = remaining.min(Duration::from_millis(1200));
+            match tokio::time::timeout(attempt_timeout, self.connect_addr(target.clone())).await {
+                Ok(Ok(conn)) => {
+                    let elapsed_ms = started.elapsed().as_millis() as u64;
+                    return Ok((conn, elapsed_ms));
+                }
+                Ok(Err(e)) => {
+                    last_err = e.to_string();
+                }
+                Err(_) => {
+                    last_err = format!("attempt timed out after {}ms", attempt_timeout.as_millis());
+                }
+            }
+            if started.elapsed() >= budget {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(backoff_ms.min(250))).await;
+            backoff_ms = (backoff_ms * 2).min(250);
+        }
+
+        Err(BrimdropError::Transport(format!(
+            "fast_reconnect exhausted {}ms budget: {last_err}",
+            budget.as_millis()
+        )))
+    }
+
+    /// Performs a wake-resume probe race: if an existing connection doesn't answer Ping within
+    /// `WAKE_RACE_THRESHOLD_MS` (150ms), immediately dials a replacement connection in parallel.
+    pub async fn probe_or_race_reconnect(
+        &self,
+        existing: Option<&Connection>,
+        target: EndpointAddr,
+        device_id: &str,
+        session_token: &str,
+        budget: Duration,
+    ) -> Result<(Connection, f64, bool)> {
+        if let Some(conn) = existing {
+            let ping_fut = ping_connection(conn, device_id, session_token, 1);
+            if let Ok(Ok(rtt_ms)) =
+                tokio::time::timeout(Duration::from_millis(WAKE_RACE_THRESHOLD_MS), ping_fut).await
+            {
+                return Ok((conn.clone(), rtt_ms, false));
+            }
+        }
+        let (conn, elapsed_ms) = self.fast_reconnect(target, budget).await?;
+        Ok((conn, elapsed_ms as f64, true))
+    }
+
+    /// Gracefully closes the iroh endpoint.
+    pub async fn close(self) {
+        self.endpoint.close().await;
+    }
+}
+
+/// Sends a Ping envelope over a fresh bidirectional QUIC stream and measures RTT in ms.
+pub async fn ping_connection(
+    conn: &Connection,
+    device_id: &str,
+    session_token: &str,
+    seq: u64,
+) -> Result<f64> {
+    let started = Instant::now();
+    let (mut send, mut recv) = conn
+        .open_bi()
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("open_bi ping: {e}")))?;
+    let _ = send.set_priority(CONTROL_STREAM_PRIORITY);
+
+    let sent_at = now_unix_millis();
+    let env = WireEnvelope::seal(
+        device_id.to_string(),
+        session_token,
+        seq,
+        now_unix_secs(),
+        WireFrame::Ping {
+            sent_at_millis: sent_at,
+            nonce: seq,
+        },
+    )?;
+    write_envelope(&mut send, &env).await?;
+    send.finish()
+        .map_err(|e| BrimdropError::Transport(format!("finish ping stream: {e}")))?;
+
+    let reply = read_envelope(&mut recv).await?;
+    reply.verify_mac(session_token)?;
+    match reply.frame {
+        WireFrame::Pong { echoed_nonce, .. } if echoed_nonce == seq => {
+            Ok(started.elapsed().as_secs_f64() * 1000.0)
+        }
+        other => Err(BrimdropError::Protocol(format!(
+            "unexpected ping reply frame: {other:?}"
+        ))),
+    }
+}
+
+/// Feeds measured RTT/throughput telemetry back into `RouteManager`.
+pub fn record_transport_telemetry(
+    routes: &mut RouteManager,
+    device_id: &str,
+    route_id: &str,
+    rtt_ms: Option<f64>,
+    throughput_mbps: Option<f64>,
+) -> Result<()> {
+    routes.record_probe(
+        device_id,
+        route_id,
+        true,
+        rtt_ms,
+        throughput_mbps,
+        now_unix_secs(),
+    )?;
+    Ok(())
+}
+
+/// Zero-copy binary wire tags for high-throughput file transfer QUIC streams.
+/// Avoids serde/postcard byte-by-byte iteration on chunk payloads.
+/// Note: `WireEnvelope` control streams start with a 4-byte BE length whose first byte is always `0x00`
+/// (since `MAX_FRAME_BYTES = 8 MiB < 16 MiB`), cleanly demuxing from `WIRE_TAG_OFFER = 0x01`.
+pub const WIRE_TAG_OFFER: u8 = 0x01;
+const WIRE_TAG_RESUME: u8 = 0x02;
+const WIRE_TAG_CHUNK: u8 = 0x03;
+const WIRE_TAG_DONE: u8 = 0x04;
+const WIRE_TAG_ACK: u8 = 0x05;
+pub const WIRE_TAG_STRIPED_OFFER: u8 = 0x06;
+pub const WIRE_TAG_STRIPED_WORKER: u8 = 0x07;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct TransferAckPayload {
+    ok: bool,
+    sha256_verified: bool,
+    rejected_corrupt_chunks: u64,
+    error: Option<String>,
+}
+
+async fn write_chunk_binary<W: tokio::io::AsyncWrite + Unpin>(
+    writer: &mut W,
+    chunk: &ChunkFrame,
+) -> Result<()> {
+    let mut header = [0u8; 1 + 4 + 8 + 32 + 4];
+    header[0] = WIRE_TAG_CHUNK;
+    header[1..5].copy_from_slice(&chunk.chunk_index.to_be_bytes());
+    header[5..13].copy_from_slice(&chunk.offset.to_be_bytes());
+    header[13..45].copy_from_slice(&chunk.sha256);
+    header[45..49].copy_from_slice(&(chunk.data.len() as u32).to_be_bytes());
+    writer
+        .write_all(&header)
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("write chunk header: {e}")))?;
+    writer
+        .write_all(&chunk.data)
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("write chunk data: {e}")))?;
+    Ok(())
+}
+
+/// Streams a single file over a bidirectional `iroh` QUIC stream using Offer -> Resume(missing) -> raw binary Chunks -> Ack.
+/// Supports resuming mid-transfer and optional test fault injection (for verification benchmarks).
+pub async fn send_file_over_connection(
+    conn: &Connection,
+    sender: &FileSender,
+    max_chunks_before_interrupt: Option<usize>,
+    corrupt_first_chunk_once: bool,
+) -> Result<TransferSendOutcome> {
+    let started = Instant::now();
+    let (mut send, mut recv) = conn
+        .open_bi()
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("open_bi file send: {e}")))?;
+    // Deprioritize bulk file transfers so urgent control streams (notifications, replies, media, clipboard) preempt immediately.
+    let _ = send.set_priority(BULK_STREAM_PRIORITY);
+
+    send.write_all(&[WIRE_TAG_OFFER])
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("write offer tag: {e}")))?;
+    let offer_bytes = postcard::to_allocvec(&sender.manifest)
+        .map_err(|e| BrimdropError::Protocol(format!("encode offer: {e}")))?;
+    write_framed(&mut send, &offer_bytes).await?;
+
+    let mut tag = [0u8; 1];
+    recv.read_exact(&mut tag)
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("read resume tag: {e}")))?;
+    if tag[0] != WIRE_TAG_RESUME {
+        return Err(BrimdropError::Protocol(format!(
+            "expected Resume tag (0x02), got {:#x}",
+            tag[0]
+        )));
+    }
+    let resume_bytes = read_framed(&mut recv).await?;
+    let missing: Vec<u32> = postcard::from_bytes(&resume_bytes)
+        .map_err(|e| BrimdropError::Protocol(format!("decode resume: {e}")))?;
+
+    // Pipeline disk reads + per-chunk SHA-256 on a blocking worker thread so the async QUIC
+    // event loop never stalls while draining/pacing UDP packets.
+    let to_send: Vec<u32> = match max_chunks_before_interrupt {
+        Some(limit) => missing.into_iter().take(limit).collect(),
+        None => missing,
+    };
+    let interrupted = max_chunks_before_interrupt
+        .map(|limit| to_send.len() >= limit)
+        .unwrap_or(false);
+
+    let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::channel::<Result<ChunkFrame>>(4);
+    let sender_clone = sender.clone();
+    let producer_task = tokio::task::spawn_blocking(move || {
+        let mut src_file = match fs::File::open(&sender_clone.path) {
+            Ok(f) => f,
+            Err(e) => {
+                let _ = chunk_tx.blocking_send(Err(BrimdropError::Io(e)));
+                return;
+            }
+        };
+        for chunk_idx in to_send {
+            let res = sender_clone.read_chunk_from(&mut src_file, chunk_idx);
+            if chunk_tx.blocking_send(res).is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut chunks_sent = 0usize;
+    let mut bytes_sent = 0u64;
+    let mut injected_corruption = false;
+
+    while let Some(chunk_res) = chunk_rx.recv().await {
+        let chunk = chunk_res?;
+        if corrupt_first_chunk_once && !injected_corruption {
+            injected_corruption = true;
+            let mut bad = chunk.clone();
+            if let Some(first) = bad.data.first_mut() {
+                *first ^= 0xAA;
+            }
+            write_chunk_binary(&mut send, &bad).await?;
+            // Immediately follow with the authentic chunk so receiver rejects the corrupt one and accepts the valid one!
+        }
+
+        bytes_sent += chunk.data.len() as u64;
+        write_chunk_binary(&mut send, &chunk).await?;
+        chunks_sent += 1;
+    }
+    let _ = producer_task.await;
+
+    if interrupted {
+        // Finish stream cleanly WITHOUT sending `Done` so the receiver persists the
+        // checkpoint for all delivered chunks and sees a mid-transfer EOF.
+        let _ = send.finish();
+        let mut eof_buf = [0u8; 1];
+        let _ = recv.read(&mut eof_buf).await;
+        return Ok(TransferSendOutcome {
+            transfer_id: sender.manifest.transfer_id.clone(),
+            completed: false,
+            chunks_sent,
+            bytes_sent,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            rejected_corrupt_chunks: 0,
+        });
+    }
+
+    send.write_all(&[WIRE_TAG_DONE])
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("write done tag: {e}")))?;
+    send.finish()
+        .map_err(|e| BrimdropError::Transport(format!("finish file send stream: {e}")))?;
+
+    let mut ack_tag = [0u8; 1];
+    recv.read_exact(&mut ack_tag)
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("read ack tag: {e}")))?;
+    if ack_tag[0] != WIRE_TAG_ACK {
+        return Err(BrimdropError::Protocol(format!(
+            "expected Ack tag (0x05), got {:#x}",
+            ack_tag[0]
+        )));
+    }
+    let ack_bytes = read_framed(&mut recv).await?;
+    let ack: TransferAckPayload = postcard::from_bytes(&ack_bytes)
+        .map_err(|e| BrimdropError::Protocol(format!("decode ack: {e}")))?;
+    if !ack.ok || !ack.sha256_verified {
+        return Err(BrimdropError::Protocol(format!(
+            "remote file verification failed: {:?}",
+            ack.error
+        )));
+    }
+    Ok(TransferSendOutcome {
+        transfer_id: sender.manifest.transfer_id.clone(),
+        completed: true,
+        chunks_sent,
+        bytes_sent,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        rejected_corrupt_chunks: ack.rejected_corrupt_chunks,
+    })
+}
+
+#[derive(Debug, Clone)]
+pub struct TransferSendOutcome {
+    pub transfer_id: String,
+    pub completed: bool,
+    pub chunks_sent: usize,
+    pub bytes_sent: u64,
+    pub elapsed_ms: u64,
+    pub rejected_corrupt_chunks: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct TransferRecvOutcome {
+    pub manifest: FileManifest,
+    pub final_path: Option<PathBuf>,
+    pub completed: bool,
+    pub checkpoint: TransferCheckpoint,
+}
+
+/// Accepts and processes one resumable file transfer stream on an `iroh` QUIC `Connection`.
+/// Rejects tampered/corrupted chunks immediately (recording count in checkpoint) and verifies full-file SHA-256 on completion.
+pub async fn recv_file_over_connection(
+    conn: &Connection,
+    dest_dir: &Path,
+    checkpoint_dir: &Path,
+) -> Result<TransferRecvOutcome> {
+    let (send, recv) = conn
+        .accept_bi()
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("accept_bi file recv: {e}")))?;
+    recv_file_on_stream(send, recv, dest_dir, checkpoint_dir).await
+}
+
+pub async fn recv_file_on_stream(
+    send: iroh::endpoint::SendStream,
+    mut recv: iroh::endpoint::RecvStream,
+    dest_dir: &Path,
+    checkpoint_dir: &Path,
+) -> Result<TransferRecvOutcome> {
+    let mut offer_tag = [0u8; 1];
+    recv.read_exact(&mut offer_tag)
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("read offer tag: {e}")))?;
+    if offer_tag[0] != WIRE_TAG_OFFER {
+        return Err(BrimdropError::Protocol(format!(
+            "expected Offer tag (0x01), got {:#x}",
+            offer_tag[0]
+        )));
+    }
+    recv_file_on_stream_after_tag(send, recv, dest_dir, checkpoint_dir).await
+}
+
+/// Processes a single-file binary transfer stream after the caller has already read
+/// and verified the leading `WIRE_TAG_OFFER` (`0x01`) byte during stream demuxing.
+pub async fn recv_file_on_stream_after_tag(
+    mut send: iroh::endpoint::SendStream,
+    mut recv: iroh::endpoint::RecvStream,
+    dest_dir: &Path,
+    checkpoint_dir: &Path,
+) -> Result<TransferRecvOutcome> {
+    let offer_bytes = read_framed(&mut recv).await?;
+    let manifest: FileManifest = postcard::from_bytes(&offer_bytes)
+        .map_err(|e| BrimdropError::Protocol(format!("decode offer: {e}")))?;
+
+    let dest_dir_owned = dest_dir.to_path_buf();
+    let ckpt_dir_owned = checkpoint_dir.to_path_buf();
+    let manifest_for_open = manifest.clone();
+    let mut receiver = tokio::task::spawn_blocking(move || {
+        FileReceiver::open_or_resume(manifest_for_open, &dest_dir_owned, &ckpt_dir_owned)
+    })
+    .await
+    .map_err(|e| BrimdropError::Transport(format!("open receiver join: {e}")))??;
+    let missing_chunks = receiver.missing_chunks();
+
+    send.write_all(&[WIRE_TAG_RESUME])
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("write resume tag: {e}")))?;
+    let resume_bytes = postcard::to_allocvec(&missing_chunks)
+        .map_err(|e| BrimdropError::Protocol(format!("encode resume: {e}")))?;
+    write_framed(&mut send, &resume_bytes).await?;
+
+    // Offload SHA-256 verification, disk writes, and finalization to a blocking worker thread
+    // so the async QUIC UDP receiver loop never stalls and drops packets.
+    enum WriterCmd {
+        Chunk(ChunkFrame),
+        Done,
+        Interrupted,
+    }
+    let (writer_tx, mut writer_rx) = tokio::sync::mpsc::channel::<WriterCmd>(32);
+    let manifest_id = manifest.transfer_id.clone();
+    let writer_task = tokio::task::spawn_blocking(move || -> Result<(Option<PathBuf>, bool, TransferCheckpoint)> {
+        while let Some(cmd) = writer_rx.blocking_recv() {
+            match cmd {
+                WriterCmd::Chunk(chunk) => match receiver.write_chunk(&chunk) {
+                    Ok(_) => {}
+                    Err(BrimdropError::ChunkHashMismatch { .. }) => {
+                        tracing::warn!(
+                            transfer_id = %manifest_id,
+                            chunk_index = chunk.chunk_index,
+                            "rejected corrupted chunk (SHA-256 mismatch)"
+                        );
+                    }
+                    Err(e) => return Err(e),
+                },
+                WriterCmd::Done => {
+                    let final_path = receiver.finalize()?;
+                    return Ok((Some(final_path), true, receiver.checkpoint().clone()));
+                }
+                WriterCmd::Interrupted => {
+                    receiver.flush_checkpoint()?;
+                    return Ok((None, false, receiver.checkpoint().clone()));
+                }
+            }
+        }
+        receiver.flush_checkpoint()?;
+        Ok((None, false, receiver.checkpoint().clone()))
+    });
+
+    let mut tag = [0u8; 1];
+    let mut hdr = [0u8; 4 + 8 + 32 + 4];
+    let mut saw_done = false;
+    loop {
+        if recv.read_exact(&mut tag).await.is_err() {
+            let _ = writer_tx.send(WriterCmd::Interrupted).await;
+            break;
+        }
+
+        match tag[0] {
+            WIRE_TAG_CHUNK => {
+                if recv.read_exact(&mut hdr).await.is_err() {
+                    let _ = writer_tx.send(WriterCmd::Interrupted).await;
+                    break;
+                }
+                let chunk_index = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
+                let offset = u64::from_be_bytes([
+                    hdr[4], hdr[5], hdr[6], hdr[7], hdr[8], hdr[9], hdr[10], hdr[11],
+                ]);
+                let mut sha256 = [0u8; 32];
+                sha256.copy_from_slice(&hdr[12..44]);
+                let data_len = u32::from_be_bytes([hdr[44], hdr[45], hdr[46], hdr[47]]) as usize;
+                if data_len > crate::transfer::MAX_CHUNK_SIZE as usize {
+                    return Err(BrimdropError::Protocol(format!(
+                        "incoming chunk size {data_len} exceeds max"
+                    )));
+                }
+                let mut data = vec![0u8; data_len];
+                if recv.read_exact(&mut data).await.is_err() {
+                    let _ = writer_tx.send(WriterCmd::Interrupted).await;
+                    break;
+                }
+
+                let chunk = ChunkFrame {
+                    transfer_id: manifest.transfer_id.clone(),
+                    chunk_index,
+                    offset,
+                    sha256,
+                    data,
+                };
+                if writer_tx.send(WriterCmd::Chunk(chunk)).await.is_err() {
+                    break;
+                }
+            }
+            WIRE_TAG_DONE => {
+                saw_done = true;
+                let _ = writer_tx.send(WriterCmd::Done).await;
+                break;
+            }
+            other => {
+                return Err(BrimdropError::Protocol(format!(
+                    "unexpected transfer stream tag: {other:#x}"
+                )));
+            }
+        }
+    }
+    drop(writer_tx);
+
+    let writer_res = writer_task
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("receiver writer join: {e}")))?;
+
+    if !saw_done {
+        let (_, _, ckpt) = writer_res?;
+        return Ok(TransferRecvOutcome {
+            manifest,
+            final_path: None,
+            completed: false,
+            checkpoint: ckpt,
+        });
+    }
+
+    match writer_res {
+        Ok((final_path, true, ckpt)) => {
+            let ack = TransferAckPayload {
+                ok: true,
+                sha256_verified: true,
+                rejected_corrupt_chunks: ckpt.rejected_corrupt_chunks,
+                error: None,
+            };
+            send.write_all(&[WIRE_TAG_ACK])
+                .await
+                .map_err(|e| BrimdropError::Transport(format!("write ack tag: {e}")))?;
+            let ack_bytes = postcard::to_allocvec(&ack)
+                .map_err(|e| BrimdropError::Protocol(format!("encode ack: {e}")))?;
+            write_framed(&mut send, &ack_bytes).await?;
+            send.finish()
+                .map_err(|e| BrimdropError::Transport(format!("finish ack stream: {e}")))?;
+            Ok(TransferRecvOutcome {
+                manifest,
+                final_path,
+                completed: true,
+                checkpoint: ckpt,
+            })
+        }
+        Ok((_, false, ckpt)) => Ok(TransferRecvOutcome {
+            manifest,
+            final_path: None,
+            completed: false,
+            checkpoint: ckpt,
+        }),
+        Err(e) => {
+            let ack = TransferAckPayload {
+                ok: false,
+                sha256_verified: false,
+                rejected_corrupt_chunks: 0,
+                error: Some(e.to_string()),
+            };
+            let _ = send.write_all(&[WIRE_TAG_ACK]).await;
+            if let Ok(ack_bytes) = postcard::to_allocvec(&ack) {
+                let _ = write_framed(&mut send, &ack_bytes).await;
+            }
+            let _ = send.finish();
+            Err(e)
+        }
+    }
+}
+
+/// Streams a single large file over `stripes` parallel QUIC bidirectional worker streams
+/// coordinated by one control stream (`WIRE_TAG_STRIPED_OFFER`), preserving per-chunk SHA-256
+/// verification, resumable checkpoints, and final full-file SHA-256 verification.
+pub async fn send_file_striped_over_connection(
+    conn: &Connection,
+    sender: &FileSender,
+    stripes: usize,
+    max_chunks_before_interrupt: Option<usize>,
+    corrupt_first_chunk_once: bool,
+) -> Result<TransferSendOutcome> {
+    let stripe_count = stripes.clamp(1, 8);
+    if stripe_count == 1 || sender.manifest.total_chunks < 4 {
+        return send_file_over_connection(
+            conn,
+            sender,
+            max_chunks_before_interrupt,
+            corrupt_first_chunk_once,
+        )
+        .await;
+    }
+
+    let started = Instant::now();
+    let (mut ctrl_send, mut ctrl_recv) = conn
+        .open_bi()
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("open_bi striped ctrl: {e}")))?;
+    let _ = ctrl_send.set_priority(BULK_STREAM_PRIORITY);
+
+    ctrl_send
+        .write_all(&[WIRE_TAG_STRIPED_OFFER, stripe_count as u8])
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("write striped offer tag: {e}")))?;
+    let offer_bytes = postcard::to_allocvec(&sender.manifest)
+        .map_err(|e| BrimdropError::Protocol(format!("encode striped offer: {e}")))?;
+    write_framed(&mut ctrl_send, &offer_bytes).await?;
+
+    let mut tag = [0u8; 1];
+    ctrl_recv
+        .read_exact(&mut tag)
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("read striped resume tag: {e}")))?;
+    if tag[0] != WIRE_TAG_RESUME {
+        return Err(BrimdropError::Protocol(format!(
+            "expected Resume tag (0x02), got {:#x}",
+            tag[0]
+        )));
+    }
+    let resume_bytes = read_framed(&mut ctrl_recv).await?;
+    let missing: Vec<u32> = postcard::from_bytes(&resume_bytes)
+        .map_err(|e| BrimdropError::Protocol(format!("decode striped resume: {e}")))?;
+
+    let to_send: Vec<u32> = match max_chunks_before_interrupt {
+        Some(limit) => missing.into_iter().take(limit).collect(),
+        None => missing,
+    };
+    let interrupted = max_chunks_before_interrupt
+        .map(|limit| to_send.len() >= limit)
+        .unwrap_or(false);
+
+    // Partition chunks round-robin across `stripe_count` worker streams.
+    let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); stripe_count];
+    for (i, chunk_idx) in to_send.into_iter().enumerate() {
+        buckets[i % stripe_count].push(chunk_idx);
+    }
+
+    let mut worker_handles = Vec::with_capacity(stripe_count);
+    for (worker_idx, bucket) in buckets.into_iter().enumerate() {
+        let conn_clone = conn.clone();
+        let sender_clone = sender.clone();
+        let corrupt_this_worker = corrupt_first_chunk_once && worker_idx == 0;
+        worker_handles.push(tokio::spawn(async move {
+            let (mut w_send, _w_recv) = conn_clone
+                .open_bi()
+                .await
+                .map_err(|e| BrimdropError::Transport(format!("open_bi striped worker: {e}")))?;
+            let _ = w_send.set_priority(BULK_STREAM_PRIORITY);
+            w_send
+                .write_all(&[WIRE_TAG_STRIPED_WORKER])
+                .await
+                .map_err(|e| BrimdropError::Transport(format!("write worker tag: {e}")))?;
+
+            let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::channel::<Result<ChunkFrame>>(4);
+            let s_for_io = sender_clone.clone();
+            let io_task = tokio::task::spawn_blocking(move || {
+                let mut src_file = match fs::File::open(&s_for_io.path) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        let _ = chunk_tx.blocking_send(Err(BrimdropError::Io(e)));
+                        return;
+                    }
+                };
+                for chunk_idx in bucket {
+                    let res = s_for_io.read_chunk_from(&mut src_file, chunk_idx);
+                    if chunk_tx.blocking_send(res).is_err() {
+                        break;
+                    }
+                }
+            });
+
+            let mut sent_chunks = 0usize;
+            let mut sent_bytes = 0u64;
+            let mut injected = false;
+            while let Some(chunk_res) = chunk_rx.recv().await {
+                let chunk = chunk_res?;
+                if corrupt_this_worker && !injected {
+                    injected = true;
+                    let mut bad = chunk.clone();
+                    if let Some(first) = bad.data.first_mut() {
+                        *first ^= 0xAA;
+                    }
+                    write_chunk_binary(&mut w_send, &bad).await?;
+                }
+                sent_bytes += chunk.data.len() as u64;
+                write_chunk_binary(&mut w_send, &chunk).await?;
+                sent_chunks += 1;
+            }
+            let _ = io_task.await;
+            w_send
+                .write_all(&[WIRE_TAG_DONE])
+                .await
+                .map_err(|e| BrimdropError::Transport(format!("write worker done: {e}")))?;
+            w_send
+                .finish()
+                .map_err(|e| BrimdropError::Transport(format!("finish worker stream: {e}")))?;
+            Ok::<(usize, u64), BrimdropError>((sent_chunks, sent_bytes))
+        }));
+    }
+
+    let mut total_chunks_sent = 0usize;
+    let mut total_bytes_sent = 0u64;
+    for h in worker_handles {
+        let (c, b) = h
+            .await
+            .map_err(|e| BrimdropError::Transport(format!("striped worker join: {e}")))??;
+        total_chunks_sent += c;
+        total_bytes_sent += b;
+    }
+
+    if interrupted {
+        let _ = ctrl_send.finish();
+        let mut eof_buf = [0u8; 1];
+        let _ = ctrl_recv.read(&mut eof_buf).await;
+        return Ok(TransferSendOutcome {
+            transfer_id: sender.manifest.transfer_id.clone(),
+            completed: false,
+            chunks_sent: total_chunks_sent,
+            bytes_sent: total_bytes_sent,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            rejected_corrupt_chunks: 0,
+        });
+    }
+
+    ctrl_send
+        .write_all(&[WIRE_TAG_DONE])
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("write striped ctrl done: {e}")))?;
+    ctrl_send
+        .finish()
+        .map_err(|e| BrimdropError::Transport(format!("finish striped ctrl: {e}")))?;
+
+    let mut ack_tag = [0u8; 1];
+    ctrl_recv
+        .read_exact(&mut ack_tag)
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("read striped ack tag: {e}")))?;
+    if ack_tag[0] != WIRE_TAG_ACK {
+        return Err(BrimdropError::Protocol(format!(
+            "expected Ack tag (0x05), got {:#x}",
+            ack_tag[0]
+        )));
+    }
+    let ack_bytes = read_framed(&mut ctrl_recv).await?;
+    let ack: TransferAckPayload = postcard::from_bytes(&ack_bytes)
+        .map_err(|e| BrimdropError::Protocol(format!("decode striped ack: {e}")))?;
+    if !ack.ok || !ack.sha256_verified {
+        return Err(BrimdropError::Protocol(format!(
+            "remote striped verification failed: {:?}",
+            ack.error
+        )));
+    }
+
+    Ok(TransferSendOutcome {
+        transfer_id: sender.manifest.transfer_id.clone(),
+        completed: true,
+        chunks_sent: total_chunks_sent,
+        bytes_sent: total_bytes_sent,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        rejected_corrupt_chunks: ack.rejected_corrupt_chunks,
+    })
+}
+
+/// Accepts and processes a multi-stream striped single-file transfer (or transparently falls back
+/// to single-stream if the sender opens a `WIRE_TAG_OFFER` stream).
+pub async fn recv_file_striped_over_connection(
+    conn: &Connection,
+    dest_dir: &Path,
+    checkpoint_dir: &Path,
+) -> Result<TransferRecvOutcome> {
+    let (mut ctrl_send, mut ctrl_recv) = conn
+        .accept_bi()
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("accept_bi striped ctrl: {e}")))?;
+    let mut tag = [0u8; 1];
+    ctrl_recv
+        .read_exact(&mut tag)
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("read striped offer tag: {e}")))?;
+    if tag[0] == WIRE_TAG_OFFER {
+        return recv_file_on_stream_after_tag(ctrl_send, ctrl_recv, dest_dir, checkpoint_dir).await;
+    }
+    if tag[0] != WIRE_TAG_STRIPED_OFFER {
+        return Err(BrimdropError::Protocol(format!(
+            "expected StripedOffer (0x06) or Offer (0x01), got {:#x}",
+            tag[0]
+        )));
+    }
+    let mut sc = [0u8; 1];
+    ctrl_recv
+        .read_exact(&mut sc)
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("read stripe count: {e}")))?;
+    let stripe_count = (sc[0] as usize).clamp(1, 8);
+
+    let offer_bytes = read_framed(&mut ctrl_recv).await?;
+    let manifest: FileManifest = postcard::from_bytes(&offer_bytes)
+        .map_err(|e| BrimdropError::Protocol(format!("decode striped offer: {e}")))?;
+
+    let dest_owned = dest_dir.to_path_buf();
+    let ckpt_owned = checkpoint_dir.to_path_buf();
+    let manifest_open = manifest.clone();
+    let receiver = tokio::task::spawn_blocking(move || {
+        FileReceiver::open_or_resume(manifest_open, &dest_owned, &ckpt_owned)
+    })
+    .await
+    .map_err(|e| BrimdropError::Transport(format!("open striped receiver join: {e}")))??;
+    let missing_chunks = receiver.missing_chunks();
+
+    ctrl_send
+        .write_all(&[WIRE_TAG_RESUME])
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("write striped resume tag: {e}")))?;
+    let resume_bytes = postcard::to_allocvec(&missing_chunks)
+        .map_err(|e| BrimdropError::Protocol(format!("encode striped resume: {e}")))?;
+    write_framed(&mut ctrl_send, &resume_bytes).await?;
+
+    let (writer_tx, mut writer_rx) = tokio::sync::mpsc::channel::<ChunkFrame>(64);
+    let manifest_id_writer = manifest.transfer_id.clone();
+    let writer_task = tokio::task::spawn_blocking(move || -> Result<FileReceiver> {
+        let mut rec = receiver;
+        while let Some(chunk) = writer_rx.blocking_recv() {
+            match rec.write_chunk(&chunk) {
+                Ok(_) => {}
+                Err(BrimdropError::ChunkHashMismatch { .. }) => {
+                    tracing::warn!(
+                        transfer_id = %manifest_id_writer,
+                        chunk_index = chunk.chunk_index,
+                        "rejected corrupted striped chunk (SHA-256 mismatch)"
+                    );
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(rec)
+    });
+
+    let mut worker_handles = Vec::with_capacity(stripe_count);
+    for _ in 0..stripe_count {
+        let (_w_send, mut w_recv) = conn
+            .accept_bi()
+            .await
+            .map_err(|e| BrimdropError::Transport(format!("accept_bi striped worker: {e}")))?;
+        let tx_chan = writer_tx.clone();
+        let tid = manifest.transfer_id.clone();
+        worker_handles.push(tokio::spawn(async move {
+            let mut wtag = [0u8; 1];
+            if w_recv.read_exact(&mut wtag).await.is_err() || wtag[0] != WIRE_TAG_STRIPED_WORKER {
+                return Ok::<(), BrimdropError>(());
+            }
+            let mut btag = [0u8; 1];
+            let mut hdr = [0u8; 4 + 8 + 32 + 4];
+            loop {
+                if w_recv.read_exact(&mut btag).await.is_err() {
+                    break;
+                }
+                match btag[0] {
+                    WIRE_TAG_CHUNK => {
+                        if w_recv.read_exact(&mut hdr).await.is_err() {
+                            break;
+                        }
+                        let chunk_index = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
+                        let offset = u64::from_be_bytes([
+                            hdr[4], hdr[5], hdr[6], hdr[7], hdr[8], hdr[9], hdr[10], hdr[11],
+                        ]);
+                        let mut sha256 = [0u8; 32];
+                        sha256.copy_from_slice(&hdr[12..44]);
+                        let data_len =
+                            u32::from_be_bytes([hdr[44], hdr[45], hdr[46], hdr[47]]) as usize;
+                        if data_len > crate::transfer::MAX_CHUNK_SIZE as usize {
+                            return Err(BrimdropError::Protocol(format!(
+                                "striped chunk size {data_len} exceeds max"
+                            )));
+                        }
+                        let mut data = vec![0u8; data_len];
+                        if w_recv.read_exact(&mut data).await.is_err() {
+                            break;
+                        }
+                        let chunk = ChunkFrame {
+                            transfer_id: tid.clone(),
+                            chunk_index,
+                            offset,
+                            sha256,
+                            data,
+                        };
+                        if tx_chan.send(chunk).await.is_err() {
+                            break;
+                        }
+                    }
+                    WIRE_TAG_DONE => break,
+                    other => {
+                        return Err(BrimdropError::Protocol(format!(
+                            "unexpected striped worker tag {other:#x}"
+                        )));
+                    }
+                }
+            }
+            Ok(())
+        }));
+    }
+    drop(writer_tx);
+
+    for h in worker_handles {
+        h.await
+            .map_err(|e| BrimdropError::Transport(format!("striped recv worker join: {e}")))??;
+    }
+
+    let mut ctrl_done = [0u8; 1];
+    let saw_done = ctrl_recv.read_exact(&mut ctrl_done).await.is_ok() && ctrl_done[0] == WIRE_TAG_DONE;
+
+    let mut rec = writer_task
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("striped writer join: {e}")))??;
+
+    if !saw_done {
+        let ckpt = tokio::task::spawn_blocking(move || -> Result<TransferCheckpoint> {
+            rec.flush_checkpoint()?;
+            Ok(rec.checkpoint().clone())
+        })
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("striped flush join: {e}")))??;
+        return Ok(TransferRecvOutcome {
+            manifest,
+            final_path: None,
+            completed: false,
+            checkpoint: ckpt,
+        });
+    }
+
+    let finalize_res = tokio::task::spawn_blocking(move || -> Result<(PathBuf, TransferCheckpoint)> {
+        let final_path = rec.finalize()?;
+        Ok((final_path, rec.checkpoint().clone()))
+    })
+    .await
+    .map_err(|e| BrimdropError::Transport(format!("striped finalize join: {e}")))?;
+
+    match finalize_res {
+        Ok((final_path, ckpt)) => {
+            let ack = TransferAckPayload {
+                ok: true,
+                sha256_verified: true,
+                rejected_corrupt_chunks: ckpt.rejected_corrupt_chunks,
+                error: None,
+            };
+            ctrl_send
+                .write_all(&[WIRE_TAG_ACK])
+                .await
+                .map_err(|e| BrimdropError::Transport(format!("write striped ack tag: {e}")))?;
+            let ack_bytes = postcard::to_allocvec(&ack)
+                .map_err(|e| BrimdropError::Protocol(format!("encode striped ack: {e}")))?;
+            write_framed(&mut ctrl_send, &ack_bytes).await?;
+            ctrl_send
+                .finish()
+                .map_err(|e| BrimdropError::Transport(format!("finish striped ack: {e}")))?;
+            Ok(TransferRecvOutcome {
+                manifest,
+                final_path: Some(final_path),
+                completed: true,
+                checkpoint: ckpt,
+            })
+        }
+        Err(e) => {
+            let ack = TransferAckPayload {
+                ok: false,
+                sha256_verified: false,
+                rejected_corrupt_chunks: 0,
+                error: Some(e.to_string()),
+            };
+            let _ = ctrl_send.write_all(&[WIRE_TAG_ACK]).await;
+            if let Ok(ack_bytes) = postcard::to_allocvec(&ack) {
+                let _ = write_framed(&mut ctrl_send, &ack_bytes).await;
+            }
+            let _ = ctrl_send.finish();
+            Err(e)
+        }
+    }
+}
+
+/// Streams a multi-file batch (e.g. 200 photos) concurrently over multiplexed QUIC bidirectional streams.
+pub async fn send_batch_over_connection(
+    conn: &Connection,
+    batch: &BatchManifest,
+    senders: &[FileSender],
+    concurrency: usize,
+) -> Result<BatchTransferSummary> {
+    let started = Instant::now();
+    let sem = Arc::new(Semaphore::new(concurrency.clamp(1, 16)));
+    let mut handles = Vec::with_capacity(senders.len());
+
+    for sender in senders {
+        let permit = Arc::clone(&sem)
+            .acquire_owned()
+            .await
+            .map_err(|e| BrimdropError::Transport(format!("semaphore closed: {e}")))?;
+        let conn = conn.clone();
+        let sender = sender.clone();
+        handles.push(tokio::spawn(async move {
+            let _permit = permit;
+            send_file_over_connection(&conn, &sender, None, false).await
+        }));
+    }
+
+    let mut files_completed = 0u32;
+    let mut total_bytes = 0u64;
+    let mut corrupt_files = 0u32;
+    let mut rejected_corrupt_chunks = 0u64;
+
+    for h in handles {
+        match h
+            .await
+            .map_err(|e| BrimdropError::Transport(format!("batch send task panicked: {e}")))?
+        {
+            Ok(outcome) if outcome.completed => {
+                files_completed += 1;
+                total_bytes += outcome.bytes_sent;
+                rejected_corrupt_chunks += outcome.rejected_corrupt_chunks;
+            }
+            _ => {
+                corrupt_files += 1;
+            }
+        }
+    }
+
+    let elapsed_secs = started.elapsed().as_secs_f64().max(1e-6);
+    let throughput_mbps = (total_bytes as f64 / (1024.0 * 1024.0)) / elapsed_secs;
+
+    Ok(BatchTransferSummary {
+        batch_id: batch.batch_id.clone(),
+        files_completed,
+        total_bytes,
+        corrupt_files,
+        rejected_corrupt_chunks,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        throughput_mbps,
+    })
+}
+
+/// Receives `expected_files` concurrent file streams on a single `iroh` QUIC `Connection`.
+pub async fn recv_batch_over_connection(
+    conn: &Connection,
+    expected_files: usize,
+    dest_dir: PathBuf,
+    checkpoint_dir: PathBuf,
+) -> Result<Vec<TransferRecvOutcome>> {
+    let mut handles = Vec::with_capacity(expected_files);
+    for _ in 0..expected_files {
+        let (send, recv) = conn
+            .accept_bi()
+            .await
+            .map_err(|e| BrimdropError::Transport(format!("accept_bi batch recv: {e}")))?;
+        let d = dest_dir.clone();
+        let c = checkpoint_dir.clone();
+        handles.push(tokio::spawn(async move {
+            recv_file_on_stream(send, recv, &d, &c).await
+        }));
+    }
+
+    let mut outcomes = Vec::with_capacity(expected_files);
+    for h in handles {
+        let res = h
+            .await
+            .map_err(|e| BrimdropError::Transport(format!("batch recv task panicked: {e}")))??;
+        outcomes.push(res);
+    }
+    Ok(outcomes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transfer::DEFAULT_CHUNK_SIZE;
+    use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn real_iroh_quic_resumable_transfer_with_corruption_and_reconnect() {
+        let dir_a = tempdir().unwrap();
+        let dir_b = tempdir().unwrap();
+        let src_dir = tempdir().unwrap();
+        let dst_dir = tempdir().unwrap();
+        let ckpt_dir = tempdir().unwrap();
+
+        let tx = IrohTransport::bind(&TransportConfig::local_direct(dir_a.path()))
+            .await
+            .unwrap();
+        let rx = IrohTransport::bind(&TransportConfig::local_direct(dir_b.path()))
+            .await
+            .unwrap();
+
+        let rx_addr = rx.endpoint_addr();
+        let rx_sockets = rx.bound_sockets();
+        tx.register_peer_hints(rx.node_id(), &rx_sockets, None)
+            .unwrap();
+
+        // Create 2 MiB test file
+        let src_file = src_dir.path().join("sample.bin");
+        let data: Vec<u8> = (0..(2 * 1024 * 1024usize))
+            .map(|i| ((i.wrapping_mul(131) ^ (i >> 5)) & 0xff) as u8)
+            .collect();
+        fs::write(&src_file, &data).unwrap();
+        let sender = FileSender::prepare(&src_file, DEFAULT_CHUNK_SIZE, None).unwrap();
+
+        // Phase 1: Connect, send 3 chunks then interrupt mid-stream
+        let accept_task = tokio::spawn({
+            let rx = rx.clone();
+            let dst = dst_dir.path().to_path_buf();
+            let ckpt = ckpt_dir.path().to_path_buf();
+            async move {
+                let conn = rx.accept_connection().await.unwrap();
+                recv_file_over_connection(&conn, &dst, &ckpt).await.unwrap()
+            }
+        });
+
+        let conn1 = tx.connect_addr(rx_addr.clone()).await.unwrap();
+        let partial = send_file_over_connection(&conn1, &sender, Some(3), false)
+            .await
+            .unwrap();
+        assert!(!partial.completed);
+        assert_eq!(partial.chunks_sent, 3);
+        conn1.close(0u32.into(), b"simulate-drop");
+
+        let recv_partial = accept_task.await.unwrap();
+        assert!(!recv_partial.completed);
+        assert_eq!(recv_partial.checkpoint.received_chunks, 3);
+
+        // Phase 2: Fast reconnect (<3s gate) + corrupt chunk injection + resume completion
+        let accept_task2 = tokio::spawn({
+            let rx = rx.clone();
+            let dst = dst_dir.path().to_path_buf();
+            let ckpt = ckpt_dir.path().to_path_buf();
+            async move {
+                let conn = rx.accept_connection().await.unwrap();
+                let out = recv_file_over_connection(&conn, &dst, &ckpt).await.unwrap();
+                let _ = conn.closed().await;
+                out
+            }
+        });
+
+        let (conn2, reconnect_ms) = tx
+            .fast_reconnect(rx_addr, Duration::from_secs(3))
+            .await
+            .unwrap();
+        assert!(reconnect_ms < 3000, "reconnect took {reconnect_ms}ms");
+
+        let resumed = send_file_over_connection(&conn2, &sender, None, true)
+            .await
+            .unwrap();
+        assert!(resumed.completed);
+        // Only the remaining 5 chunks (8 total - 3 already received) should be transmitted!
+        assert_eq!(resumed.chunks_sent, 5);
+        assert_eq!(resumed.rejected_corrupt_chunks, 1);
+
+        conn2.close(0u32.into(), b"done");
+        let recv_done = accept_task2.await.unwrap();
+        assert!(recv_done.completed);
+        let final_path = recv_done.final_path.unwrap();
+        assert_eq!(fs::read(final_path).unwrap(), data);
+
+        tx.close().await;
+        rx.close().await;
+    }
+}

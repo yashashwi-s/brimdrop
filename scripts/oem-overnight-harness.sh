@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Wayspan Real-Device / OEM Overnight & Transport Verification ADB Harness
+# Brimdrop Real-Device / OEM Overnight & Transport Verification ADB Harness
 # =============================================================================
 # Portable Bash 3.2+ script (macOS /bin/bash and Linux bash compatible).
 #
@@ -17,9 +17,9 @@
 #                      hashing, CSV generation, and pass/fail summary locally
 #                      with no physical Android device connected.
 #
-# Defaults match the Android app: package com.wayspan.android, service
-# .service.WayspanForegroundService, logcat tag WayspanSync, and markers
-# WAYSPAN_RECONNECT_START / WAYSPAN_RECONNECT_OK ms=<n> / WAYSPAN_RECONNECT_MS=<n>.
+# Defaults match the Android app: package com.brimdrop.android, service
+# .service.BrimdropForegroundService, logcat tag BrimdropSync, and markers
+# BRIMDROP_RECONNECT_START / BRIMDROP_RECONNECT_OK ms=<n> / BRIMDROP_RECONNECT_MS=<n>.
 # Real overnight runs should use wireless adb (adb tcpip 5555) so USB charging
 # does not keep the phone out of Doze.
 # =============================================================================
@@ -30,8 +30,8 @@ set -euo pipefail
 MODE=""
 MODE_EXPLICIT=0
 DRY_RUN=0
-PACKAGE="com.wayspan.android"
-SERVICE=".service.WayspanForegroundService"
+PACKAGE="com.brimdrop.android"
+SERVICE=".service.BrimdropForegroundService"
 ADB_BIN=""
 ADB_SERIAL=""
 INTERVAL_SECS=300
@@ -42,9 +42,9 @@ RECONNECT_GATE_MS=3000
 RECONNECT_TIMEOUT_SECS=15
 PAYLOAD_MB=1024
 PAYLOAD_MB_EXPLICIT=0
-PAYLOAD_SEED="wayspan-1gb-deterministic-v1"
-REMOTE_DIR="/sdcard/Download/WayspanTest"
-LOG_TAG="WayspanSync"
+PAYLOAD_SEED="brimdrop-1gb-deterministic-v1"
+REMOTE_DIR="/sdcard/Download/BrimdropTest"
+LOG_TAG="BrimdropSync"
 OUT_DIR=""
 KEEP_PAYLOAD=0
 MAX_OVERNIGHT_BATTERY_DRAIN=5
@@ -82,9 +82,9 @@ Device & App Options:
   --adb <path>                  Explicit path to adb binary (default: auto-detect
                                 from PATH or $HOME/Library/Android/sdk/platform-tools/adb).
   -s, --serial <serial>         Target adb device serial (required if >1 device connected).
-  --package <pkg>               Android package name (default: com.wayspan.android).
-  --service <class>             Foreground service class suffix (default: .service.WayspanForegroundService).
-  --log-tag <tag>               Logcat tag for reconnect markers (default: WayspanSync).
+  --package <pkg>               Android package name (default: com.brimdrop.android).
+  --service <class>             Foreground service class suffix (default: .service.BrimdropForegroundService).
+  --log-tag <tag>               Logcat tag for reconnect markers (default: BrimdropSync).
 
 Overnight Mode Options:
   --interval <seconds>          Poll interval in seconds (default: 300).
@@ -100,8 +100,8 @@ Reconnect Mode Options:
 File-1GB Mode Options:
   --payload-mb <mib>            Deterministic payload size in MiB (default: 1024 = 1 GiB;
                                 defaults to 4 MiB in --dry-run unless specified).
-  --seed <string>               Deterministic payload seed (default: wayspan-1gb-deterministic-v1).
-  --remote-dir <path>           On-device destination directory (default: /sdcard/Download/WayspanTest).
+  --seed <string>               Deterministic payload seed (default: brimdrop-1gb-deterministic-v1).
+  --remote-dir <path>           On-device destination directory (default: /sdcard/Download/BrimdropTest).
   --keep-payload                Keep generated local/remote payload after verification.
 
 Output Options:
@@ -478,7 +478,7 @@ write_overnight_summary() {
     fi
 
     cat > "$summary_md" <<EOF
-# Wayspan Overnight OEM Survival Summary
+# Brimdrop Overnight OEM Survival Summary
 
 - **Verdict:** **${verdict}** (${completion_state})
 - **Mode:** \`overnight\` (dry_run=${DRY_RUN})
@@ -575,19 +575,19 @@ parse_reconnect_ms_from_log() {
     local trigger_ms="$2"
     local parsed=""
 
-    # Markers emitted by the Android WayspanForegroundService (tag WayspanSync):
-    #   WAYSPAN_RECONNECT_START trigger=<trigger>
-    #   WAYSPAN_RECONNECT_OK ms=<n> WAYSPAN_RECONNECT_MS=<n> route=<route> RECONNECTED
+    # Markers emitted by the Android BrimdropForegroundService (tag BrimdropSync):
+    #   BRIMDROP_RECONNECT_START trigger=<trigger>
+    #   BRIMDROP_RECONNECT_OK ms=<n> BRIMDROP_RECONNECT_MS=<n> route=<route> RECONNECTED
 
-    # Tier 1: explicit structured metric "WAYSPAN_RECONNECT_MS=<n>".
-    parsed="$(grep -Eo 'WAYSPAN_RECONNECT_MS=[0-9]+' "$log_file" | head -n 1 | cut -d= -f2 || true)"
+    # Tier 1: explicit structured metric "BRIMDROP_RECONNECT_MS=<n>".
+    parsed="$(grep -Eo 'BRIMDROP_RECONNECT_MS=[0-9]+' "$log_file" | head -n 1 | cut -d= -f2 || true)"
     if [ -n "$parsed" ]; then
         printf '%s\n' "$parsed"
         return 0
     fi
 
-    # Tier 2: "WAYSPAN_RECONNECT_OK ms=<n>".
-    parsed="$(grep -Eo 'WAYSPAN_RECONNECT_OK ms=[0-9]+' "$log_file" | head -n 1 | sed 's/.*ms=//' || true)"
+    # Tier 2: "BRIMDROP_RECONNECT_OK ms=<n>".
+    parsed="$(grep -Eo 'BRIMDROP_RECONNECT_OK ms=[0-9]+' "$log_file" | head -n 1 | sed 's/.*ms=//' || true)"
     if [ -n "$parsed" ]; then
         printf '%s\n' "$parsed"
         return 0
@@ -595,14 +595,14 @@ parse_reconnect_ms_from_log() {
 
     # Tier 3 & 4 need `logcat -v epoch` timestamps (first column, seconds.millis).
     local ok_epoch start_epoch
-    ok_epoch="$(grep -E 'WAYSPAN_RECONNECT_OK|RECONNECTED|session_authenticated|route_connected' "$log_file" \
+    ok_epoch="$(grep -E 'BRIMDROP_RECONNECT_OK|RECONNECTED|session_authenticated|route_connected' "$log_file" \
         | head -n 1 | awk '{print $1}' || true)"
     case "$ok_epoch" in
         ''|*[!0-9.]*) printf '%s\n' ""; return 0 ;;
     esac
 
     # Tier 3: on-device START -> OK delta.
-    start_epoch="$(grep -E 'WAYSPAN_RECONNECT_START' "$log_file" | head -n 1 | awk '{print $1}' || true)"
+    start_epoch="$(grep -E 'BRIMDROP_RECONNECT_START' "$log_file" | head -n 1 | awk '{print $1}' || true)"
     case "$start_epoch" in
         ''|*[!0-9.]*) ;;
         *)
@@ -655,16 +655,16 @@ run_reconnect_mode() {
             local ok_epoch_s
             ok_epoch_s="$(awk -v ms="$sim_ms" 'BEGIN {printf "%.3f", 1764900000.000 + ms / 1000.0}')"
             case $((c % 4)) in
-                1)  # Exact format emitted by WayspanForegroundService
-                    printf '1764900000.000 14210 14255 I %s: WAYSPAN_RECONNECT_START trigger=%s\n%s 14210 14255 I %s: WAYSPAN_RECONNECT_OK ms=%s WAYSPAN_RECONNECT_MS=%s route=LanDirect RECONNECTED\n' \
+                1)  # Exact format emitted by BrimdropForegroundService
+                    printf '1764900000.000 14210 14255 I %s: BRIMDROP_RECONNECT_START trigger=%s\n%s 14210 14255 I %s: BRIMDROP_RECONNECT_OK ms=%s BRIMDROP_RECONNECT_MS=%s route=LanDirect RECONNECTED\n' \
                         "$LOG_TAG" "$trigger" "$ok_epoch_s" "$LOG_TAG" "$sim_ms" "$sim_ms" > "$cycle_log"
                     ;;
                 2)  # Tier 2: OK marker only
-                    printf '%s 14210 14255 I %s: WAYSPAN_RECONNECT_OK ms=%s route=IrohDirect\n' \
+                    printf '%s 14210 14255 I %s: BRIMDROP_RECONNECT_OK ms=%s route=IrohDirect\n' \
                         "$ok_epoch_s" "$LOG_TAG" "$sim_ms" > "$cycle_log"
                     ;;
                 3)  # Tier 3: START -> RECONNECTED epoch delta
-                    printf '1764900000.000 14210 14255 I %s: WAYSPAN_RECONNECT_START trigger=%s\n%s 14210 14255 I %s: route=TailscaleHttps RECONNECTED\n' \
+                    printf '1764900000.000 14210 14255 I %s: BRIMDROP_RECONNECT_START trigger=%s\n%s 14210 14255 I %s: route=TailscaleHttps RECONNECTED\n' \
                         "$LOG_TAG" "$trigger" "$ok_epoch_s" "$LOG_TAG" > "$cycle_log"
                     ;;
                 0)  # Tier 4: RECONNECTED epoch minus host trigger time
@@ -713,7 +713,7 @@ run_reconnect_mode() {
                 waited=$((waited + 1))
             done
 
-            excerpt="$(grep -E 'WAYSPAN_RECONNECT_OK|WAYSPAN_RECONNECT_MS=|RECONNECTED|session_authenticated|route_connected' "$cycle_log" \
+            excerpt="$(grep -E 'BRIMDROP_RECONNECT_OK|BRIMDROP_RECONNECT_MS=|RECONNECTED|session_authenticated|route_connected' "$cycle_log" \
                 | head -n 1 | tr ',' ';' || true)"
             if [ -z "$excerpt" ]; then
                 excerpt="TIMEOUT_AFTER_${RECONNECT_TIMEOUT_SECS}s"
@@ -762,7 +762,7 @@ run_reconnect_mode() {
     fi
 
     cat > "$summary_md" <<EOF
-# Wayspan Reconnect Latency Summary
+# Brimdrop Reconnect Latency Summary
 
 - **Verdict:** **${overall}**
 - **Mode:** \`reconnect\` (dry_run=${DRY_RUN}, trigger=${RECONNECT_TRIGGER})
@@ -793,8 +793,8 @@ run_file_1gb_mode() {
         actual_mb=4
     fi
 
-    TEMP_PAYLOAD_FILE="${OUT_DIR}/wayspan_payload_${actual_mb}mib.bin"
-    local remote_file="${REMOTE_DIR}/wayspan_payload_${actual_mb}mib.bin"
+    TEMP_PAYLOAD_FILE="${OUT_DIR}/brimdrop_payload_${actual_mb}mib.bin"
+    local remote_file="${REMOTE_DIR}/brimdrop_payload_${actual_mb}mib.bin"
     local ts_utc
     ts_utc="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 
@@ -811,7 +811,7 @@ run_file_1gb_mode() {
 
     if [ "$DRY_RUN" -eq 1 ]; then
         # Dry-run verifies a real copy + SHA-256 verification locally without adb
-        local sim_copy="${OUT_DIR}/wayspan_payload_${actual_mb}mib.verified_copy.bin"
+        local sim_copy="${OUT_DIR}/brimdrop_payload_${actual_mb}mib.verified_copy.bin"
         start_ms="$(now_epoch_ms)"
         cp "$TEMP_PAYLOAD_FILE" "$sim_copy"
         end_ms="$(now_epoch_ms)"
@@ -857,7 +857,7 @@ run_file_1gb_mode() {
         "$local_sha" "$remote_sha" "$push_ms" "$throughput_mbs" "$verdict" >> "$csv_file"
 
     cat > "$summary_md" <<EOF
-# Wayspan Deterministic File Transfer Checksum Summary
+# Brimdrop Deterministic File Transfer Checksum Summary
 
 - **Verdict:** **${verdict}**
 - **Mode:** \`file-1gb\` (dry_run=${DRY_RUN})
@@ -1013,9 +1013,9 @@ fi
 TIMESTAMP_SLUG="$(date -u +"%Y%m%dT%H%M%SZ")"
 if [ -z "$OUT_DIR" ]; then
     if [ "$DRY_RUN" -eq 1 ]; then
-        OUT_DIR="${TMPDIR:-/tmp}/wayspan-oem-harness-dryrun-${TIMESTAMP_SLUG}"
+        OUT_DIR="${TMPDIR:-/tmp}/brimdrop-oem-harness-dryrun-${TIMESTAMP_SLUG}"
     else
-        OUT_DIR="${TMPDIR:-/tmp}/wayspan-oem-harness-${MODE}-${TIMESTAMP_SLUG}"
+        OUT_DIR="${TMPDIR:-/tmp}/brimdrop-oem-harness-${MODE}-${TIMESTAMP_SLUG}"
     fi
 fi
 mkdir -p "$OUT_DIR"
@@ -1055,7 +1055,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
     fi
 
     cat > "${OUT_DIR}/summary.md" <<EOF
-# Wayspan OEM Harness Dry-Run Report
+# Brimdrop OEM Harness Dry-Run Report
 
 - **Timestamp (UTC):** ${TIMESTAMP_SLUG}
 - **Detected ADB:** ${ADB_BIN:-not-installed}

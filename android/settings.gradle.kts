@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Wayspan"
+rootProject.name = "Brimdrop"
 include(":app")

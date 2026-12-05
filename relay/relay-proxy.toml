@@ -1,5 +1,5 @@
 # =============================================================================
-# Wayspan Self-Hosted iroh-relay Configuration (Behind Caddy / Fly TLS Proxy)
+# Brimdrop Self-Hosted iroh-relay Configuration (Behind Caddy / Fly TLS Proxy)
 # =============================================================================
 # Verified against iroh-relay v1.6.0 (`src/main.rs` Config / Limits / AccessConfig).
 #
@@ -29,7 +29,7 @@ listen_backlog = 1024
 
 # Explicit public HTTPS URL required to enable iroh-relay-v3 URL-bound
 # handshake signatures when TLS terminates at Caddy / Fly Proxy.
-relay_urls = ["https://relay.wayspan.app/"]
+relay_urls = ["https://relay.brimdrop.app/"]
 min_protocol_version = "iroh-relay-v3"
 
 # Override with `access.shared_token` or `IROH_RELAY_ACCESS_TOKEN` if gating access.
