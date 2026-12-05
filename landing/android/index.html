@@ -60,7 +60,8 @@
         "operatingSystem": "Android 8.0 - 16",
         "applicationCategory": "UtilitiesApplication",
         "softwareVersion": "1.0.0",
-        "fileSize": "26.5MB",
+        "fileSize": "26.8MB",
+        "downloadUrl": "https://brimdrop.app/downloads/brimdrop-android.apk",
         "isAccessibleForFree": true,
         "author": { "@id": "https://brimdrop.app/#author" },
         "offers": {
@@ -80,7 +81,7 @@
             "@type": "HowToStep",
             "position": 1,
             "name": "Download the signed Brimdrop APK",
-            "text": "Get brimdrop-android.apk on your Android phone from the GitHub release."
+            "text": "Tap Download Brimdrop APK on this page to save brimdrop-android.apk directly to your phone."
           },
           {
             "@type": "HowToStep",
@@ -159,14 +160,14 @@
       <div class="doc-header" style="padding: 0;">
         <p class="breadcrumb"><a href="../">Brimdrop</a> / Android APK</p>
         <h1 id="apk-title">Brimdrop for<br><em>Android.</em></h1>
-        <p class="intro">Install the free signed companion APK directly on your phone, then scan <strong>Pair This Mac</strong> inside Brimdrop for macOS.</p>
+        <p class="intro">Install the free signed companion APK directly on your phone, then scan the QR code inside Brimdrop for macOS.</p>
         <div class="apk-actions">
-          <a id="apk-download-btn" class="btn btn-orange" href="https://github.com/yashashwi-s/brimdrop/releases" rel="noopener">
+          <a id="apk-download-btn" class="btn btn-orange" href="../downloads/brimdrop-android.apk" download="brimdrop-android.apk">
             Download Brimdrop APK &darr;
           </a>
           <a class="text-link" href="#install-steps">See install steps &darr;</a>
         </div>
-        <p class="fine">v1.0.0 &middot; 26.5 MiB &middot; Android 8&ndash;16 &middot; Public GitHub release pending &middot; Zero Play Store account required</p>
+        <p class="fine">v1.0.0 &middot; 26.8 MiB &middot; Android 8&ndash;16 &middot; Direct download &middot; Zero Play Store account required</p>
       </div>
 
       <aside class="apk-qr-panel" aria-label="Open this page on Android">
@@ -188,10 +189,10 @@
           <p class="intro">Keep Brimdrop open on your Mac while you set up the Android companion.</p>
         </div>
         <ol class="apk-steps">
-          <li><h3>Download the signed APK</h3><p>Get <code>brimdrop-android.apk</code> on your phone from the official GitHub release. <a class="text-link" href="#verify-apk">Verify SHA-256</a> if you prefer.</p></li>
+          <li><h3>Download the signed APK</h3><p>Tap <strong>Download Brimdrop APK</strong> above to save <code>brimdrop-android.apk</code> directly to your phone. <a class="text-link" href="#verify-apk">Verify SHA-256</a> if you prefer.</p></li>
           <li><h3>Open the downloaded file</h3><p>Tap <strong>Open</strong> in your browser download bar, or open <strong>Downloads</strong> in your Files app.</p></li>
           <li><h3>Allow &ldquo;Install unknown apps&rdquo;</h3><p>Tap <strong>Settings</strong> if prompted, enable <strong>Allow from this source</strong>, go back, and tap <strong>Install</strong>. You can turn it back off afterward.</p></li>
-          <li><h3>Scan &ldquo;Pair This Mac&rdquo;</h3><p>Open Brimdrop on Android, allow notification access, and scan the single-use QR shown in the Mac app.</p></li>
+          <li><h3>Scan the QR code on your Mac</h3><p>Open Brimdrop on Android, tap <strong>Scan QR code</strong>, and scan the code shown in Brimdrop&rsquo;s menu bar on your Mac.</p></li>
         </ol>
       </div>
     </section>
@@ -214,7 +215,7 @@
         <details class="faq-item">
           <summary>Xiaomi, Poco, and Redmi</summary>
           <div class="faq-body">
-            <p>Allow browser installs when prompted. Inside Brimdrop&rsquo;s <strong>OEM Survival</strong> tab, enable <strong>Background Autostart</strong> and set Battery saver to <strong>No restrictions</strong>.</p>
+            <p>Allow browser installs when prompted. Inside Brimdrop, open <strong>Settings &rarr; Keep Brimdrop running</strong> to enable <strong>Background Autostart</strong> and set Battery saver to <strong>No restrictions</strong>.</p>
           </div>
         </details>
         <details class="faq-item">
@@ -237,13 +238,14 @@
         <div>
           <p class="label">02 / Verification</p>
           <h2 id="verify-title">Verify the APK.</h2>
-          <p class="intro">Compare the file&rsquo;s SHA-256 digest against the official GitHub release or build directly from source.</p>
+          <p class="intro">Compare the file&rsquo;s SHA-256 digest against the checksum below, or build the APK yourself from source.</p>
         </div>
         <div>
           <code class="checksum-command">shasum -a 256 brimdrop-android.apk</code>
           <dl class="apk-specs">
             <div><dt>Package</dt><dd><code>com.brimdrop.android</code></dd></div>
-            <div><dt>Build</dt><dd>Version 1.0.0 &middot; 26.5 MiB</dd></div>
+            <div><dt>Build</dt><dd>Version 1.0.0 &middot; 26.8 MiB</dd></div>
+            <div><dt>SHA-256</dt><dd><code style="word-break:break-all;">5e4c2e19efee686229c690f47ac9d98036145312cb9d75a1439b2c950f78464b</code></dd></div>
             <div><dt>Architectures</dt><dd>arm64-v8a, x86_64 (16 KB aligned)</dd></div>
             <div><dt>Permissions</dt><dd>0 SMS, call-log, or accessibility permissions</dd></div>
           </dl>
