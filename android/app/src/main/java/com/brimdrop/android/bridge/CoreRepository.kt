@@ -1,6 +1,7 @@
 package com.brimdrop.android.bridge
 
 import android.content.Context
+import com.brimdrop.android.service.ClipboardPrivacyGuard
 import com.brimdrop.android.service.OtpFilter
 import com.brimdrop.android.service.PhoneActionsExecutor
 import com.brimdrop.android.service.BrimdropForegroundService
@@ -368,7 +369,22 @@ class CoreRepository(
         }
     }
 
-    suspend fun sendClipboard(deviceId: String, text: String): Result<Unit> = withContext(ioDispatcher) {
+    suspend fun sendClipboard(
+        deviceId: String,
+        text: String,
+        clipLabel: String? = null,
+        isSensitiveExtra: Boolean = false,
+    ): Result<Unit> = withContext(ioDispatcher) {
+        val guard = ClipboardPrivacyGuard.evaluate(
+            text = text,
+            clipLabel = clipLabel,
+            isSensitiveExtra = isSensitiveExtra,
+        )
+        if (guard.shouldBlock) {
+            return@withContext Result.failure(
+                SecurityException("Sensitive clipboard blocked (${guard.reason})"),
+            )
+        }
         engineMutex.withLock {
             runCatching {
                 val client = activeClientLocked()

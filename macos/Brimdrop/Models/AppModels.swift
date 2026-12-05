@@ -32,6 +32,30 @@ public struct NotificationFeedItem: Identifiable, Equatable, Hashable, Sendable 
         self.routeLabel = routeLabel
         self.deviceId = deviceId
     }
+
+    /// Extracts the first safe `https://` or `http://` link from a non-OTP notification body/title.
+    /// Strictly rejects `javascript:`, `file:`, `data:`, `intent:`, and URLs with embedded credentials.
+    public var firstSafeURL: URL? {
+        guard !isOtpRedacted else { return nil }
+        let combined = "\(title) \(body)"
+        let tokens = combined.split(whereSeparator: { $0.isWhitespace })
+        let trimChars = CharacterSet(charactersIn: ".,;:!?()[]{}<>\"'")
+        for raw in tokens {
+            let cleaned = String(raw).trimmingCharacters(in: trimChars)
+            guard cleaned.count <= 2048,
+                  let comps = URLComponents(string: cleaned),
+                  let scheme = comps.scheme?.lowercased(),
+                  scheme == "https" || scheme == "http",
+                  let host = comps.host, !host.isEmpty,
+                  comps.user == nil, comps.password == nil,
+                  let url = comps.url
+            else {
+                continue
+            }
+            return url
+        }
+        return nil
+    }
 }
 
 public enum TransferDirection: String, Equatable, Hashable, Sendable {

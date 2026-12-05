@@ -185,6 +185,69 @@ pub fn sanitize_file_name(raw: &str) -> String {
     }
 }
 
+/// Derives a deterministic content-addressed transfer ID so re-sending an interrupted
+/// file (even after app restart) automatically matches its persisted resume checkpoint.
+pub fn derive_transfer_id(
+    file_sha256_hex: &str,
+    file_size: u64,
+    chunk_size: u32,
+    safe_name: &str,
+    batch_id: Option<&str>,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"brimdrop-xfer-v1:");
+    hasher.update(file_sha256_hex.as_bytes());
+    hasher.update(b":");
+    hasher.update(file_size.to_be_bytes());
+    hasher.update(b":");
+    hasher.update(chunk_size.to_be_bytes());
+    hasher.update(b":");
+    hasher.update(safe_name.as_bytes());
+    if let Some(batch) = batch_id {
+        hasher.update(b":batch:");
+        hasher.update(batch.as_bytes());
+    }
+    let digest = hasher.finalize();
+    hex::encode(&digest[..16])
+}
+
+/// Resolves a non-destructive destination path when another file with different contents
+/// already occupies `desired` (macOS Finder style: `photo.jpg` -> `photo (2).jpg`).
+fn resolve_non_destructive_dest_path(desired: &Path, expected_sha256_hex: &str) -> PathBuf {
+    if !desired.exists() {
+        return desired.to_path_buf();
+    }
+    // If the existing file already has the exact same SHA-256, keep the canonical path idempotently.
+    if let Ok((existing_hash, _)) = hash_file_sha256(desired) {
+        if hex::encode(existing_hash) == expected_sha256_hex {
+            return desired.to_path_buf();
+        }
+    }
+    let parent = desired.parent().unwrap_or_else(|| Path::new("."));
+    let stem = desired
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("file");
+    let ext = desired.extension().and_then(|e| e.to_str());
+    for n in 2..=9999u32 {
+        let candidate_name = match ext {
+            Some(e) if !e.is_empty() => format!("{stem} ({n}).{e}"),
+            _ => format!("{stem} ({n})"),
+        };
+        let candidate = parent.join(candidate_name);
+        if !candidate.exists() {
+            return candidate;
+        }
+        if let Ok((existing_hash, _)) = hash_file_sha256(&candidate) {
+            if hex::encode(existing_hash) == expected_sha256_hex {
+                return candidate;
+            }
+        }
+    }
+    desired.to_path_buf()
+}
+
 /// Streaming sender that computes manifests and reads chunks on demand in O(chunk_size) RAM.
 #[derive(Debug, Clone)]
 pub struct FileSender {
@@ -202,13 +265,19 @@ impl FileSender {
         let clamped_chunk = chunk_size.clamp(4096, MAX_CHUNK_SIZE);
         let (digest, file_size) = hash_file_sha256(&path)?;
         let total_chunks = compute_total_chunks(file_size, clamped_chunk);
-        let id_bytes = generate_random_bytes::<16>()?;
-        let transfer_id = hex::encode(id_bytes);
+        let file_sha256_hex = hex::encode(digest);
         let file_name = path
             .file_name()
             .and_then(|n| n.to_str())
             .map(sanitize_file_name)
             .unwrap_or_else(|| "file.bin".to_string());
+        let transfer_id = derive_transfer_id(
+            &file_sha256_hex,
+            file_size,
+            clamped_chunk,
+            &file_name,
+            batch_id.as_deref(),
+        );
 
         let manifest = FileManifest {
             transfer_id,
@@ -217,7 +286,7 @@ impl FileSender {
             file_size,
             chunk_size: clamped_chunk,
             total_chunks,
-            file_sha256_hex: hex::encode(digest),
+            file_sha256_hex,
         };
         Ok(Self { path, manifest })
     }
@@ -278,16 +347,19 @@ pub fn prepare_batch(paths: &[PathBuf], chunk_size: u32) -> Result<(BatchManifes
     Ok((batch, senders))
 }
 
-/// Resumable, hash-verifying file receiver with atomic checkpoint persistence.
+/// Resumable, hash-verifying file receiver with atomic checkpoint persistence,
+/// instant 0-byte verified deduplication, and non-destructive collision naming.
 pub struct FileReceiver {
     checkpoint_path: PathBuf,
     checkpoint: TransferCheckpoint,
-    part_file: File,
+    part_file: Option<File>,
     chunks_since_checkpoint_flush: u32,
+    already_verified_on_disk: bool,
 }
 
 impl FileReceiver {
-    /// Opens an existing matching checkpoint to resume, or starts a fresh `.brimdrop.part` file.
+    /// Opens an existing matching checkpoint to resume, instantaneously deduplicates if the exact
+    /// verified file already exists on disk, or starts a fresh `.brimdrop.part` file.
     pub fn open_or_resume(
         manifest: FileManifest,
         dest_dir: impl AsRef<Path>,
@@ -302,6 +374,41 @@ impl FileReceiver {
         let dest_path = dest_dir.join(&safe_name);
         let part_path = dest_dir.join(format!("{}.{}.brimdrop.part", safe_name, manifest.transfer_id));
         let checkpoint_path = checkpoint_dir.join(format!("{}.checkpoint.json", manifest.transfer_id));
+
+        // Fast-path content-addressed deduplication: if the exact file (same size + SHA-256)
+        // is already saved at dest_path, mark all chunks complete immediately (0 network bytes).
+        if dest_path.exists() {
+            if let Ok(meta) = fs::metadata(&dest_path) {
+                if meta.len() == manifest.file_size {
+                    if let Ok((existing_hash, _)) = hash_file_sha256(&dest_path) {
+                        if hex::encode(existing_hash) == manifest.file_sha256_hex {
+                            let mut ckpt = TransferCheckpoint::new(
+                                manifest.clone(),
+                                dest_path.clone(),
+                                part_path,
+                            );
+                            for idx in 0..manifest.total_chunks {
+                                let offset = (idx as u64) * (manifest.chunk_size as u64);
+                                let len = manifest
+                                    .file_size
+                                    .saturating_sub(offset)
+                                    .min(manifest.chunk_size as u64);
+                                ckpt.mark_chunk_received(idx, len);
+                            }
+                            ckpt.completed = true;
+                            ckpt.save_to(&checkpoint_path)?;
+                            return Ok(Self {
+                                checkpoint_path,
+                                checkpoint: ckpt,
+                                part_file: None,
+                                chunks_since_checkpoint_flush: 0,
+                                already_verified_on_disk: true,
+                            });
+                        }
+                    }
+                }
+            }
+        }
 
         let checkpoint = if checkpoint_path.exists() {
             match TransferCheckpoint::load_from(&checkpoint_path) {
@@ -333,9 +440,14 @@ impl FileReceiver {
         Ok(Self {
             checkpoint_path,
             checkpoint,
-            part_file,
+            part_file: Some(part_file),
             chunks_since_checkpoint_flush: 0,
+            already_verified_on_disk: false,
         })
+    }
+
+    pub fn is_already_verified_on_disk(&self) -> bool {
+        self.already_verified_on_disk
     }
 
     pub fn checkpoint(&self) -> &TransferCheckpoint {
@@ -346,10 +458,77 @@ impl FileReceiver {
         self.checkpoint.missing_chunks()
     }
 
+    /// Records a rejected corrupt chunk detected on a parallel verification worker.
+    pub fn record_corrupt_chunk(&mut self) -> Result<()> {
+        self.checkpoint.rejected_corrupt_chunks =
+            self.checkpoint.rejected_corrupt_chunks.saturating_add(1);
+        self.checkpoint.save_to(&self.checkpoint_path)?;
+        Ok(())
+    }
+
+    /// Writes a chunk whose SHA-256 hash has already been verified on a parallel worker thread.
+    pub fn write_preverified_chunk(&mut self, chunk: &ChunkFrame) -> Result<bool> {
+        if self.already_verified_on_disk {
+            return Ok(false);
+        }
+        if chunk.transfer_id != self.checkpoint.manifest.transfer_id {
+            return Err(BrimdropError::TransferNotFound(chunk.transfer_id.clone()));
+        }
+        if chunk.chunk_index >= self.checkpoint.manifest.total_chunks {
+            return Err(BrimdropError::InvalidChunkIndex {
+                chunk_index: chunk.chunk_index,
+                total_chunks: self.checkpoint.manifest.total_chunks,
+            });
+        }
+
+        let expected_offset =
+            (chunk.chunk_index as u64) * (self.checkpoint.manifest.chunk_size as u64);
+        let expected_len = self
+            .checkpoint
+            .manifest
+            .file_size
+            .saturating_sub(expected_offset)
+            .min(self.checkpoint.manifest.chunk_size as u64) as usize;
+        if chunk.offset != expected_offset || chunk.data.len() != expected_len {
+            return Err(BrimdropError::Protocol(format!(
+                "chunk {} bounds mismatch (offset={} expected={}, len={} expected={})",
+                chunk.chunk_index,
+                chunk.offset,
+                expected_offset,
+                chunk.data.len(),
+                expected_len
+            )));
+        }
+
+        if self.checkpoint.is_chunk_received(chunk.chunk_index) {
+            return Ok(false);
+        }
+
+        let part_file = self.part_file.as_mut().ok_or_else(|| {
+            BrimdropError::Storage("receiver part file handle missing".into())
+        })?;
+        part_file.seek(SeekFrom::Start(expected_offset))?;
+        part_file.write_all(&chunk.data)?;
+        self.checkpoint
+            .mark_chunk_received(chunk.chunk_index, chunk.data.len() as u64);
+
+        self.chunks_since_checkpoint_flush += 1;
+        if self.chunks_since_checkpoint_flush >= 64
+            || self.checkpoint.received_chunks == self.checkpoint.manifest.total_chunks
+        {
+            self.flush_checkpoint()?;
+        }
+
+        Ok(true)
+    }
+
     /// Validates per-chunk SHA-256 hash BEFORE writing bytes to disk.
     /// Rejects tampered/corrupted chunks immediately without mutating `.part` file.
     /// Returns `Ok(true)` if newly written, `Ok(false)` if chunk was already received.
     pub fn write_chunk(&mut self, chunk: &ChunkFrame) -> Result<bool> {
+        if self.already_verified_on_disk {
+            return Ok(false);
+        }
         if chunk.transfer_id != self.checkpoint.manifest.transfer_id {
             return Err(BrimdropError::TransferNotFound(chunk.transfer_id.clone()));
         }
@@ -382,9 +561,7 @@ impl FileReceiver {
         // Per-chunk SHA-256 verification BEFORE touching disk!
         let actual_hash = hash_slice_sha256(&chunk.data);
         if actual_hash != chunk.sha256 {
-            self.checkpoint.rejected_corrupt_chunks =
-                self.checkpoint.rejected_corrupt_chunks.saturating_add(1);
-            self.checkpoint.save_to(&self.checkpoint_path)?;
+            self.record_corrupt_chunk()?;
             return Err(BrimdropError::ChunkHashMismatch {
                 chunk_index: chunk.chunk_index,
                 expected: hex::encode(chunk.sha256),
@@ -392,49 +569,44 @@ impl FileReceiver {
             });
         }
 
-        if self.checkpoint.is_chunk_received(chunk.chunk_index) {
-            return Ok(false);
-        }
-
-        self.part_file.seek(SeekFrom::Start(expected_offset))?;
-        self.part_file.write_all(&chunk.data)?;
-        self.checkpoint
-            .mark_chunk_received(chunk.chunk_index, chunk.data.len() as u64);
-
-        self.chunks_since_checkpoint_flush += 1;
-        if self.chunks_since_checkpoint_flush >= 64
-            || self.checkpoint.received_chunks == self.checkpoint.manifest.total_chunks
-        {
-            self.flush_checkpoint()?;
-        }
-
-        Ok(true)
+        self.write_preverified_chunk(chunk)
     }
 
     pub fn flush_checkpoint(&mut self) -> Result<()> {
-        self.part_file.flush()?;
+        if let Some(ref mut f) = self.part_file {
+            f.flush()?;
+        }
         self.checkpoint.save_to(&self.checkpoint_path)?;
         self.chunks_since_checkpoint_flush = 0;
         Ok(())
     }
 
-    /// Verifies completeness and full-file SHA-256 before atomically promoting `.part` to final destination.
+    /// Verifies completeness and full-file SHA-256 before atomically promoting `.part` to a
+    /// non-destructive final destination (auto-renaming `name (2).ext` if a different file exists).
     pub fn finalize(&mut self) -> Result<PathBuf> {
+        if self.already_verified_on_disk {
+            self.checkpoint.completed = true;
+            self.checkpoint.save_to(&self.checkpoint_path)?;
+            return Ok(self.checkpoint.dest_path.clone());
+        }
         let missing = self.checkpoint.missing_chunks();
         if !missing.is_empty() {
             return Err(BrimdropError::TransferIncomplete {
                 missing: missing.len(),
             });
         }
-        self.part_file.flush()?;
+        let part_file = self.part_file.as_mut().ok_or_else(|| {
+            BrimdropError::Storage("receiver part file handle missing during finalize".into())
+        })?;
+        part_file.flush()?;
 
         // Stream the already-open part_file from offset 0 through SHA-256 (avoids extra open/fsync stalls).
-        self.part_file.seek(SeekFrom::Start(0))?;
+        part_file.seek(SeekFrom::Start(0))?;
         let mut hasher = Sha256::new();
         let mut buf = vec![0u8; 1024 * 1024];
         let mut actual_size = 0u64;
         loop {
-            let n = self.part_file.read(&mut buf)?;
+            let n = part_file.read(&mut buf)?;
             if n == 0 {
                 break;
             }
@@ -452,10 +624,17 @@ impl FileReceiver {
             });
         }
 
-        fs::rename(&self.checkpoint.part_path, &self.checkpoint.dest_path)?;
+        // Release file handle before atomic rename.
+        self.part_file = None;
+        let final_dest = resolve_non_destructive_dest_path(
+            &self.checkpoint.dest_path,
+            &self.checkpoint.manifest.file_sha256_hex,
+        );
+        self.checkpoint.dest_path = final_dest.clone();
+        fs::rename(&self.checkpoint.part_path, &final_dest)?;
         self.checkpoint.completed = true;
         self.checkpoint.save_to(&self.checkpoint_path)?;
-        Ok(self.checkpoint.dest_path.clone())
+        Ok(final_dest)
     }
 }
 
@@ -562,5 +741,77 @@ mod tests {
         assert!(!ckpt.is_chunk_received(1));
         assert!(ckpt.is_chunk_received(4095));
         assert_eq!(ckpt.missing_chunks().len(), 4094);
+    }
+
+    #[test]
+    fn deterministic_resume_across_fresh_sender_and_instant_dedup_skip() {
+        let src_dir = tempdir().unwrap();
+        let dst_dir = tempdir().unwrap();
+        let ckpt_dir = tempdir().unwrap();
+
+        let src_path = src_dir.path().join("clip.mov");
+        let payload: Vec<u8> = (0..1_200_000usize).map(|i| ((i * 19 + 5) & 0xff) as u8).collect();
+        fs::write(&src_path, &payload).unwrap();
+
+        // First sender delivers 2 of 5 chunks then "crashes"
+        let sender_a = FileSender::prepare(&src_path, DEFAULT_CHUNK_SIZE, None).unwrap();
+        {
+            let mut rx =
+                FileReceiver::open_or_resume(sender_a.manifest.clone(), dst_dir.path(), ckpt_dir.path())
+                    .unwrap();
+            for idx in 0..2 {
+                rx.write_chunk(&sender_a.read_chunk(idx).unwrap()).unwrap();
+            }
+            rx.flush_checkpoint().unwrap();
+        }
+
+        // Brand-new sender instance after app restart produces identical content-addressed transfer_id!
+        let sender_b = FileSender::prepare(&src_path, DEFAULT_CHUNK_SIZE, None).unwrap();
+        assert_eq!(sender_a.manifest.transfer_id, sender_b.manifest.transfer_id);
+
+        let mut rx_resumed =
+            FileReceiver::open_or_resume(sender_b.manifest.clone(), dst_dir.path(), ckpt_dir.path())
+                .unwrap();
+        let missing = rx_resumed.missing_chunks();
+        assert_eq!(missing, vec![2, 3, 4]);
+        for idx in missing {
+            rx_resumed.write_chunk(&sender_b.read_chunk(idx).unwrap()).unwrap();
+        }
+        let saved = rx_resumed.finalize().unwrap();
+        assert_eq!(saved, dst_dir.path().join("clip.mov"));
+
+        // Re-sending the exact same already-delivered file triggers instant 0-byte verified dedup skip!
+        let mut rx_dedup =
+            FileReceiver::open_or_resume(sender_b.manifest.clone(), dst_dir.path(), ckpt_dir.path())
+                .unwrap();
+        assert!(rx_dedup.is_already_verified_on_disk());
+        assert!(rx_dedup.missing_chunks().is_empty());
+        assert_eq!(rx_dedup.finalize().unwrap(), saved);
+    }
+
+    #[test]
+    fn finalize_disambiguates_colliding_filenames_without_overwriting() {
+        let src_dir = tempdir().unwrap();
+        let dst_dir = tempdir().unwrap();
+        let ckpt_dir = tempdir().unwrap();
+
+        let p1 = src_dir.path().join("Screenshot.png");
+        fs::write(&p1, b"first screenshot bytes").unwrap();
+        let s1 = FileSender::prepare(&p1, DEFAULT_CHUNK_SIZE, None).unwrap();
+        let mut rx1 = FileReceiver::open_or_resume(s1.manifest.clone(), dst_dir.path(), ckpt_dir.path()).unwrap();
+        rx1.write_chunk(&s1.read_chunk(0).unwrap()).unwrap();
+        let saved1 = rx1.finalize().unwrap();
+        assert_eq!(saved1.file_name().unwrap(), "Screenshot.png");
+
+        // Second DIFFERENT screenshot with the same filename must NEVER overwrite the first!
+        fs::write(&p1, b"second different screenshot bytes").unwrap();
+        let s2 = FileSender::prepare(&p1, DEFAULT_CHUNK_SIZE, None).unwrap();
+        assert_ne!(s1.manifest.transfer_id, s2.manifest.transfer_id);
+        let mut rx2 = FileReceiver::open_or_resume(s2.manifest.clone(), dst_dir.path(), ckpt_dir.path()).unwrap();
+        rx2.write_chunk(&s2.read_chunk(0).unwrap()).unwrap();
+        let saved2 = rx2.finalize().unwrap();
+        assert_eq!(saved2.file_name().unwrap(), "Screenshot (2).png");
+        assert_eq!(fs::read(&saved1).unwrap(), b"first screenshot bytes");
+        assert_eq!(fs::read(&saved2).unwrap(), b"second different screenshot bytes");
     }
 }

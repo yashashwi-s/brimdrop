@@ -836,83 +836,94 @@ pub async fn send_file_striped_over_connection(
         .map(|limit| to_send.len() >= limit)
         .unwrap_or(false);
 
-    // Partition chunks round-robin across `stripe_count` worker streams.
-    let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); stripe_count];
-    for (i, chunk_idx) in to_send.into_iter().enumerate() {
-        buckets[i % stripe_count].push(chunk_idx);
-    }
-
-    let mut worker_handles = Vec::with_capacity(stripe_count);
-    for (worker_idx, bucket) in buckets.into_iter().enumerate() {
-        let conn_clone = conn.clone();
-        let sender_clone = sender.clone();
-        let corrupt_this_worker = corrupt_first_chunk_once && worker_idx == 0;
-        worker_handles.push(tokio::spawn(async move {
-            let (mut w_send, _w_recv) = conn_clone
-                .open_bi()
-                .await
-                .map_err(|e| BrimdropError::Transport(format!("open_bi striped worker: {e}")))?;
-            let _ = w_send.set_priority(BULK_STREAM_PRIORITY);
-            w_send
-                .write_all(&[WIRE_TAG_STRIPED_WORKER])
-                .await
-                .map_err(|e| BrimdropError::Transport(format!("write worker tag: {e}")))?;
-
-            let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::channel::<Result<ChunkFrame>>(4);
-            let s_for_io = sender_clone.clone();
-            let io_task = tokio::task::spawn_blocking(move || {
-                let mut src_file = match fs::File::open(&s_for_io.path) {
-                    Ok(f) => f,
-                    Err(e) => {
-                        let _ = chunk_tx.blocking_send(Err(BrimdropError::Io(e)));
-                        return;
-                    }
-                };
-                for chunk_idx in bucket {
-                    let res = s_for_io.read_chunk_from(&mut src_file, chunk_idx);
-                    if chunk_tx.blocking_send(res).is_err() {
-                        break;
-                    }
-                }
-            });
-
-            let mut sent_chunks = 0usize;
-            let mut sent_bytes = 0u64;
-            let mut injected = false;
-            while let Some(chunk_res) = chunk_rx.recv().await {
-                let chunk = chunk_res?;
-                if corrupt_this_worker && !injected {
-                    injected = true;
-                    let mut bad = chunk.clone();
-                    if let Some(first) = bad.data.first_mut() {
-                        *first ^= 0xAA;
-                    }
-                    write_chunk_binary(&mut w_send, &bad).await?;
-                }
-                sent_bytes += chunk.data.len() as u64;
-                write_chunk_binary(&mut w_send, &chunk).await?;
-                sent_chunks += 1;
-            }
-            let _ = io_task.await;
-            w_send
-                .write_all(&[WIRE_TAG_DONE])
-                .await
-                .map_err(|e| BrimdropError::Transport(format!("write worker done: {e}")))?;
-            w_send
-                .finish()
-                .map_err(|e| BrimdropError::Transport(format!("finish worker stream: {e}")))?;
-            Ok::<(usize, u64), BrimdropError>((sent_chunks, sent_bytes))
-        }));
-    }
-
+    // Fast-path dedup: if receiver already has every verified chunk on disk, skip opening worker streams!
     let mut total_chunks_sent = 0usize;
     let mut total_bytes_sent = 0u64;
-    for h in worker_handles {
-        let (c, b) = h
-            .await
-            .map_err(|e| BrimdropError::Transport(format!("striped worker join: {e}")))??;
-        total_chunks_sent += c;
-        total_bytes_sent += b;
+    if !to_send.is_empty() {
+        // Partition chunks round-robin across `stripe_count` worker streams.
+        let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); stripe_count];
+        for (i, chunk_idx) in to_send.into_iter().enumerate() {
+            buckets[i % stripe_count].push(chunk_idx);
+        }
+
+        let mut worker_handles = Vec::with_capacity(stripe_count);
+        for (worker_idx, bucket) in buckets.into_iter().enumerate() {
+            let conn_clone = conn.clone();
+            let sender_clone = sender.clone();
+            let corrupt_this_worker = corrupt_first_chunk_once && worker_idx == 0;
+            worker_handles.push(tokio::spawn(async move {
+                let (mut w_send, _w_recv) = conn_clone
+                    .open_bi()
+                    .await
+                    .map_err(|e| BrimdropError::Transport(format!("open_bi striped worker: {e}")))?;
+                let _ = w_send.set_priority(BULK_STREAM_PRIORITY);
+                let tid_bytes = sender_clone.manifest.transfer_id.as_bytes();
+                if tid_bytes.len() > u8::MAX as usize {
+                    return Err(BrimdropError::Protocol("transfer_id exceeds 255 bytes".into()));
+                }
+                let mut w_hdr = Vec::with_capacity(2 + tid_bytes.len());
+                w_hdr.push(WIRE_TAG_STRIPED_WORKER);
+                w_hdr.push(tid_bytes.len() as u8);
+                w_hdr.extend_from_slice(tid_bytes);
+                w_send
+                    .write_all(&w_hdr)
+                    .await
+                    .map_err(|e| BrimdropError::Transport(format!("write worker header: {e}")))?;
+
+                let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::channel::<Result<ChunkFrame>>(4);
+                let s_for_io = sender_clone.clone();
+                let io_task = tokio::task::spawn_blocking(move || {
+                    let mut src_file = match fs::File::open(&s_for_io.path) {
+                        Ok(f) => f,
+                        Err(e) => {
+                            let _ = chunk_tx.blocking_send(Err(BrimdropError::Io(e)));
+                            return;
+                        }
+                    };
+                    for chunk_idx in bucket {
+                        let res = s_for_io.read_chunk_from(&mut src_file, chunk_idx);
+                        if chunk_tx.blocking_send(res).is_err() {
+                            break;
+                        }
+                    }
+                });
+
+                let mut sent_chunks = 0usize;
+                let mut sent_bytes = 0u64;
+                let mut injected = false;
+                while let Some(chunk_res) = chunk_rx.recv().await {
+                    let chunk = chunk_res?;
+                    if corrupt_this_worker && !injected {
+                        injected = true;
+                        let mut bad = chunk.clone();
+                        if let Some(first) = bad.data.first_mut() {
+                            *first ^= 0xAA;
+                        }
+                        write_chunk_binary(&mut w_send, &bad).await?;
+                    }
+                    sent_bytes += chunk.data.len() as u64;
+                    write_chunk_binary(&mut w_send, &chunk).await?;
+                    sent_chunks += 1;
+                }
+                let _ = io_task.await;
+                w_send
+                    .write_all(&[WIRE_TAG_DONE])
+                    .await
+                    .map_err(|e| BrimdropError::Transport(format!("write worker done: {e}")))?;
+                w_send
+                    .finish()
+                    .map_err(|e| BrimdropError::Transport(format!("finish worker stream: {e}")))?;
+                Ok::<(usize, u64), BrimdropError>((sent_chunks, sent_bytes))
+            }));
+        }
+
+        for h in worker_handles {
+            let (c, b) = h
+                .await
+                .map_err(|e| BrimdropError::Transport(format!("striped worker join: {e}")))??;
+            total_chunks_sent += c;
+            total_bytes_sent += b;
+        }
     }
 
     if interrupted {
@@ -968,42 +979,56 @@ pub async fn send_file_striped_over_connection(
     })
 }
 
-/// Accepts and processes a multi-stream striped single-file transfer (or transparently falls back
-/// to single-stream if the sender opens a `WIRE_TAG_OFFER` stream).
-pub async fn recv_file_striped_over_connection(
-    conn: &Connection,
-    dest_dir: &Path,
-    checkpoint_dir: &Path,
-) -> Result<TransferRecvOutcome> {
-    let (mut ctrl_send, mut ctrl_recv) = conn
-        .accept_bi()
-        .await
-        .map_err(|e| BrimdropError::Transport(format!("accept_bi striped ctrl: {e}")))?;
-    let mut tag = [0u8; 1];
-    ctrl_recv
-        .read_exact(&mut tag)
-        .await
-        .map_err(|e| BrimdropError::Transport(format!("read striped offer tag: {e}")))?;
-    if tag[0] == WIRE_TAG_OFFER {
-        return recv_file_on_stream_after_tag(ctrl_send, ctrl_recv, dest_dir, checkpoint_dir).await;
-    }
-    if tag[0] != WIRE_TAG_STRIPED_OFFER {
-        return Err(BrimdropError::Protocol(format!(
-            "expected StripedOffer (0x06) or Offer (0x01), got {:#x}",
-            tag[0]
-        )));
-    }
+/// Reads `(stripe_count, FileManifest)` after the caller has already read `WIRE_TAG_STRIPED_OFFER`.
+pub async fn read_striped_offer_header(
+    ctrl_recv: &mut iroh::endpoint::RecvStream,
+) -> Result<(usize, FileManifest)> {
     let mut sc = [0u8; 1];
     ctrl_recv
         .read_exact(&mut sc)
         .await
         .map_err(|e| BrimdropError::Transport(format!("read stripe count: {e}")))?;
     let stripe_count = (sc[0] as usize).clamp(1, 8);
-
-    let offer_bytes = read_framed(&mut ctrl_recv).await?;
+    let offer_bytes = read_framed(ctrl_recv).await?;
     let manifest: FileManifest = postcard::from_bytes(&offer_bytes)
         .map_err(|e| BrimdropError::Protocol(format!("decode striped offer: {e}")))?;
+    Ok((stripe_count, manifest))
+}
 
+/// Reads the `transfer_id` routed header immediately following `WIRE_TAG_STRIPED_WORKER` (`0x07`).
+pub async fn read_striped_worker_transfer_id(
+    w_recv: &mut iroh::endpoint::RecvStream,
+) -> Result<String> {
+    let mut len_buf = [0u8; 1];
+    w_recv
+        .read_exact(&mut len_buf)
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("read striped worker tid len: {e}")))?;
+    let tid_len = len_buf[0] as usize;
+    if tid_len == 0 {
+        return Err(BrimdropError::Protocol("empty striped worker transfer_id".into()));
+    }
+    let mut tid_bytes = vec![0u8; tid_len];
+    w_recv
+        .read_exact(&mut tid_bytes)
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("read striped worker tid: {e}")))?;
+    String::from_utf8(tid_bytes)
+        .map_err(|e| BrimdropError::Protocol(format!("invalid utf8 transfer_id: {e}")))
+}
+
+/// Processes a striped single-file transfer whose worker streams are routed via `worker_rx`
+/// (already stripped of their `[0x07][tid_len][tid_bytes]` header). Verifies per-chunk SHA-256
+/// in parallel across all worker stripes before writing sequentially to disk.
+pub async fn recv_file_striped_with_workers(
+    mut ctrl_send: iroh::endpoint::SendStream,
+    mut ctrl_recv: iroh::endpoint::RecvStream,
+    stripe_count: usize,
+    manifest: FileManifest,
+    mut worker_rx: tokio::sync::mpsc::Receiver<iroh::endpoint::RecvStream>,
+    dest_dir: &Path,
+    checkpoint_dir: &Path,
+) -> Result<TransferRecvOutcome> {
     let dest_owned = dest_dir.to_path_buf();
     let ckpt_owned = checkpoint_dir.to_path_buf();
     let manifest_open = manifest.clone();
@@ -1013,6 +1038,7 @@ pub async fn recv_file_striped_over_connection(
     .await
     .map_err(|e| BrimdropError::Transport(format!("open striped receiver join: {e}")))??;
     let missing_chunks = receiver.missing_chunks();
+    let expected_workers = if missing_chunks.is_empty() { 0 } else { stripe_count };
 
     ctrl_send
         .write_all(&[WIRE_TAG_RESUME])
@@ -1022,39 +1048,35 @@ pub async fn recv_file_striped_over_connection(
         .map_err(|e| BrimdropError::Protocol(format!("encode striped resume: {e}")))?;
     write_framed(&mut ctrl_send, &resume_bytes).await?;
 
-    let (writer_tx, mut writer_rx) = tokio::sync::mpsc::channel::<ChunkFrame>(64);
-    let manifest_id_writer = manifest.transfer_id.clone();
+    enum StripedWriterCmd {
+        Verified(ChunkFrame),
+        Corrupt,
+    }
+
+    let (writer_tx, mut writer_rx) = tokio::sync::mpsc::channel::<StripedWriterCmd>(64);
     let writer_task = tokio::task::spawn_blocking(move || -> Result<FileReceiver> {
         let mut rec = receiver;
-        while let Some(chunk) = writer_rx.blocking_recv() {
-            match rec.write_chunk(&chunk) {
-                Ok(_) => {}
-                Err(BrimdropError::ChunkHashMismatch { .. }) => {
-                    tracing::warn!(
-                        transfer_id = %manifest_id_writer,
-                        chunk_index = chunk.chunk_index,
-                        "rejected corrupted striped chunk (SHA-256 mismatch)"
-                    );
+        while let Some(cmd) = writer_rx.blocking_recv() {
+            match cmd {
+                StripedWriterCmd::Verified(chunk) => {
+                    rec.write_preverified_chunk(&chunk)?;
                 }
-                Err(e) => return Err(e),
+                StripedWriterCmd::Corrupt => {
+                    rec.record_corrupt_chunk()?;
+                }
             }
         }
         Ok(rec)
     });
 
-    let mut worker_handles = Vec::with_capacity(stripe_count);
-    for _ in 0..stripe_count {
-        let (_w_send, mut w_recv) = conn
-            .accept_bi()
-            .await
-            .map_err(|e| BrimdropError::Transport(format!("accept_bi striped worker: {e}")))?;
+    let mut worker_handles = Vec::with_capacity(expected_workers);
+    for _ in 0..expected_workers {
+        let Some(mut w_recv) = worker_rx.recv().await else {
+            break;
+        };
         let tx_chan = writer_tx.clone();
         let tid = manifest.transfer_id.clone();
         worker_handles.push(tokio::spawn(async move {
-            let mut wtag = [0u8; 1];
-            if w_recv.read_exact(&mut wtag).await.is_err() || wtag[0] != WIRE_TAG_STRIPED_WORKER {
-                return Ok::<(), BrimdropError>(());
-            }
             let mut btag = [0u8; 1];
             let mut hdr = [0u8; 4 + 8 + 32 + 4];
             loop {
@@ -1090,8 +1112,28 @@ pub async fn recv_file_striped_over_connection(
                             sha256,
                             data,
                         };
-                        if tx_chan.send(chunk).await.is_err() {
-                            break;
+                        // Verify chunk SHA-256 in parallel across worker CPU cores before hitting the disk writer!
+                        let (verified_chunk, hash_ok) = tokio::task::spawn_blocking(move || {
+                            let actual = crate::transfer::hash_slice_sha256(&chunk.data);
+                            let ok = actual == chunk.sha256;
+                            (chunk, ok)
+                        })
+                        .await
+                        .map_err(|e| BrimdropError::Transport(format!("parallel sha256 join: {e}")))?;
+
+                        if hash_ok {
+                            if tx_chan.send(StripedWriterCmd::Verified(verified_chunk)).await.is_err() {
+                                break;
+                            }
+                        } else {
+                            tracing::warn!(
+                                transfer_id = %tid,
+                                chunk_index,
+                                "rejected corrupted striped chunk (parallel SHA-256 mismatch)"
+                            );
+                            if tx_chan.send(StripedWriterCmd::Corrupt).await.is_err() {
+                                break;
+                            }
                         }
                     }
                     WIRE_TAG_DONE => break,
@@ -1102,7 +1144,7 @@ pub async fn recv_file_striped_over_connection(
                     }
                 }
             }
-            Ok(())
+            Ok::<(), BrimdropError>(())
         }));
     }
     drop(writer_tx);
@@ -1181,6 +1223,67 @@ pub async fn recv_file_striped_over_connection(
             Err(e)
         }
     }
+}
+
+/// Accepts and processes a multi-stream striped single-file transfer (or transparently falls back
+/// to single-stream if the sender opens a `WIRE_TAG_OFFER` stream).
+pub async fn recv_file_striped_over_connection(
+    conn: &Connection,
+    dest_dir: &Path,
+    checkpoint_dir: &Path,
+) -> Result<TransferRecvOutcome> {
+    let (ctrl_send, mut ctrl_recv) = conn
+        .accept_bi()
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("accept_bi striped ctrl: {e}")))?;
+    let mut tag = [0u8; 1];
+    ctrl_recv
+        .read_exact(&mut tag)
+        .await
+        .map_err(|e| BrimdropError::Transport(format!("read striped offer tag: {e}")))?;
+    if tag[0] == WIRE_TAG_OFFER {
+        return recv_file_on_stream_after_tag(ctrl_send, ctrl_recv, dest_dir, checkpoint_dir).await;
+    }
+    if tag[0] != WIRE_TAG_STRIPED_OFFER {
+        return Err(BrimdropError::Protocol(format!(
+            "expected StripedOffer (0x06) or Offer (0x01), got {:#x}",
+            tag[0]
+        )));
+    }
+    let (stripe_count, manifest) = read_striped_offer_header(&mut ctrl_recv).await?;
+    let (worker_tx, worker_rx) = tokio::sync::mpsc::channel(stripe_count.max(1));
+    let conn_clone = conn.clone();
+    let expected_tid = manifest.transfer_id.clone();
+
+    let acceptor = tokio::spawn(async move {
+        for _ in 0..stripe_count {
+            let Ok((_ws, mut wr)) = conn_clone.accept_bi().await else {
+                break;
+            };
+            let mut wtag = [0u8; 1];
+            if wr.read_exact(&mut wtag).await.is_err() || wtag[0] != WIRE_TAG_STRIPED_WORKER {
+                continue;
+            }
+            if let Ok(tid) = read_striped_worker_transfer_id(&mut wr).await {
+                if tid == expected_tid && worker_tx.send(wr).await.is_err() {
+                    break;
+                }
+            }
+        }
+    });
+
+    let result = recv_file_striped_with_workers(
+        ctrl_send,
+        ctrl_recv,
+        stripe_count,
+        manifest,
+        worker_rx,
+        dest_dir,
+        checkpoint_dir,
+    )
+    .await;
+    acceptor.abort();
+    result
 }
 
 /// Streams a multi-file batch (e.g. 200 photos) concurrently over multiplexed QUIC bidirectional streams.

@@ -597,16 +597,73 @@ public final class CoreBridge {
         lastErrorMessage = nil
     }
 
-    public func sendCurrentPasteboard() {
-        guard let text = clipboardWatcher.currentPasteboardText() else {
-            lastErrorMessage = "Mac clipboard is empty or contains non-text data."
+    public func sendClipboardImage(pngData: Data, deviceId: String? = nil) throws {
+        guard !pngData.isEmpty, pngData.count <= ClipboardWatcher.maxImageBytes else {
+            throw FfiError.InvalidInput(message: "Clipboard image must be 1 byte to 4 MiB.")
+        }
+        let kb = max(1, pngData.count / 1024)
+        if isDemoMode {
+            _ = try demoMode.simulateClipboardSync(text: "[Screenshot PNG · \(kb) KB]", direction: .outbound)
+            clipboardWatcher.markExplicitlySentImage(pngData)
+            lastBannerMessage = "Screenshot synced (\(kb) KB) via Demo Route."
+            lastErrorMessage = nil
             return
         }
-        do {
-            try sendClipboard(text: text)
-        } catch {
-            lastErrorMessage = Self.describe(error)
+        guard let engine else {
+            throw FfiError.TransportError(message: "Brimdrop engine not initialized")
         }
+        guard let targetId = deviceId ?? activeDevice?.deviceId else {
+            throw FfiError.SessionError(message: "No paired Android device available")
+        }
+        if let current = activeRoute, !current.permissions.clipboard {
+            throw FfiError.PermissionDenied(
+                message: "Clipboard disabled on active route (\(current.kind.displayName))"
+            )
+        }
+        try engine.sendClipboardItem(
+            deviceId: targetId,
+            mimeType: "image/png",
+            text: nil,
+            payloadB64: pngData.base64EncodedString()
+        )
+        clipboardWatcher.markExplicitlySentImage(pngData)
+        let routeName = activeRoute?.kind.displayName ?? "Active Route"
+        clipboardHistory.insert(
+            ClipboardActivityRecord(
+                preview: "Screenshot PNG (\(kb) KB)",
+                direction: .outbound,
+                routeLabel: routeName
+            ),
+            at: 0
+        )
+        drainEngineEvents()
+        lastBannerMessage = "Screenshot (\(kb) KB) synced via \(routeName)."
+        lastErrorMessage = nil
+    }
+
+    public func sendCurrentPasteboard() {
+        if clipboardWatcher.isCurrentPasteboardSensitive() {
+            lastBannerMessage = "Protected password-manager clipboard item (refused to sync)."
+            lastErrorMessage = nil
+            return
+        }
+        if let text = clipboardWatcher.currentPasteboardText() {
+            do {
+                try sendClipboard(text: text)
+            } catch {
+                lastErrorMessage = Self.describe(error)
+            }
+            return
+        }
+        if let pngData = clipboardWatcher.currentPasteboardImagePNG() {
+            do {
+                try sendClipboardImage(pngData: pngData)
+            } catch {
+                lastErrorMessage = Self.describe(error)
+            }
+            return
+        }
+        lastErrorMessage = "Mac clipboard is empty or unsupported (supports text and PNG/TIFF screenshots up to 4 MiB)."
     }
 
     @discardableResult
@@ -762,7 +819,28 @@ public final class CoreBridge {
             deliverLocalUserNotification(item)
 
         case .clipboardReceived:
-            if let text = event.body, !text.isEmpty {
+            let clipMeta = Self.parseClipboardEventMetadata(from: event.payloadJson)
+            if clipMeta?.hasBinary == true,
+               let engine,
+               let devId = event.deviceId,
+               let latest = engine.clipboardHistory(deviceId: devId).first(where: { $0.payloadB64 != nil }),
+               let b64 = latest.payloadB64,
+               let imageData = Data(base64Encoded: b64)
+            {
+                if clipboardWatcher.applyRemoteClipboardImage(imageData) {
+                    let kb = max(1, imageData.count / 1024)
+                    clipboardHistory.insert(
+                        ClipboardActivityRecord(
+                            id: "evt-\(event.eventId)",
+                            preview: "Image from Android (\(kb) KB)",
+                            direction: .inbound,
+                            routeLabel: activeRoute?.kind.displayName ?? "QUIC"
+                        ),
+                        at: 0
+                    )
+                    lastBannerMessage = "Image copied to Mac clipboard (\(kb) KB)."
+                }
+            } else if let text = event.body, !text.isEmpty {
                 if clipboardWatcher.applyRemoteClipboard(text) {
                     clipboardHistory.insert(
                         ClipboardActivityRecord(
@@ -847,6 +925,25 @@ public final class CoreBridge {
              .batchCompleted, .ringPhoneRequested, .mediaControlRequested, .mediaPullRequested:
             break
         }
+    }
+
+    private struct ReceivedClipboardEventPayload: Decodable {
+        let id: String?
+        let mimeType: String?
+        let hasBinary: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case id
+            case mimeType = "mime_type"
+            case hasBinary = "has_binary"
+        }
+    }
+
+    private static func parseClipboardEventMetadata(from payloadJson: String?) -> ReceivedClipboardEventPayload? {
+        guard let json = payloadJson, let data = json.data(using: .utf8) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(ReceivedClipboardEventPayload.self, from: data)
     }
 
     private struct ReceivedFileEventPayload: Decodable {
@@ -1017,7 +1114,19 @@ public final class CoreBridge {
                 self.lastErrorMessage = Self.describe(error)
             }
         }
+        clipboardWatcher.onLocalClipboardImageChanged = { [weak self] pngData in
+            guard let self else { return }
+            guard self.isDemoMode || self.activeDevice != nil else { return }
+            do {
+                try self.sendClipboardImage(pngData: pngData)
+            } catch {
+                self.lastErrorMessage = Self.describe(error)
+            }
+        }
         clipboardWatcher.onScopeBlocked = { [weak self] reason in
+            self?.lastBannerMessage = reason
+        }
+        clipboardWatcher.onSensitiveClipboardBlocked = { [weak self] reason in
             self?.lastBannerMessage = reason
         }
     }

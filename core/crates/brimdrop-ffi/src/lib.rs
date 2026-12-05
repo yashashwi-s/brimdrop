@@ -24,9 +24,11 @@ use brimdrop_core::transfer::{
     prepare_batch, FileSender, DEFAULT_CHUNK_SIZE, LARGE_CHUNK_SIZE,
 };
 use brimdrop_core::transport::{
-    load_or_generate_secret_key, recv_file_on_stream_after_tag, recv_file_over_connection,
-    send_batch_over_connection, send_file_over_connection, IrohTransport, TransportConfig,
-    CONTROL_STREAM_PRIORITY, WIRE_TAG_OFFER,
+    load_or_generate_secret_key, read_striped_offer_header, read_striped_worker_transfer_id,
+    recv_file_on_stream_after_tag, recv_file_striped_with_workers, recv_file_over_connection,
+    send_batch_over_connection, send_file_over_connection, send_file_striped_over_connection,
+    IrohTransport, TransportConfig, CONTROL_STREAM_PRIORITY, WIRE_TAG_OFFER,
+    WIRE_TAG_STRIPED_OFFER, WIRE_TAG_STRIPED_WORKER,
 };
 
 uniffi::setup_scaffolding!();
@@ -578,6 +580,9 @@ impl BrimdropEngine {
         let spawn_handle = rt.clone();
         rt.spawn(async move {
             let remote_id = conn.remote_id().to_string();
+            let striped_workers: Arc<
+                Mutex<HashMap<String, tokio::sync::mpsc::Sender<iroh::endpoint::RecvStream>>>,
+            > = Arc::new(Mutex::new(HashMap::new()));
             loop {
                 let (mut send, mut recv) = match conn.accept_bi().await {
                     Ok(pair) => pair,
@@ -587,6 +592,7 @@ impl BrimdropEngine {
                 let state_clone = Arc::clone(&state);
                 let counter_clone = Arc::clone(&counter);
                 let remote_clone = remote_id.clone();
+                let workers_map = Arc::clone(&striped_workers);
 
                 // Spawn each stream independently so bulk file receives never HoL-block control streams.
                 spawn_handle.spawn(async move {
@@ -595,7 +601,106 @@ impl BrimdropEngine {
                         return;
                     }
 
-                    // Demux binary file transfer streams (0x01) from length-prefixed WireEnvelopes (0x00).
+                    // Route striped worker streams (0x07) to their active striped receiver task.
+                    if first[0] == WIRE_TAG_STRIPED_WORKER {
+                        if let Ok(tid) = read_striped_worker_transfer_id(&mut recv).await {
+                            let tx_opt = workers_map.lock().ok().and_then(|m| m.get(&tid).cloned());
+                            if let Some(tx) = tx_opt {
+                                let _ = tx.send(recv).await;
+                            }
+                        }
+                        return;
+                    }
+
+                    // Demux multi-stream striped file transfers (0x06) with parallel SHA-256 verification.
+                    if first[0] == WIRE_TAG_STRIPED_OFFER {
+                        let dirs = {
+                            let guard = match state_clone.lock() {
+                                Ok(g) => g,
+                                Err(_) => return,
+                            };
+                            if guard.sessions.get_active(&remote_clone).is_err() {
+                                return;
+                            }
+                            if let Ok(rid) = Self::resolve_active_route_id(&guard, &remote_clone) {
+                                if guard
+                                    .routes
+                                    .check_permission(&remote_clone, &rid, ScopeKind::Files)
+                                    .is_err()
+                                {
+                                    return;
+                                }
+                            }
+                            (
+                                guard.data_dir.join("Received"),
+                                guard.data_dir.join("Checkpoints"),
+                            )
+                        };
+
+                        let Ok((stripe_count, manifest)) =
+                            read_striped_offer_header(&mut recv).await
+                        else {
+                            return;
+                        };
+                        let tid = manifest.transfer_id.clone();
+                        let (w_tx, w_rx) = tokio::sync::mpsc::channel(stripe_count.max(1));
+                        if let Ok(mut map) = workers_map.lock() {
+                            map.insert(tid.clone(), w_tx);
+                        }
+
+                        let res = recv_file_striped_with_workers(
+                            send,
+                            recv,
+                            stripe_count,
+                            manifest,
+                            w_rx,
+                            &dirs.0,
+                            &dirs.1,
+                        )
+                        .await;
+                        if let Ok(mut map) = workers_map.lock() {
+                            map.remove(&tid);
+                        }
+
+                        match res {
+                            Ok(outcome) if outcome.completed => {
+                                let saved_path_str = outcome
+                                    .final_path
+                                    .as_ref()
+                                    .map(|p| p.to_string_lossy().into_owned())
+                                    .unwrap_or_default();
+                                let payload_json = serde_json::json!({
+                                    "transfer_id": outcome.manifest.transfer_id,
+                                    "file_name": outcome.manifest.file_name,
+                                    "file_size": outcome.manifest.file_size,
+                                    "sha256_hex": outcome.manifest.file_sha256_hex,
+                                    "saved_path": saved_path_str,
+                                    "verified": true,
+                                    "striped": true,
+                                })
+                                .to_string();
+                                if let Ok(mut guard) = state_clone.lock() {
+                                    Self::push_event_locked(
+                                        &mut guard,
+                                        &counter_clone,
+                                        FfiEventKind::FileReceived,
+                                        Some(remote_clone),
+                                        None,
+                                        Some(outcome.manifest.file_name),
+                                        Some(saved_path_str),
+                                        Some(payload_json),
+                                    );
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(e) => {
+                                tracing::warn!(remote = %remote_clone, error = %e, "incoming striped file receive failed");
+                            }
+                        }
+                        return;
+                    }
+
+                    // Demux single-stream binary file transfer streams (0x01) from WireEnvelopes (0x00).
                     if first[0] == WIRE_TAG_OFFER {
                         let dirs = {
                             let guard = match state_clone.lock() {
@@ -2637,9 +2742,14 @@ impl BrimdropEngine {
         };
         let sender = FileSender::prepare(&file_path, chunk_size, None)?;
         let delivered = if let Some(conn) = conn_opt {
-            let outcome = self
-                .runtime
-                .block_on(send_file_over_connection(&conn, &sender, None, false))?;
+            let outcome = if file_len >= 4 * 1024 * 1024 {
+                self.runtime.block_on(send_file_striped_over_connection(
+                    &conn, &sender, 4, None, false,
+                ))?
+            } else {
+                self.runtime
+                    .block_on(send_file_over_connection(&conn, &sender, None, false))?
+            };
             outcome.completed
         } else {
             false
@@ -3207,6 +3317,36 @@ mod tests {
             serde_json::from_str(file_ev.payload_json.as_deref().unwrap()).unwrap();
         assert_eq!(meta["verified"], serde_json::json!(true));
         assert_eq!(meta["sha256_hex"], serde_json::json!(receipt.sha256_hex));
+
+        // 6b. Mac -> Phone real 5 MiB 4-stripe parallel transfer + instant 0-byte verified dedup re-send
+        let big_file = src_dir.path().join("camera_clip_5m.mp4");
+        let big_payload: Vec<u8> = (0..5 * 1024 * 1024usize)
+            .map(|i| ((i.wrapping_mul(29) ^ (i >> 6)) & 0xff) as u8)
+            .collect();
+        std::fs::write(&big_file, &big_payload).unwrap();
+
+        let big_receipt = mac
+            .send_file(phone_id.clone(), big_file.to_string_lossy().into_owned())
+            .unwrap();
+        assert!(big_receipt.delivered, "5 MiB striped transfer must be delivered live");
+        let big_ev = wait_for_event(&phone, FfiEventKind::FileReceived, Duration::from_secs(5))
+            .expect("Phone accept loop must emit FileReceived for 4-stripe transfer");
+        assert_eq!(big_ev.title.as_deref(), Some("camera_clip_5m.mp4"));
+        let big_saved = PathBuf::from(big_ev.body.expect("saved_path for 5 MiB file"));
+        assert_eq!(std::fs::read(&big_saved).unwrap(), big_payload);
+        let big_meta: serde_json::Value =
+            serde_json::from_str(big_ev.payload_json.as_deref().unwrap()).unwrap();
+        assert_eq!(big_meta["striped"], serde_json::json!(true));
+
+        // Re-send identical 5 MiB file -> instant 0-byte verified dedup completes cleanly without duplicating
+        let dedup_receipt = mac
+            .send_file(phone_id.clone(), big_file.to_string_lossy().into_owned())
+            .unwrap();
+        assert!(dedup_receipt.delivered);
+        assert_eq!(dedup_receipt.transfer_id, big_receipt.transfer_id);
+        let dedup_ev = wait_for_event(&phone, FfiEventKind::FileReceived, Duration::from_secs(5))
+            .expect("Dedup transfer must emit FileReceived");
+        assert_eq!(dedup_ev.body.as_deref(), Some(big_saved.to_string_lossy().as_ref()));
 
         // 7. Explicit connect_device reconnect & zero-PII diagnostics check
         let active_route = phone.connect_device(mac.local_node_id()).unwrap();

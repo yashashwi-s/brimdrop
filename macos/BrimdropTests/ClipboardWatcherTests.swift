@@ -5,6 +5,12 @@ import XCTest
 private final class MockPasteboardClient: PasteboardClient {
     var changeCount: Int = 1
     var storedString: String?
+    var storedImagePNG: Data?
+    var sensitiveFlag: Bool = false
+
+    func hasSensitiveMarkers() -> Bool {
+        sensitiveFlag
+    }
 
     func readString() -> String? {
         storedString
@@ -12,11 +18,33 @@ private final class MockPasteboardClient: PasteboardClient {
 
     func writeString(_ string: String) {
         storedString = string
+        storedImagePNG = nil
+        sensitiveFlag = false
         changeCount += 1
     }
 
-    func simulateLocalUserCopy(_ string: String) {
+    func readImagePNG() -> Data? {
+        storedImagePNG
+    }
+
+    func writeImagePNG(_ data: Data) {
+        storedImagePNG = data
+        storedString = nil
+        sensitiveFlag = false
+        changeCount += 1
+    }
+
+    func simulateLocalUserCopy(_ string: String, sensitive: Bool = false) {
         storedString = string
+        storedImagePNG = nil
+        sensitiveFlag = sensitive
+        changeCount += 1
+    }
+
+    func simulateLocalScreenshotCopy(_ pngData: Data) {
+        storedString = nil
+        storedImagePNG = pngData
+        sensitiveFlag = false
         changeCount += 1
     }
 }
@@ -88,5 +116,83 @@ final class ClipboardWatcherTests: XCTestCase {
         pasteboard.simulateLocalUserCopy("Mac text allowed")
         XCTAssertTrue(watcher.pollOnce())
         XCTAssertEqual(sentItems, ["Mac text allowed"])
+    }
+
+    func testPasswordManagerConcealedClipboardIsNeverSynced() {
+        let pasteboard = MockPasteboardClient()
+        var sentItems: [String] = []
+        var sensitiveBlocks: [String] = []
+
+        let watcher = ClipboardWatcher(
+            pasteboard: pasteboard,
+            canSyncClipboard: { true },
+            onLocalClipboardChanged: { sentItems.append($0) }
+        )
+        watcher.onSensitiveClipboardBlocked = { sensitiveBlocks.append($0) }
+
+        // 1Password / Bitwarden / Apple Passwords concealed copy MUST be dropped before read/sync
+        pasteboard.simulateLocalUserCopy("s3cr3t-P@ssw0rd!", sensitive: true)
+        XCTAssertTrue(watcher.isCurrentPasteboardSensitive())
+        XCTAssertNil(watcher.currentPasteboardText())
+        XCTAssertFalse(watcher.pollOnce())
+        XCTAssertTrue(sentItems.isEmpty)
+        XCTAssertEqual(watcher.blockedSensitiveCount, 1)
+        XCTAssertEqual(sensitiveBlocks.count, 1)
+
+        // Normal non-sensitive copy right afterward works normally
+        pasteboard.simulateLocalUserCopy("https://brimdrop.app", sensitive: false)
+        XCTAssertTrue(watcher.pollOnce())
+        XCTAssertEqual(sentItems, ["https://brimdrop.app"])
+    }
+
+    func testBidirectionalScreenshotImageClipboardWithLoopPrevention() {
+        let pasteboard = MockPasteboardClient()
+        var sentImages: [Data] = []
+        let watcher = ClipboardWatcher(
+            pasteboard: pasteboard,
+            canSyncClipboard: { true },
+            onLocalClipboardImageChanged: { sentImages.append($0) }
+        )
+
+        let androidPng = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02])
+        XCTAssertTrue(watcher.applyRemoteClipboardImage(androidPng))
+        XCTAssertEqual(pasteboard.storedImagePNG, androidPng)
+
+        // Echo suppression after remote image apply
+        XCTAssertFalse(watcher.pollOnce())
+        pasteboard.changeCount += 1
+        XCTAssertFalse(watcher.pollOnce())
+        XCTAssertTrue(sentImages.isEmpty)
+
+        // Genuine local macOS screenshot copy IS forwarded once
+        let macScreenshot = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0xAA, 0xBB, 0xCC])
+        pasteboard.simulateLocalScreenshotCopy(macScreenshot)
+        XCTAssertTrue(watcher.pollOnce())
+        XCTAssertEqual(sentImages, [macScreenshot])
+        XCTAssertFalse(watcher.pollOnce())
+    }
+
+    func testNotificationSmartLinkExtractionEnforcesStrictAllowlist() {
+        let safe = NotificationFeedItem(
+            appName: "Messages",
+            title: "Alex",
+            body: "Review PR at https://github.com/yashashwi-s/brimdrop, looks clean!"
+        )
+        XCTAssertEqual(safe.firstSafeURL?.absoluteString, "https://github.com/yashashwi-s/brimdrop")
+
+        let malicious = NotificationFeedItem(
+            appName: "Browser",
+            title: "Alert",
+            body: "Tap javascript:alert(1) or file:///etc/passwd or https://user:pass@evil.example/x"
+        )
+        XCTAssertNil(malicious.firstSafeURL)
+
+        let otp = NotificationFeedItem(
+            appName: "Bank",
+            title: "Code",
+            body: "Visit https://bank.example/verify",
+            isOtpRedacted: true
+        )
+        XCTAssertNil(otp.firstSafeURL)
     }
 }

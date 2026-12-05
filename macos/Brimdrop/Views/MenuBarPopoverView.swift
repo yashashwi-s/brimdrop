@@ -702,6 +702,21 @@ struct MenuBarPopoverView: View {
                     .foregroundStyle(.tertiary)
 
                 if !item.isOtpRedacted {
+                    if let safeURL = item.firstSafeURL {
+                        Button {
+                            NSWorkspace.shared.open(safeURL)
+                        } label: {
+                            Label("Open", systemImage: "arrow.up.right")
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(BrimdropPalette.spanCyan.opacity(0.14), in: Capsule())
+                                .foregroundStyle(BrimdropPalette.spanCyan)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Open \(safeURL.absoluteString)")
+                    }
+
                     Button {
                         withAnimation(BrimdropMotion.snappy(reduceMotion: reduceMotion)) {
                             expandedReplyNotificationId = isReplyExpanded ? nil : item.id
