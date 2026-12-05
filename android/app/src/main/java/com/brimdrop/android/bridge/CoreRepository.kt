@@ -185,14 +185,18 @@ class CoreRepository(
         }
     }
 
+    private fun ensureStartedLocked(client: BrimdropEngineClient) {
+        if (client.connectionStatus().state == FfiConnectionState.STOPPED) {
+            client.start()
+            _uiState.update { it.copy(isSyncEnabled = true) }
+        }
+    }
+
     suspend fun connectDevice(deviceId: String): Result<RouteRecord> = withContext(ioDispatcher) {
         engineMutex.withLock {
             runCatching {
                 val client = activeClientLocked()
-                if (client.connectionStatus().state == FfiConnectionState.STOPPED) {
-                    client.start()
-                    _uiState.update { it.copy(isSyncEnabled = true) }
-                }
+                ensureStartedLocked(client)
                 val route = client.connectDevice(deviceId)
                 _uiState.update { it.copy(selectedDeviceId = deviceId, lastError = null) }
                 refreshLocked(client)
@@ -281,6 +285,7 @@ class CoreRepository(
             engineMutex.withLock {
                 runCatching {
                     val client = activeClientLocked()
+                    ensureStartedLocked(client)
                     val record = client.redeemPairingUri(uri.trim(), deviceName.trim())
                     _uiState.update { it.copy(selectedDeviceId = record.deviceId, lastError = null) }
                     refreshLocked(client)
@@ -392,6 +397,7 @@ class CoreRepository(
         engineMutex.withLock {
             runCatching {
                 val client = activeClientLocked()
+                ensureStartedLocked(client)
                 client.sendClipboard(deviceId, text)
                 _uiState.update { it.copy(lastClipboardText = text, lastError = null) }
                 refreshLocked(client)
@@ -454,6 +460,7 @@ class CoreRepository(
             engineMutex.withLock {
                 runCatching {
                     val client = activeClientLocked()
+                    ensureStartedLocked(client)
                     val receipt = client.sendFile(deviceId, filePath)
                     val historyEntry = TransferHistoryItem(
                         id = receipt.transferId.ifBlank { UUID.randomUUID().toString() },
@@ -488,6 +495,7 @@ class CoreRepository(
             engineMutex.withLock {
                 runCatching {
                     val client = activeClientLocked()
+                    ensureStartedLocked(client)
                     val receipt = client.sendPhotoBatch(deviceId, filePaths)
                     val historyEntry = TransferHistoryItem(
                         id = receipt.batchId.ifBlank { UUID.randomUUID().toString() },

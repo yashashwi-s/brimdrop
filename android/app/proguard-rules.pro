@@ -34,8 +34,9 @@
 # Preserve JNA annotations & Kotlin metadata needed by reflection/Structure field ordering
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,Exceptions
 
-# Keep Android service/worker/receiver components
+# Keep Android service/worker/receiver components and JNI bridge
 -keep class com.brimdrop.android.service.** { *; }
+-keep class com.brimdrop.android.bridge.AndroidJniBridge { *; }
 
 # JNA optional AWT/Desktop classes that do not exist on Android
 -dontwarn java.awt.**

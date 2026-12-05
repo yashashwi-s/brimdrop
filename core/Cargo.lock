@@ -299,6 +299,7 @@ dependencies = [
  "brimdrop-core",
  "hex",
  "iroh",
+ "jni 0.21.1",
  "serde_json",
  "sha2",
  "tempfile",

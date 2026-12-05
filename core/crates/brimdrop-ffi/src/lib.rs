@@ -34,6 +34,33 @@ use brimdrop_core::transport::{
 
 uniffi::setup_scaffolding!();
 
+#[cfg(target_os = "android")]
+static ANDROID_JNI_INIT: std::sync::Once = std::sync::Once::new();
+
+/// Initializes `iroh`'s Android JNI context (`ndk_context`) from `BrimdropApplication.onCreate()`
+/// so `iroh`'s DNS resolver reads the phone's active network DNS servers via `ConnectivityManager`
+/// instead of hitting an uninitialized `ndk_context`.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_brimdrop_android_bridge_AndroidJniBridge_nativeInitContext(
+    env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+    app_context: jni::objects::JObject<'_>,
+) {
+    ANDROID_JNI_INIT.call_once(|| {
+        if let (Ok(vm), Ok(global_ref)) = (env.get_java_vm(), env.new_global_ref(app_context)) {
+            let vm_ptr = vm.get_java_vm_pointer().cast::<std::ffi::c_void>();
+            let ctx_ptr = global_ref.as_raw().cast::<std::ffi::c_void>();
+            // Intentionally leak the GlobalRef for the lifetime of the Android process as required
+            // by `iroh::dns::install_android_jni_context` / `ndk_context`.
+            std::mem::forget(global_ref);
+            unsafe {
+                iroh::dns::install_android_jni_context(vm_ptr, ctx_ptr);
+            }
+        }
+    });
+}
+
 const MAX_EVENT_QUEUE: usize = 512;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -1445,8 +1472,17 @@ impl BrimdropEngine {
 
     /// Establishes (or re-establishes) an authenticated `iroh` QUIC connection to a paired device
     /// following `RouteManager`'s skip-then-retry-last plan.
+    /// Automatically starts the engine if it is currently stopped.
     pub fn connect_device(&self, device_id: String) -> Result<RouteRecord, FfiError> {
         let started = Instant::now();
+        let needs_start = self
+            .state
+            .lock()
+            .map(|g| g.transport.is_none())
+            .unwrap_or(false);
+        if needs_start {
+            self.start()?;
+        }
         let (transport, peer_id, session_token, local_node_id, local_name, candidates, seq) = {
             let mut guard = self.state.lock().map_err(|_| FfiError::TransportError {
                 message: "engine mutex poisoned".into(),
@@ -1825,6 +1861,18 @@ impl BrimdropEngine {
             return Err(BrimdropError::PairingTokenExpired.into());
         }
 
+        let needs_start = {
+            let guard = self.state.lock().map_err(|_| FfiError::TransportError {
+                message: "engine mutex poisoned".into(),
+            })?;
+            payload.node_id != guard.local_node_id && guard.transport.is_none()
+        };
+        if needs_start {
+            // Auto-start the transport before pairing so the live PairRequest/PairAccept
+            // handshake runs immediately and the remote Mac learns about this phone.
+            let _ = self.start();
+        }
+
         let (local_node_id, local_name, local_role, transport_opt, local_lan_hints) = {
             let guard = self.state.lock().map_err(|_| FfiError::TransportError {
                 message: "engine mutex poisoned".into(),
@@ -1839,7 +1887,7 @@ impl BrimdropEngine {
         };
 
         // Attempt real live `PairRequest` / `PairAccept` handshake over `iroh` when pairing
-        // with a distinct peer whose URI includes reachable address hints.
+        // with a distinct peer (uses LAN hints, relay URL, and iroh N0 discovery).
         let mut live_conn: Option<Connection> = None;
         let mut remote_session_token: Option<String> = None;
         let mut merged_lan_addrs = payload.lan_addrs.clone();
@@ -1853,77 +1901,75 @@ impl BrimdropEngine {
                     .iter()
                     .filter_map(|s| SocketAddr::from_str(s).ok())
                     .collect();
-                if !socks.is_empty() || payload.relay_url.is_some() {
-                    let target =
-                        transport.register_peer_hints(ep_id, &socks, payload.relay_url.as_deref())?;
-                    let pair_req = WireEnvelope::unauthenticated(
-                        local_node_id.clone(),
-                        1,
-                        now,
-                        WireFrame::PairRequest {
-                            token: payload.token.clone(),
-                            device_name: local_name,
-                            role: local_role,
-                            lan_addrs: local_lan_hints,
-                            tailscale_url: None,
-                        },
-                    )?;
+                let target =
+                    transport.register_peer_hints(ep_id, &socks, payload.relay_url.as_deref())?;
+                let pair_req = WireEnvelope::unauthenticated(
+                    local_node_id.clone(),
+                    1,
+                    now,
+                    WireFrame::PairRequest {
+                        token: payload.token.clone(),
+                        device_name: local_name,
+                        role: local_role,
+                        lan_addrs: local_lan_hints,
+                        tailscale_url: None,
+                    },
+                )?;
 
-                    let handshake_timeout = Duration::from_millis(2_000);
-                    let live_res = self.runtime.block_on(async {
-                        let conn =
-                            tokio::time::timeout(handshake_timeout, transport.connect_addr(target))
-                                .await
-                                .map_err(|_| {
-                                    BrimdropError::Transport("live pair connect timed out".into())
-                                })??;
-                        let (mut send, mut recv) = conn.open_bi().await.map_err(|e| {
-                            BrimdropError::Transport(format!("open_bi PairRequest: {e}"))
-                        })?;
-                        let _ = send.set_priority(CONTROL_STREAM_PRIORITY);
-                        write_envelope(&mut send, &pair_req).await?;
-                        send.finish().map_err(|e| {
-                            BrimdropError::Transport(format!("finish PairRequest: {e}"))
-                        })?;
-                        let reply =
-                            tokio::time::timeout(handshake_timeout, read_envelope(&mut recv))
-                                .await
-                                .map_err(|_| {
-                                    BrimdropError::Transport("PairAccept timed out".into())
-                                })??;
-                        Ok::<(Connection, WireEnvelope), BrimdropError>((conn, reply))
-                    });
+                let handshake_timeout = Duration::from_millis(5_000);
+                let live_res = self.runtime.block_on(async {
+                    let conn =
+                        tokio::time::timeout(handshake_timeout, transport.connect_addr(target))
+                            .await
+                            .map_err(|_| {
+                                BrimdropError::Transport("live pair connect timed out".into())
+                            })??;
+                    let (mut send, mut recv) = conn.open_bi().await.map_err(|e| {
+                        BrimdropError::Transport(format!("open_bi PairRequest: {e}"))
+                    })?;
+                    let _ = send.set_priority(CONTROL_STREAM_PRIORITY);
+                    write_envelope(&mut send, &pair_req).await?;
+                    send.finish().map_err(|e| {
+                        BrimdropError::Transport(format!("finish PairRequest: {e}"))
+                    })?;
+                    let reply =
+                        tokio::time::timeout(handshake_timeout, read_envelope(&mut recv))
+                            .await
+                            .map_err(|_| {
+                                BrimdropError::Transport("PairAccept timed out".into())
+                            })??;
+                    Ok::<(Connection, WireEnvelope), BrimdropError>((conn, reply))
+                });
 
-                    if let Ok((conn, reply)) = live_res {
-                        match reply.frame {
-                            WireFrame::PairAccept {
-                                accepted: true,
-                                session_token,
-                                lan_addrs: peer_lans,
-                                ..
-                            } => {
-                                remote_session_token = session_token;
-                                for lan in peer_lans {
-                                    if !merged_lan_addrs.contains(&lan) {
-                                        merged_lan_addrs.push(lan);
-                                    }
+                if let Ok((conn, reply)) = live_res {
+                    match reply.frame {
+                        WireFrame::PairAccept {
+                            accepted: true,
+                            session_token,
+                            lan_addrs: peer_lans,
+                            ..
+                        } => {
+                            remote_session_token = session_token;
+                            for lan in peer_lans {
+                                if !merged_lan_addrs.contains(&lan) {
+                                    merged_lan_addrs.push(lan);
                                 }
-                                live_conn = Some(conn);
                             }
-                            WireFrame::PairAccept {
-                                accepted: false,
-                                error,
-                                ..
-                            } => {
-                                conn.close(1u32.into(), b"pair-rejected");
-                                return Err(FfiError::PairingError {
-                                    message: error
-                                        .unwrap_or_else(|| "pairing rejected by remote host".into()),
-                                });
-                            }
-                            _ => {
-                                conn.close(1u32.into(), b"unexpected-pair-reply");
-                            }
+                            live_conn = Some(conn);
+                        }
+                        WireFrame::PairAccept {
+                            accepted: false,
+                            error,
+                            ..
+                        } => {
+                            conn.close(1u32.into(), b"pair-rejected");
+                            return Err(FfiError::PairingError {
+                                message: error
+                                    .unwrap_or_else(|| "pairing rejected by remote host".into()),
+                            });
+                        }
+                        _ => {
+                            conn.close(1u32.into(), b"unexpected-pair-reply");
                         }
                     }
                 }

@@ -807,7 +807,7 @@ await runCheck("16. Dedicated Android direct APK download & OEM sideload page (l
   const apkHtml = fs.readFileSync(paths.androidHtml, "utf8");
   assert.ok(apkHtml.includes('<link rel="canonical" href="https://brimdrop.app/android/">'), "Missing Android page canonical");
   assert.ok(apkHtml.includes('id="apk-download-btn"'), "Missing primary APK download button");
-  assert.ok(apkHtml.includes('href="../downloads/brimdrop-android.apk"'), "APK download button must link directly to hosted APK, not GitHub");
+  assert.ok(apkHtml.includes('href="../downloads/brimdrop-android.apk'), "APK download button must link directly to hosted APK, not GitHub");
   assert.ok(!apkHtml.includes("github.com/yashashwi-s/brimdrop/releases"), "Android page must not redirect download button to GitHub Releases");
   const hostedApkPath = path.join(__dirname, "downloads", "brimdrop-android.apk");
   assert.ok(fs.existsSync(hostedApkPath) && fs.statSync(hostedApkPath).size > 1_000_000, "Hosted signed APK missing at landing/downloads/brimdrop-android.apk");

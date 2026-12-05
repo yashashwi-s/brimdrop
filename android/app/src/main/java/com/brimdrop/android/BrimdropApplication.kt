@@ -2,6 +2,7 @@ package com.brimdrop.android
 
 import android.app.Application
 import android.os.Build
+import com.brimdrop.android.bridge.AndroidJniBridge
 import com.brimdrop.android.bridge.CoreRepository
 import com.brimdrop.android.bridge.NativeBrimdropEngineClient
 import com.brimdrop.android.service.BrimdropForegroundService
@@ -22,6 +23,7 @@ class BrimdropApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        AndroidJniBridge.init(this)
         BrimdropForegroundService.ensureChannels(this)
 
         val coreDataDir = File(filesDir, "brimdrop_core").apply { mkdirs() }.absolutePath
