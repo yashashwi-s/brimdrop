@@ -116,27 +116,35 @@ class BrimdropForegroundService : Service() {
         fun startService(context: Context) {
             setSyncWanted(context, true)
             val intent = Intent(context, BrimdropForegroundService::class.java).setAction(ACTION_START)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }.onFailure { err ->
+                Log.w(LOG_TAG, "Unable to start foreground service: ${err.message}")
             }
         }
 
         fun stopService(context: Context) {
             setSyncWanted(context, false)
             val intent = Intent(context, BrimdropForegroundService::class.java).setAction(ACTION_STOP)
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
 
         fun notifyTransferActive(context: Context, label: String) {
             val intent = Intent(context, BrimdropForegroundService::class.java)
                 .setAction(ACTION_START_TRANSFER)
                 .putExtra(EXTRA_TRANSFER_LABEL, label)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }.onFailure { err ->
+                Log.w(LOG_TAG, "Unable to promote transfer foreground service: ${err.message}")
             }
         }
 
@@ -144,7 +152,7 @@ class BrimdropForegroundService : Service() {
             if (!isRunning) return
             val intent = Intent(context, BrimdropForegroundService::class.java)
                 .setAction(ACTION_FINISH_TRANSFER)
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
 
         fun showRingAlertNotification(context: Context, durationSecs: Int) {
@@ -426,8 +434,9 @@ class BrimdropForegroundService : Service() {
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
             isRunning = true
-        } catch (se: SecurityException) {
-            Log.e(LOG_TAG, "Foreground service start failed with SecurityException: ${se.message}")
+        } catch (t: Throwable) {
+            Log.e(LOG_TAG, "Foreground service start failed: ${t.message}")
+            isRunning = false
             stopSelf()
         }
     }

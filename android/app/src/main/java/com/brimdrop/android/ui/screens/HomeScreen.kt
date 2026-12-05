@@ -3,6 +3,8 @@ package com.brimdrop.android.ui.screens
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -109,8 +111,17 @@ fun HomeScreen(
         if (uri != null) onSendSingleFile(uri)
     }
 
+    val safePhotoPickerMax = remember {
+        val systemMax = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { MediaStore.getPickImagesMaxLimit() }.getOrDefault(100)
+        } else {
+            100
+        }
+        FileTransferManager.MAX_PHOTO_BATCH_SIZE.coerceAtMost(systemMax).coerceAtLeast(2)
+    }
+
     val photoBatchPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(FileTransferManager.MAX_PHOTO_BATCH_SIZE),
+        contract = ActivityResultContracts.PickMultipleVisualMedia(safePhotoPickerMax),
     ) { uris ->
         if (uris.isNotEmpty()) onSendPhotoBatch(uris)
     }
@@ -312,7 +323,12 @@ fun HomeScreen(
                         enabled = selectedDevice != null,
                         onClick = {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                            val clip = clipboard?.primaryClip
+                            val clipText = if (clip != null && clip.itemCount > 0) {
+                                clip.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                            } else {
+                                ""
+                            }
                             onSendClipboard(clipText)
                         },
                         modifier = Modifier.weight(1f),

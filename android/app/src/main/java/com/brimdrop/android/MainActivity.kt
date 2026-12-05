@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.brimdrop.android.service.BrimdropForegroundService
 import com.brimdrop.android.ui.MainViewModel
 import com.brimdrop.android.ui.screens.HomeScreen
 import com.brimdrop.android.ui.screens.RoutesScreen
@@ -131,18 +132,28 @@ private fun BrimdropAppShell(
         }
     }
 
-    // If the user has paired devices when repository finishes initializing while on Welcome, move to Home.
+    // Auto-start sync service whenever a Mac is paired, and keep navigation in sync with paired state.
     LaunchedEffect(coreState.pairedDevices.isNotEmpty()) {
         val current = navController.currentDestination?.route
-        if (coreState.pairedDevices.isNotEmpty() && current == Routes.WELCOME) {
-            navController.navigate(Routes.HOME) {
-                popUpTo(Routes.WELCOME) { inclusive = true }
-                launchSingleTop = true
+        if (coreState.pairedDevices.isNotEmpty()) {
+            if (!BrimdropForegroundService.isRunning) {
+                runCatching { BrimdropForegroundService.startService(context) }
             }
-        } else if (coreState.pairedDevices.isEmpty() && (current == Routes.HOME || current == Routes.SETTINGS)) {
-            navController.navigate(Routes.WELCOME) {
-                popUpTo(0) { inclusive = true }
-                launchSingleTop = true
+            if (current == Routes.WELCOME) {
+                navController.navigate(Routes.HOME) {
+                    popUpTo(Routes.WELCOME) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+        } else {
+            if (BrimdropForegroundService.isRunning) {
+                runCatching { BrimdropForegroundService.stopService(context) }
+            }
+            if (current == Routes.HOME || current == Routes.SETTINGS) {
+                navController.navigate(Routes.WELCOME) {
+                    popUpTo(0) { inclusive = true }
+                    launchSingleTop = true
+                }
             }
         }
     }
@@ -195,6 +206,7 @@ private fun BrimdropAppShell(
                     onUriChanged = viewModel::onPairingUriChanged,
                     onConfirmPair = {
                         viewModel.redeemCurrentPairingUri {
+                            runCatching { BrimdropForegroundService.startService(context) }
                             val next = if (isSetupIncomplete(context)) Routes.SETUP_ONBOARDING else Routes.HOME
                             navController.navigate(next) {
                                 popUpTo(0) { inclusive = true }
@@ -221,6 +233,7 @@ private fun BrimdropAppShell(
                     onUriChanged = viewModel::onPairingUriChanged,
                     onConfirmPair = {
                         viewModel.redeemCurrentPairingUri {
+                            runCatching { BrimdropForegroundService.startService(context) }
                             val next = if (isSetupIncomplete(context)) Routes.SETUP_ONBOARDING else Routes.HOME
                             navController.navigate(next) {
                                 popUpTo(0) { inclusive = true }
@@ -251,7 +264,12 @@ private fun BrimdropAppShell(
                 HomeScreen(
                     coreState = coreState,
                     actionState = actionState,
-                    onConnectSelectedDevice = viewModel::connectSelectedDevice,
+                    onConnectSelectedDevice = {
+                        if (!BrimdropForegroundService.isRunning) {
+                            runCatching { BrimdropForegroundService.startService(context) }
+                        }
+                        viewModel.connectSelectedDevice()
+                    },
                     onStopRinging = viewModel::stopRinging,
                     onSendClipboard = viewModel::sendClipboardText,
                     onSendSingleFile = viewModel::sendSingleFile,

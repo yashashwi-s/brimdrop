@@ -189,6 +189,10 @@ class CoreRepository(
         engineMutex.withLock {
             runCatching {
                 val client = activeClientLocked()
+                if (client.connectionStatus().state == FfiConnectionState.STOPPED) {
+                    client.start()
+                    _uiState.update { it.copy(isSyncEnabled = true) }
+                }
                 val route = client.connectDevice(deviceId)
                 _uiState.update { it.copy(selectedDeviceId = deviceId, lastError = null) }
                 refreshLocked(client)

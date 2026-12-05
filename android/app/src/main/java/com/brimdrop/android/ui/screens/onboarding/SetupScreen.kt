@@ -154,7 +154,11 @@ fun SetupScreen(
                 granted = nlsEnabled,
                 actionLabel = "Open",
                 onAction = {
-                    context.startActivity(OemBatteryAdvisor.notificationListenerSettingsIntent())
+                    runCatching {
+                        context.startActivity(OemBatteryAdvisor.notificationListenerSettingsIntent())
+                    }.onFailure {
+                        runCatching { context.startActivity(OemBatteryAdvisor.appDetailsIntent(context)) }
+                    }
                 },
             )
 
