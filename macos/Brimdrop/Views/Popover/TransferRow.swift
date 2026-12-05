@@ -139,7 +139,11 @@ private struct TransferRow: View {
                     }
 
                 case .verified:
-                    Text(item.direction == .inbound ? "Saved · \(item.formattedSize)" : "Sent · \(item.formattedSize)")
+                    Text(
+                        item.deduplicated
+                            ? (item.direction == .inbound ? "Already saved · 0 B sent" : "Already on phone · 0 B sent")
+                            : (item.direction == .inbound ? "Saved · \(item.formattedSize)" : "Sent · \(item.formattedSize)")
+                    )
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

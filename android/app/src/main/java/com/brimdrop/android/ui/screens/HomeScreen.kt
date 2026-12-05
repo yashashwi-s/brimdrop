@@ -712,6 +712,8 @@ private fun ActivityTransferRow(
     val directionText = if (item.isInbound) "Received" else "Sent"
     val canOpen = item.isInbound && (!item.exportedUri.isNullOrBlank() || !item.savedPath.isNullOrBlank())
     val supporting = when {
+        item.deduplicated && !item.isInbound -> "Already on Mac · 0 B sent"
+        item.deduplicated && item.isInbound -> "Already on phone · 0 B sent"
         item.isBatch && item.totalFiles > 1 -> "$directionText · ${item.deliveredFiles} items · $sizeText"
         canOpen -> "$directionText · $sizeText · Tap to open"
         else -> "$directionText · $sizeText"

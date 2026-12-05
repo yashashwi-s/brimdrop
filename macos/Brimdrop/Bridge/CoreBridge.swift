@@ -74,9 +74,16 @@ public final class CoreBridge {
     @ObservationIgnored
     private var offerExpiryTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored
-    private var terminalTransferIds: [String] = []
+    private var terminalTransferTimestamps: [String: Date] = [:]
+    private static let terminalSuppressionWindow: TimeInterval = 2.0
     @ObservationIgnored
-    private var terminalTransferIdSet: Set<String> = []
+    private var customSaveFolderURL: URL?
+    public private(set) var customSaveFolderPath: String?
+    public var effectiveSaveFolderPath: String {
+        customSaveFolderPath ?? receivedFilesDir
+    }
+    private static let customSaveBookmarkDefaultsKey = "brimdrop.customSaveFolderBookmark"
+    private static let customSavePathDefaultsKey = "brimdrop.customSaveFolderPath"
     @ObservationIgnored
     private var notificationDelegate: FileOfferNotificationDelegate?
     @ObservationIgnored
@@ -292,6 +299,7 @@ public final class CoreBridge {
         }
 
         configureClipboardCallbacks()
+        restoreCustomSaveFolderBookmark()
         refreshStateFromEngine()
     }
 
@@ -1285,7 +1293,8 @@ public final class CoreBridge {
         case .fileReceived:
             let metadata = Self.parseReceivedFileMetadata(from: event.payloadJson)
             let fileName = metadata?.fileName ?? event.title ?? "Received File"
-            let savedPath = metadata?.savedPath ?? event.body
+            let rawSavedPath = metadata?.savedPath ?? event.body
+            let savedPath = relocateToCustomSaveFolderIfNeeded(sourcePath: rawSavedPath, fileName: fileName) ?? rawSavedPath
             let transferId = metadata?.transferId ?? "recv-\(event.eventId)"
             let fileSize = metadata?.fileSize ?? Self.fileSizeAtPath(savedPath)
             let sha256Hex = metadata?.sha256Hex ?? ""
@@ -1337,6 +1346,7 @@ public final class CoreBridge {
             markTransferTerminal(tid, prepId)
             removeMatchingTransferRows(transferId: tid, prepId: prepId)
 
+            let deduplicated = meta?.deduplicated ?? false
             let item = TransferFeedItem(
                 id: tid,
                 prepId: prepId,
@@ -1348,10 +1358,14 @@ public final class CoreBridge {
                 routeId: event.routeId ?? activeRoute?.routeId ?? "iroh-direct",
                 direction: .outbound,
                 status: .verified,
-                bytesTransferred: fileSize,
+                bytesTransferred: deduplicated ? 0 : fileSize,
+                deduplicated: deduplicated,
                 timestamp: Date(timeIntervalSince1970: TimeInterval(event.timestampUnix))
             )
             transfers.insert(item, at: 0)
+            if deduplicated {
+                lastBannerMessage = "Already on \(activePhoneName) · 0 B sent"
+            }
             if transfers.count > 50 {
                 transfers.removeLast(transfers.count - 50)
             }
@@ -1595,21 +1609,121 @@ public final class CoreBridge {
     }
 
     private func markTransferTerminal(_ ids: String?...) {
+        let now = Date()
         for maybeId in ids {
             guard let id = maybeId, !id.isEmpty else { continue }
-            guard !terminalTransferIdSet.contains(id) else { continue }
-            terminalTransferIdSet.insert(id)
-            terminalTransferIds.append(id)
-            if terminalTransferIds.count > Self.maxTerminalTransferIds {
-                let evicted = terminalTransferIds.removeFirst()
-                terminalTransferIdSet.remove(evicted)
-            }
+            terminalTransferTimestamps[id] = now
+        }
+        if terminalTransferTimestamps.count > Self.maxTerminalTransferIds {
+            let cutoff = now.addingTimeInterval(-Self.terminalSuppressionWindow)
+            terminalTransferTimestamps = terminalTransferTimestamps.filter { $0.value > cutoff }
         }
     }
 
     private func isTransferTerminal(_ id: String?) -> Bool {
-        guard let id, !id.isEmpty else { return false }
-        return terminalTransferIdSet.contains(id)
+        guard let id, !id.isEmpty, let finishedAt = terminalTransferTimestamps[id] else { return false }
+        if Date().timeIntervalSince(finishedAt) > Self.terminalSuppressionWindow {
+            terminalTransferTimestamps.removeValue(forKey: id)
+            return false
+        }
+        return true
+    }
+
+    public func chooseDefaultSaveFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Default Save Folder"
+        panel.message = "Incoming files from your Android phone will be saved here."
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if let current = customSaveFolderPath {
+            panel.directoryURL = URL(fileURLWithPath: current)
+        } else if !receivedFilesDir.isEmpty {
+            panel.directoryURL = URL(fileURLWithPath: receivedFilesDir)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        customSaveFolderURL?.stopAccessingSecurityScopedResource()
+        if let bookmark = try? url.bookmarkData(
+            options: [.withSecurityScope],
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        ) {
+            userDefaults.set(bookmark, forKey: Self.customSaveBookmarkDefaultsKey)
+        } else {
+            userDefaults.removeObject(forKey: Self.customSaveBookmarkDefaultsKey)
+        }
+        userDefaults.set(url.path, forKey: Self.customSavePathDefaultsKey)
+        customSaveFolderURL = url
+        customSaveFolderPath = url.path
+        lastBannerMessage = "Incoming files will save to \(url.lastPathComponent)"
+    }
+
+    public func resetDefaultSaveFolder() {
+        customSaveFolderURL?.stopAccessingSecurityScopedResource()
+        customSaveFolderURL = nil
+        customSaveFolderPath = nil
+        userDefaults.removeObject(forKey: Self.customSaveBookmarkDefaultsKey)
+        userDefaults.removeObject(forKey: Self.customSavePathDefaultsKey)
+        lastBannerMessage = "Save folder reset to default"
+    }
+
+    private func restoreCustomSaveFolderBookmark() {
+        if let bookmark = userDefaults.data(forKey: Self.customSaveBookmarkDefaultsKey) {
+            var isStale = false
+            if let resolved = try? URL(
+                resolvingBookmarkData: bookmark,
+                options: [.withSecurityScope],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            ) {
+                customSaveFolderURL = resolved
+                customSaveFolderPath = resolved.path
+                if isStale, let fresh = try? resolved.bookmarkData(
+                    options: [.withSecurityScope],
+                    includingResourceValuesForKeys: nil,
+                    relativeTo: nil
+                ) {
+                    userDefaults.set(fresh, forKey: Self.customSaveBookmarkDefaultsKey)
+                }
+                return
+            }
+        }
+        if let saved = userDefaults.string(forKey: Self.customSavePathDefaultsKey),
+           FileManager.default.fileExists(atPath: saved)
+        {
+            customSaveFolderURL = URL(fileURLWithPath: saved)
+            customSaveFolderPath = saved
+        }
+    }
+
+    private func relocateToCustomSaveFolderIfNeeded(sourcePath: String?, fileName: String) -> String? {
+        guard let sourcePath, !sourcePath.isEmpty, let destDir = customSaveFolderURL else {
+            return nil
+        }
+        let sourceURL = URL(fileURLWithPath: sourcePath)
+        guard FileManager.default.fileExists(atPath: sourceURL.path) else { return nil }
+        let accessed = destDir.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { destDir.stopAccessingSecurityScopedResource() }
+        }
+        let safeName = URL(fileURLWithPath: fileName).lastPathComponent
+        var candidate = destDir.appendingPathComponent(safeName)
+        let base = candidate.deletingPathExtension().lastPathComponent
+        let ext = candidate.pathExtension
+        var idx = 1
+        while FileManager.default.fileExists(atPath: candidate.path), idx < 1000 {
+            let numbered = ext.isEmpty ? "\(base) (\(idx))" : "\(base) (\(idx)).\(ext)"
+            candidate = destDir.appendingPathComponent(numbered)
+            idx += 1
+        }
+        do {
+            try FileManager.default.copyItem(at: sourceURL, to: candidate)
+            return candidate.path
+        } catch {
+            return nil
+        }
     }
 
     private func matchingTransferIndex(transferId: String, prepId: String?) -> Int? {
@@ -1761,6 +1875,7 @@ public final class CoreBridge {
         let prepId: String?
         let fileName: String?
         let fileSize: UInt64?
+        let deduplicated: Bool?
         let sha256Hex: String?
         let direction: String?
 
@@ -1769,6 +1884,7 @@ public final class CoreBridge {
             case prepId = "prep_id"
             case fileName = "file_name"
             case fileSize = "file_size"
+            case deduplicated
             case sha256Hex = "sha256_hex"
             case direction
         }

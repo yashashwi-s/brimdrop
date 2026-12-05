@@ -17,6 +17,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!-- Direct-APK beta self-updater; remove before Google Play Store release -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- Optional camera permission solely for on-device QR pairing scan -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature

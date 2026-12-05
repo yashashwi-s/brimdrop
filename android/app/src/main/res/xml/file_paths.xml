@@ -2,4 +2,5 @@
 <paths>
     <files-path name="received_files" path="brimdrop_core/Received/" />
     <external-path name="downloads_brimdrop" path="Download/Brimdrop/" />
+    <cache-path name="apk_updates" path="updates/" />
 </paths>

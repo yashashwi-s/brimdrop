@@ -1,5 +1,7 @@
 package com.brimdrop.android.bridge
 
+import android.os.SystemClock
+
 import android.content.Context
 import com.brimdrop.android.service.BrimdropForegroundService
 import com.brimdrop.android.service.BrimdropNotificationListener
@@ -58,6 +60,7 @@ data class TransferHistoryItem(
     val verified: Boolean,
     val timestampUnix: Long,
     val isInbound: Boolean = false,
+    val deduplicated: Boolean = false,
     val exportedUri: String? = null,
     val savedPath: String? = null,
 )
@@ -144,6 +147,7 @@ class CoreRepository(
         private const val USER_PREFS_NAME = "brimdrop_user_prefs"
         private const val KEY_NOTIF_MIRRORING = "notification_mirroring_enabled"
         private const val MAX_TERMINAL_TRANSFER_IDS = 128
+        private const val TERMINAL_SUPPRESS_WINDOW_MS = 2_000L
 
         private val CLIPBOARD_REFRESH_KINDS = setOf(
             FfiEventKind.CLIPBOARD_RECEIVED,
@@ -169,7 +173,8 @@ class CoreRepository(
     private var attachedMediaScanner: RecentMediaScanner? = null
 
     private val terminalLock = Any()
-    private val terminalTransferIds = LinkedHashSet<String>()
+    private val terminalTransferTimestamps = LinkedHashMap<String, Long>()
+    private val deduplicatedTransferIds = LinkedHashSet<String>()
     private val offerExpiryJobs = ConcurrentHashMap<String, Job>()
 
     private val initialNotifMirroring: Boolean = appContext?.let { ctx ->
@@ -220,20 +225,46 @@ class CoreRepository(
 
     private fun recordTerminalId(id: String?) {
         val clean = id?.takeIf { it.isNotBlank() } ?: return
+        val now = SystemClock.elapsedRealtime()
         synchronized(terminalLock) {
-            terminalTransferIds.remove(clean)
-            terminalTransferIds.add(clean)
-            while (terminalTransferIds.size > MAX_TERMINAL_TRANSFER_IDS) {
-                val oldest = terminalTransferIds.iterator().next()
-                terminalTransferIds.remove(oldest)
+            terminalTransferTimestamps.remove(clean)
+            terminalTransferTimestamps[clean] = now
+            while (terminalTransferTimestamps.size > MAX_TERMINAL_TRANSFER_IDS) {
+                val oldest = terminalTransferTimestamps.keys.iterator().next()
+                terminalTransferTimestamps.remove(oldest)
             }
         }
     }
 
     private fun isTerminalId(id: String?): Boolean {
         val clean = id?.takeIf { it.isNotBlank() } ?: return false
+        val now = SystemClock.elapsedRealtime()
         synchronized(terminalLock) {
-            return clean in terminalTransferIds
+            val finishedAt = terminalTransferTimestamps[clean] ?: return false
+            if (now - finishedAt > TERMINAL_SUPPRESS_WINDOW_MS) {
+                terminalTransferTimestamps.remove(clean)
+                return false
+            }
+            return true
+        }
+    }
+
+    private fun recordDeduplicatedId(id: String?) {
+        val clean = id?.takeIf { it.isNotBlank() } ?: return
+        synchronized(terminalLock) {
+            deduplicatedTransferIds.remove(clean)
+            deduplicatedTransferIds.add(clean)
+            while (deduplicatedTransferIds.size > MAX_TERMINAL_TRANSFER_IDS) {
+                val oldest = deduplicatedTransferIds.iterator().next()
+                deduplicatedTransferIds.remove(oldest)
+            }
+        }
+    }
+
+    private fun isDeduplicatedId(id: String?): Boolean {
+        val clean = id?.takeIf { it.isNotBlank() } ?: return false
+        synchronized(terminalLock) {
+            return clean in deduplicatedTransferIds
         }
     }
 
@@ -818,6 +849,7 @@ class CoreRepository(
                 verified = receipt.sha256Hex.isNotBlank(),
                 timestampUnix = System.currentTimeMillis() / 1000L,
                 isInbound = false,
+                deduplicated = isDeduplicatedId(receipt.transferId),
             )
             _uiState.update {
                 it.copy(
@@ -1250,6 +1282,7 @@ class CoreRepository(
             .mapNotNull { parseTransferProgressEvent(it) }
 
         var failedError: String? = null
+        val deduplicatedIds = mutableSetOf<String>()
         val completedIds = buildSet {
             inboundTransfers.forEach {
                 add(it.id)
@@ -1261,9 +1294,14 @@ class CoreRepository(
                     it.kind == FfiEventKind.TRANSFER_FAILED
             }.forEach { ev ->
                 val json = ev.payloadJson?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
-                json?.optString("transfer_id")?.takeIf { it.isNotBlank() }?.let {
+                val tid = json?.optString("transfer_id")?.takeIf { it.isNotBlank() }
+                tid?.let {
                     add(it)
                     recordTerminalId(it)
+                }
+                if (ev.kind == FfiEventKind.FILE_SENT && json?.optBoolean("deduplicated", false) == true && tid != null) {
+                    deduplicatedIds.add(tid)
+                    recordDeduplicatedId(tid)
                 }
                 json?.optString("prep_id")?.takeIf { it.isNotBlank() }?.let {
                     add(it)
@@ -1294,12 +1332,19 @@ class CoreRepository(
         } else {
             (drained.reversed() + current.recentEvents).take(40)
         }
-        val mergedTransfers = if (inboundTransfers.isEmpty()) {
+        val baseTransfers = if (inboundTransfers.isEmpty()) {
             current.transferHistory
         } else {
             val existingIds = current.transferHistory.map { it.id }.toSet()
             val fresh = inboundTransfers.filter { it.id !in existingIds }
             if (fresh.isEmpty()) current.transferHistory else (fresh + current.transferHistory).take(50)
+        }
+        val mergedTransfers = if (deduplicatedIds.isEmpty()) {
+            baseTransfers
+        } else {
+            baseTransfers.map { item ->
+                if (item.id in deduplicatedIds && !item.deduplicated) item.copy(deduplicated = true) else item
+            }
         }
 
         val activeMap = LinkedHashMap<String, ActiveTransferProgress>()

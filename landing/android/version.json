@@ -1,0 +1,8 @@
+{
+  "versionCode": 6,
+  "versionName": "1.0.5",
+  "apkUrl": "https://brimdrop.vercel.app/downloads/brimdrop-android.apk?v=1.0.5",
+  "sha256": "bcbe78b1d9f9008076c74d1e7d2187c3d5ddf67684986ae5b57c01d7f6076e5e",
+  "sizeBytes": 28572888,
+  "notes": "Custom receive folders, clearer duplicate transfer status, and in-app update checks."
+}

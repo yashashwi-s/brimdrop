@@ -1651,15 +1651,30 @@ impl BrimdropEngine {
                 return Err(e.into());
             }
             Ok(outcome) if outcome.completed => {
+                let deduplicated = sender.manifest.file_size > 0 && outcome.bytes_sent == 0;
                 let payload_json = serde_json::json!({
                     "transfer_id": transfer_id,
                     "prep_id": prep_id,
                     "file_name": file_name,
                     "file_size": sender.manifest.file_size,
+                    "bytes_sent": outcome.bytes_sent,
+                    "deduplicated": deduplicated,
                     "sha256_hex": sender.manifest.file_sha256_hex,
                     "direction": "outbound",
                 })
                 .to_string();
+                let summary_body = if deduplicated {
+                    format!(
+                        "Already on peer · 0 B sent (SHA-256 {}...)",
+                        &sender.manifest.file_sha256_hex[..12]
+                    )
+                } else {
+                    format!(
+                        "{} bytes (SHA-256 {}...)",
+                        sender.manifest.file_size,
+                        &sender.manifest.file_sha256_hex[..12]
+                    )
+                };
                 Self::push_event_locked(
                     &mut guard,
                     &self.next_event_id,
@@ -1667,11 +1682,7 @@ impl BrimdropEngine {
                     Some(device_id.clone()),
                     Some(route_id.clone()),
                     Some(file_name.clone()),
-                    Some(format!(
-                        "{} bytes (SHA-256 {}...)",
-                        sender.manifest.file_size,
-                        &sender.manifest.file_sha256_hex[..12]
-                    )),
+                    Some(summary_body),
                     Some(payload_json),
                 );
                 true

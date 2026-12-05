@@ -8,7 +8,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -16,9 +20,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.LaptopMac
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -26,6 +32,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -37,8 +44,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -47,7 +56,12 @@ import androidx.compose.ui.unit.dp
 import com.brimdrop.android.BuildConfig
 import com.brimdrop.android.R
 import com.brimdrop.android.bridge.CoreUiState
+import com.brimdrop.android.transfer.ReceivedFileExporter
 import com.brimdrop.android.ui.theme.LocalBrimdropColors
+import com.brimdrop.android.update.AppUpdateInfo
+import com.brimdrop.android.update.InAppUpdater
+import com.brimdrop.android.update.UpdateCheckResult
+import kotlinx.coroutines.launch
 import uniffi.brimdrop_ffi.FfiConnectionState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -67,7 +81,25 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val semantics = LocalBrimdropColors.current
+    val scope = rememberCoroutineScope()
     var showForgetConfirm by remember { mutableStateOf(false) }
+
+    var saveFolderLabel by remember { mutableStateOf(ReceivedFileExporter.getCustomSaveFolderLabel(context)) }
+    var hasCustomSaveFolder by remember { mutableStateOf(ReceivedFileExporter.hasCustomSaveFolder(context)) }
+    val saveFolderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri != null) {
+            saveFolderLabel = ReceivedFileExporter.setCustomSaveFolder(context, treeUri)
+            hasCustomSaveFolder = true
+        }
+    }
+
+    var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var updateStatusText by remember { mutableStateOf<String?>(null) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var updateDownloadProgress by remember { mutableFloatStateOf(0f) }
 
     val selectedDevice = coreState.pairedDevices.firstOrNull { it.deviceId == coreState.selectedDeviceId }
         ?: coreState.pairedDevices.firstOrNull()
@@ -195,7 +227,7 @@ fun SettingsScreen(
                 headlineContent = { Text("Accept files automatically") },
                 supportingContent = {
                     Text(
-                        text = "Save files from this Mac straight to Downloads/Brimdrop without asking each time. Turn off to approve each file.",
+                        text = "Save files from this Mac straight to $saveFolderLabel without asking each time. Turn off to approve each file.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 },
@@ -205,6 +237,43 @@ fun SettingsScreen(
                         onCheckedChange = onToggleTrustedAutoAccept,
                     )
                 },
+            )
+
+            ListItem(
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+                leadingContent = {
+                    Icon(
+                        imageVector = Icons.Outlined.FolderOpen,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                headlineContent = { Text("Save received files to") },
+                supportingContent = {
+                    Text(
+                        text = saveFolderLabel,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                trailingContent = {
+                    Row {
+                        if (hasCustomSaveFolder) {
+                            TextButton(
+                                onClick = {
+                                    ReceivedFileExporter.clearCustomSaveFolder(context)
+                                    saveFolderLabel = ReceivedFileExporter.getCustomSaveFolderLabel(context)
+                                    hasCustomSaveFolder = false
+                                },
+                            ) {
+                                Text("Reset")
+                            }
+                        }
+                        TextButton(onClick = { saveFolderPicker.launch(null) }) {
+                            Text("Choose")
+                        }
+                    }
+                },
+                modifier = Modifier.clickable { saveFolderPicker.launch(null) },
             )
 
             ListItem(
@@ -297,12 +366,100 @@ fun SettingsScreen(
 
             ListItem(
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                headlineContent = { Text("Brimdrop") },
-                supportingContent = {
-                    Text(
-                        text = "Version ${BuildConfig.VERSION_NAME}",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                leadingContent = {
+                    Icon(
+                        imageVector = Icons.Outlined.SystemUpdate,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                },
+                headlineContent = {
+                    Text(
+                        text = availableUpdate?.let { "Update to v${it.versionName}" } ?: "App updates",
+                    )
+                },
+                supportingContent = {
+                    Column {
+                        val sub = when {
+                            isDownloadingUpdate -> "Downloading & verifying SHA-256 · ${(updateDownloadProgress * 100).toInt()}%"
+                            isCheckingUpdate -> "Checking for updates…"
+                            updateStatusText != null -> updateStatusText!!
+                            availableUpdate != null -> availableUpdate!!.notes.ifBlank { "Tap Update to install in-app." }
+                            else -> "Version ${BuildConfig.VERSION_NAME}"
+                        }
+                        Text(
+                            text = sub,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (isDownloadingUpdate) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LinearProgressIndicator(
+                                progress = { updateDownloadProgress },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = semantics.accentDisplay,
+                            )
+                        }
+                    }
+                },
+                trailingContent = {
+                    if (availableUpdate != null && !isDownloadingUpdate) {
+                        TextButton(
+                            onClick = {
+                                val target = availableUpdate ?: return@TextButton
+                                if (!InAppUpdater.canInstallPackages(context)) {
+                                    updateStatusText = "Allow Brimdrop to install updates once, then tap Update again."
+                                    InAppUpdater.openInstallUnknownAppsSettings(context)
+                                    return@TextButton
+                                }
+                                scope.launch {
+                                    isDownloadingUpdate = true
+                                    updateDownloadProgress = 0f
+                                    updateStatusText = null
+                                    InAppUpdater.downloadAndVerifyApk(context, target) { done, total ->
+                                        if (total > 0L) {
+                                            updateDownloadProgress = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                        }
+                                    }.onSuccess { apkFile ->
+                                        isDownloadingUpdate = false
+                                        InAppUpdater.launchApkInstaller(context, apkFile)
+                                            .onFailure { err ->
+                                                updateStatusText = err.message ?: "Could not open installer"
+                                            }
+                                    }.onFailure { err ->
+                                        isDownloadingUpdate = false
+                                        updateStatusText = err.message ?: "Update download failed"
+                                    }
+                                }
+                            },
+                        ) {
+                            Text("Update")
+                        }
+                    } else if (!isCheckingUpdate && !isDownloadingUpdate) {
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    isCheckingUpdate = true
+                                    updateStatusText = null
+                                    when (val res = InAppUpdater.checkForUpdate()) {
+                                        is UpdateCheckResult.Available -> {
+                                            availableUpdate = res.info
+                                            updateStatusText = "v${res.info.versionName} is ready."
+                                        }
+                                        UpdateCheckResult.UpToDate -> {
+                                            availableUpdate = null
+                                            updateStatusText = "Up to date (v${BuildConfig.VERSION_NAME})."
+                                        }
+                                        is UpdateCheckResult.Failed -> {
+                                            updateStatusText = res.message
+                                        }
+                                    }
+                                    isCheckingUpdate = false
+                                }
+                            },
+                        ) {
+                            Text("Check")
+                        }
+                    }
                 },
             )
         }

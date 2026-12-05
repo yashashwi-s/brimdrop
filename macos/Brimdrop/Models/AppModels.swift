@@ -157,6 +157,7 @@ public struct TransferFeedItem: Identifiable, Equatable, Hashable, Sendable {
     public let bytesTransferred: UInt64
     public let throughputMbps: Double
     public let isPreparing: Bool
+    public let deduplicated: Bool
     public let timestamp: Date
     public let lastUpdatedAt: Date
 
@@ -175,6 +176,7 @@ public struct TransferFeedItem: Identifiable, Equatable, Hashable, Sendable {
         bytesTransferred: UInt64 = 0,
         throughputMbps: Double = 0,
         isPreparing: Bool = false,
+        deduplicated: Bool = false,
         timestamp: Date = Date(),
         lastUpdatedAt: Date? = nil
     ) {
@@ -192,6 +194,7 @@ public struct TransferFeedItem: Identifiable, Equatable, Hashable, Sendable {
         self.bytesTransferred = bytesTransferred
         self.throughputMbps = throughputMbps
         self.isPreparing = isPreparing
+        self.deduplicated = deduplicated
         self.timestamp = timestamp
         self.lastUpdatedAt = lastUpdatedAt ?? timestamp
     }
