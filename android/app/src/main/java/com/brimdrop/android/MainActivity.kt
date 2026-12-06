@@ -297,11 +297,13 @@ private fun BrimdropAppShell(
                     },
                     onStopRinging = viewModel::stopRinging,
                     onSyncClipboardNow = { viewModel.syncClipboardNow(context) },
-                    onSendSingleFile = viewModel::sendSingleFile,
+                    onSendMultipleFiles = viewModel::sendMultipleFiles,
+                    onSendFolder = viewModel::sendFolder,
                     onSendPhotoBatch = viewModel::sendPhotoBatch,
                     onCancelTransfer = viewModel::cancelTransfer,
                     onRespondToFileOffer = viewModel::respondToFileOffer,
                     onOpenReceivedFile = { item -> viewModel.openReceivedFile(context, item) },
+                    onShowMessage = viewModel::postStatusBanner,
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                     onOpenSetup = { navController.navigate(Routes.SETUP_SETTINGS) },
                 )
@@ -319,6 +321,7 @@ private fun BrimdropAppShell(
                     onToggleAutoSyncClipboard = viewModel::setAutoSyncClipboard,
                     onToggleTrustedAutoAccept = viewModel::toggleTrustedAutoAccept,
                     onSyncRecentPhotos = viewModel::syncRecentPhotosNow,
+                    onShowMessage = viewModel::postStatusBanner,
                     onOpenSetup = { navController.navigate(Routes.SETUP_SETTINGS) },
                     onOpenAdvanced = { navController.navigate(Routes.ADVANCED) },
                 )

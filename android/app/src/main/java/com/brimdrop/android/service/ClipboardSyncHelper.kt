@@ -22,6 +22,18 @@ sealed class ClipboardSyncResult {
     data class Failed(val message: String) : ClipboardSyncResult()
 }
 
+sealed class LocalClipboardCapture {
+    data class Ready(
+        val text: String,
+        val updatedAtMs: Long,
+        val label: String?,
+    ) : LocalClipboardCapture()
+
+    data object Empty : LocalClipboardCapture()
+    data object EchoSuppressed : LocalClipboardCapture()
+    data class Blocked(val reason: String) : LocalClipboardCapture()
+}
+
 /**
  * Coordinates Android system [ClipboardManager] reads/writes with echo suppression,
  * [ClipboardPrivacyGuard] filtering, and persisted user preference.
@@ -76,6 +88,8 @@ object ClipboardSyncHelper {
             try {
                 val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 cm?.setPrimaryClip(ClipData.newPlainText("Brimdrop", text))
+            } catch (se: SecurityException) {
+                Log.w(TAG, "OEM background clipboard write restricted: ${se.message}")
             } catch (t: Throwable) {
                 Log.w(TAG, "Unable to write remote clipboard: ${t.message}")
             }
@@ -103,6 +117,75 @@ object ClipboardSyncHelper {
     }
 
     /**
+     * Captures Android's primary clip immediately while the calling Activity window has focus,
+     * applying [ClipboardPrivacyGuard.evaluateClip] and remote echo suppression.
+     */
+    fun captureLocalClipboard(context: Context): LocalClipboardCapture {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: return LocalClipboardCapture.Empty
+        val clip = runCatching { cm.primaryClip }.getOrNull()
+            ?: return LocalClipboardCapture.Empty
+        if (clip.itemCount <= 0) return LocalClipboardCapture.Empty
+
+        val decision = ClipboardPrivacyGuard.evaluateClip(clip)
+        if (decision.shouldBlock) {
+            return LocalClipboardCapture.Blocked(decision.reason ?: "sensitive")
+        }
+
+        val text = clip.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+        if (text.isEmpty()) return LocalClipboardCapture.Empty
+
+        if (isRecentlyAppliedRemote(text)) {
+            return LocalClipboardCapture.EchoSuppressed
+        }
+
+        val updatedAtMs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            clip.description?.timestamp?.takeIf { it > 0L } ?: System.currentTimeMillis()
+        } else {
+            System.currentTimeMillis()
+        }
+        val label = clip.description?.label?.toString()
+        return LocalClipboardCapture.Ready(
+            text = text,
+            updatedAtMs = updatedAtMs,
+            label = label,
+        )
+    }
+
+    suspend fun pushCapturedClipboard(
+        repository: CoreRepository,
+        deviceId: String,
+        captured: LocalClipboardCapture,
+    ): ClipboardSyncResult {
+        return when (captured) {
+            LocalClipboardCapture.Empty -> ClipboardSyncResult.Empty
+            LocalClipboardCapture.EchoSuppressed -> ClipboardSyncResult.Unchanged
+            is LocalClipboardCapture.Blocked -> ClipboardSyncResult.Blocked(captured.reason)
+            is LocalClipboardCapture.Ready -> {
+                val result = repository.setLocalClipboard(
+                    deviceId = deviceId,
+                    text = captured.text,
+                    updatedAtMs = captured.updatedAtMs,
+                    clipLabel = captured.label,
+                    isSensitiveExtra = false,
+                )
+                result.fold(
+                    onSuccess = { outcome ->
+                        when (outcome) {
+                            FfiClipboardSyncOutcome.SENT -> ClipboardSyncResult.Sent
+                            FfiClipboardSyncOutcome.PENDING_OFFLINE -> ClipboardSyncResult.PendingOffline
+                            FfiClipboardSyncOutcome.UNCHANGED -> ClipboardSyncResult.Unchanged
+                        }
+                    },
+                    onFailure = { err ->
+                        ClipboardSyncResult.Failed(err.message ?: "Couldn't sync clipboard")
+                    },
+                )
+            }
+        }
+    }
+
+    /**
      * Reads Android's primary clip (must be called while a window has focus on Android 10+),
      * applies [ClipboardPrivacyGuard.evaluateClip], suppresses echoes, and pushes to [repository].
      */
@@ -118,49 +201,7 @@ object ClipboardSyncHelper {
         val deviceId = state.selectedDeviceId ?: state.connectionStatus.activeDeviceId
             ?: return ClipboardSyncResult.NoDevice
 
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            ?: return ClipboardSyncResult.Empty
-        val clip = runCatching { cm.primaryClip }.getOrNull()
-            ?: return ClipboardSyncResult.Empty
-        if (clip.itemCount <= 0) return ClipboardSyncResult.Empty
-
-        val decision = ClipboardPrivacyGuard.evaluateClip(clip)
-        if (decision.shouldBlock) {
-            return ClipboardSyncResult.Blocked(decision.reason ?: "sensitive")
-        }
-
-        val text = clip.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-        if (text.isEmpty()) return ClipboardSyncResult.Empty
-
-        if (isRecentlyAppliedRemote(text)) {
-            return ClipboardSyncResult.Unchanged
-        }
-
-        val updatedAtMs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            clip.description?.timestamp?.takeIf { it > 0L } ?: System.currentTimeMillis()
-        } else {
-            System.currentTimeMillis()
-        }
-
-        val label = clip.description?.label?.toString()
-        val result = repository.setLocalClipboard(
-            deviceId = deviceId,
-            text = text,
-            updatedAtMs = updatedAtMs,
-            clipLabel = label,
-            isSensitiveExtra = false,
-        )
-        return result.fold(
-            onSuccess = { outcome ->
-                when (outcome) {
-                    FfiClipboardSyncOutcome.SENT -> ClipboardSyncResult.Sent
-                    FfiClipboardSyncOutcome.PENDING_OFFLINE -> ClipboardSyncResult.PendingOffline
-                    FfiClipboardSyncOutcome.UNCHANGED -> ClipboardSyncResult.Unchanged
-                }
-            },
-            onFailure = { err ->
-                ClipboardSyncResult.Failed(err.message ?: "Couldn't sync clipboard")
-            },
-        )
+        val captured = captureLocalClipboard(context)
+        return pushCapturedClipboard(repository, deviceId, captured)
     }
 }

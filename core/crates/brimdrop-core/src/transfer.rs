@@ -1,6 +1,8 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -38,38 +40,106 @@ pub fn hash_file_sha256(path: impl AsRef<Path>) -> Result<([u8; 32], u64)> {
     Ok((hasher.finalize().into(), total_bytes))
 }
 
-/// One read pass computing the full-file SHA-256 plus every `chunk_size`-aligned chunk digest.
-pub fn hash_file_and_chunks_sha256(
-    path: impl AsRef<Path>,
+#[cfg(unix)]
+fn read_exact_at(file: &File, mut buf: &mut [u8], mut offset: u64) -> std::io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    while !buf.is_empty() {
+        match file.read_at(buf, offset) {
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "unexpected EOF during positional read_at",
+                ));
+            }
+            Ok(n) => {
+                buf = &mut buf[n..];
+                offset += n as u64;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn read_up_to_at(file: &File, buf: &mut [u8], mut offset: u64) -> std::io::Result<usize> {
+    use std::os::unix::fs::FileExt;
+    let mut filled = 0usize;
+    while filled < buf.len() {
+        match file.read_at(&mut buf[filled..], offset) {
+            Ok(0) => break,
+            Ok(n) => {
+                filled += n;
+                offset += n as u64;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(filled)
+}
+
+/// One positional read pass over an already-open file handle computing full-file SHA-256 plus
+/// every `chunk_size`-aligned chunk digest without mutating the descriptor's seek cursor.
+pub fn hash_file_handle_and_chunks_sha256(
+    file: &File,
     chunk_size: u32,
 ) -> Result<([u8; 32], u64, Vec<[u8; 32]>)> {
-    let mut file = File::open(path)?;
     let cs = chunk_size.max(1) as usize;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; cs];
     let mut total_bytes = 0u64;
     let mut chunk_hashes = Vec::new();
-    loop {
-        // Fill a whole chunk (short reads are legal), so chunk boundaries match `read_chunk_from`.
-        let mut filled = 0usize;
-        while filled < cs {
-            let n = file.read(&mut buf[filled..])?;
-            if n == 0 {
+    #[cfg(unix)]
+    {
+        loop {
+            let filled = read_up_to_at(file, &mut buf, total_bytes)?;
+            if filled == 0 {
                 break;
             }
-            filled += n;
+            hasher.update(&buf[..filled]);
+            chunk_hashes.push(hash_slice_sha256(&buf[..filled]));
+            total_bytes += filled as u64;
+            if filled < cs {
+                break;
+            }
         }
-        if filled == 0 {
-            break;
-        }
-        hasher.update(&buf[..filled]);
-        chunk_hashes.push(hash_slice_sha256(&buf[..filled]));
-        total_bytes += filled as u64;
-        if filled < cs {
-            break;
+    }
+    #[cfg(not(unix))]
+    {
+        let mut cloned = file.try_clone()?;
+        cloned.seek(SeekFrom::Start(0))?;
+        loop {
+            let mut filled = 0usize;
+            while filled < cs {
+                let n = cloned.read(&mut buf[filled..])?;
+                if n == 0 {
+                    break;
+                }
+                filled += n;
+            }
+            if filled == 0 {
+                break;
+            }
+            hasher.update(&buf[..filled]);
+            chunk_hashes.push(hash_slice_sha256(&buf[..filled]));
+            total_bytes += filled as u64;
+            if filled < cs {
+                break;
+            }
         }
     }
     Ok((hasher.finalize().into(), total_bytes, chunk_hashes))
+}
+
+/// One read pass computing the full-file SHA-256 plus every `chunk_size`-aligned chunk digest.
+pub fn hash_file_and_chunks_sha256(
+    path: impl AsRef<Path>,
+    chunk_size: u32,
+) -> Result<([u8; 32], u64, Vec<[u8; 32]>)> {
+    let file = File::open(path)?;
+    hash_file_handle_and_chunks_sha256(&file, chunk_size)
 }
 
 /// Computes `ceil(file_size / chunk_size)`, returning at least 1 for a 0-byte file
@@ -185,9 +255,11 @@ impl TransferCheckpoint {
 
     pub fn save_to(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
+            if !parent.exists() {
+                fs::create_dir_all(parent)?;
+            }
         }
-        let json = serde_json::to_string_pretty(self)
+        let json = serde_json::to_vec(self)
             .map_err(|e| BrimdropError::Storage(format!("serialize checkpoint: {e}")))?;
         let tmp = path.with_extension("checkpoint.tmp");
         fs::write(&tmp, json)?;
@@ -332,10 +404,14 @@ fn resolve_non_destructive_dest_path(
 #[derive(Debug, Clone)]
 pub struct FileSender {
     pub path: PathBuf,
+    /// Optional already-open handle (e.g. duplicated Android SAF `ParcelFileDescriptor`) read
+    /// concurrently across stripes via stateless positional `pread` (`FileExt::read_at`) with zero
+    /// `/proc/self/fd` re-opens and zero seek races.
+    pub shared_file: Option<Arc<File>>,
     pub manifest: FileManifest,
     /// Per-chunk SHA-256 digests computed in the same pass as the full-file hash during
     /// `prepare`, so the send path never hashes a chunk a second time. Empty = compute on read.
-    pub chunk_hashes: std::sync::Arc<Vec<[u8; 32]>>,
+    pub chunk_hashes: Arc<Vec<[u8; 32]>>,
 }
 
 impl FileSender {
@@ -364,6 +440,68 @@ impl FileSender {
         display_name: &str,
     ) -> Result<Self> {
         Self::prepare_inner(path.as_ref(), chunk_size, None, None, Some(display_name))
+    }
+
+    /// Prepares a file directly from an already-open `Arc<File>` (e.g. a `dup()`ed Unix FD from
+    /// Android SAF/Photo Picker). Uses `fstat` (`file.metadata()`) and stateless positional `pread`
+    /// (`read_at`) so it never touches `/proc/self/fd`, never hits scoped-storage `EACCES`, and
+    /// supports lock-free concurrent 4-stripe reads.
+    pub fn prepare_from_file(
+        file: Arc<File>,
+        chunk_size: u32,
+        display_name: &str,
+        batch_id: Option<String>,
+        relative_path: Option<String>,
+    ) -> Result<Self> {
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(BrimdropError::Storage(
+                "descriptor is not a seekable regular file".into(),
+            ));
+        }
+        let clamped_chunk = chunk_size.clamp(4096, MAX_CHUNK_SIZE);
+        let (digest, file_size, chunk_hashes) =
+            hash_file_handle_and_chunks_sha256(&file, clamped_chunk)?;
+        let total_chunks = compute_total_chunks(file_size, clamped_chunk);
+        let file_sha256_hex = hex::encode(digest);
+        let file_name = if !display_name.trim().is_empty() {
+            sanitize_file_name(display_name.trim())
+        } else {
+            "file.bin".to_string()
+        };
+        let safe_rel = match relative_path {
+            Some(rel) => Some(sanitize_relative_path(&rel)?.to_string_lossy().replace('\\', "/")),
+            None => None,
+        };
+        let identity_name = safe_rel.as_deref().unwrap_or(&file_name);
+        let transfer_id = derive_transfer_id(
+            &file_sha256_hex,
+            file_size,
+            clamped_chunk,
+            identity_name,
+            batch_id.as_deref(),
+        );
+        let manifest = FileManifest {
+            transfer_id,
+            batch_id,
+            file_name,
+            relative_path: safe_rel,
+            file_size,
+            chunk_size: clamped_chunk,
+            total_chunks,
+            file_sha256_hex,
+        };
+        let chunk_hashes = if chunk_hashes.len() == total_chunks as usize {
+            chunk_hashes
+        } else {
+            Vec::new()
+        };
+        Ok(Self {
+            path: PathBuf::new(),
+            shared_file: Some(file),
+            manifest,
+            chunk_hashes: Arc::new(chunk_hashes),
+        })
     }
 
     fn prepare_inner(
@@ -416,13 +554,24 @@ impl FileSender {
         };
         Ok(Self {
             path,
+            shared_file: None,
             manifest,
-            chunk_hashes: std::sync::Arc::new(chunk_hashes),
+            chunk_hashes: Arc::new(chunk_hashes),
         })
     }
 
-    /// Reads and hashes a specific chunk from an already-open file handle (avoids per-chunk `open()` syscalls).
-    pub fn read_chunk_from(&self, file: &mut File, chunk_index: u32) -> Result<ChunkFrame> {
+    /// Returns a shared read handle for concurrent positional `pread` across stripes.
+    pub fn open_shared_file(&self) -> Result<Arc<File>> {
+        if let Some(ref f) = self.shared_file {
+            return Ok(Arc::clone(f));
+        }
+        Ok(Arc::new(File::open(&self.path)?))
+    }
+
+    /// Stateless positional chunk read using Unix `pread` (`FileExt::read_at`) — zero seek
+    /// syscalls and zero shared-offset races across concurrent stripe workers.
+    #[cfg(unix)]
+    pub fn read_chunk_at(&self, file: &File, chunk_index: u32) -> Result<ChunkFrame> {
         if chunk_index >= self.manifest.total_chunks {
             return Err(BrimdropError::InvalidChunkIndex {
                 chunk_index,
@@ -433,9 +582,8 @@ impl FileSender {
         let remaining = self.manifest.file_size.saturating_sub(offset);
         let len = remaining.min(self.manifest.chunk_size as u64) as usize;
 
-        file.seek(SeekFrom::Start(offset))?;
         let mut data = vec![0u8; len];
-        file.read_exact(&mut data)?;
+        read_exact_at(file, &mut data, offset)?;
         let sha256 = match self.chunk_hashes.get(chunk_index as usize) {
             Some(cached) => *cached,
             None => hash_slice_sha256(&data),
@@ -450,10 +598,55 @@ impl FileSender {
         })
     }
 
-    /// Reads and hashes a specific chunk from disk.
+    /// Reads and hashes a specific chunk from an already-open file handle.
+    /// On Unix, delegates to stateless positional `pread` (`read_at`) with zero seek syscalls.
+    pub fn read_chunk_from(&self, file: &mut File, chunk_index: u32) -> Result<ChunkFrame> {
+        #[cfg(unix)]
+        {
+            self.read_chunk_at(file, chunk_index)
+        }
+        #[cfg(not(unix))]
+        {
+            if chunk_index >= self.manifest.total_chunks {
+                return Err(BrimdropError::InvalidChunkIndex {
+                    chunk_index,
+                    total_chunks: self.manifest.total_chunks,
+                });
+            }
+            let offset = (chunk_index as u64) * (self.manifest.chunk_size as u64);
+            let remaining = self.manifest.file_size.saturating_sub(offset);
+            let len = remaining.min(self.manifest.chunk_size as u64) as usize;
+
+            file.seek(SeekFrom::Start(offset))?;
+            let mut data = vec![0u8; len];
+            file.read_exact(&mut data)?;
+            let sha256 = match self.chunk_hashes.get(chunk_index as usize) {
+                Some(cached) => *cached,
+                None => hash_slice_sha256(&data),
+            };
+
+            Ok(ChunkFrame {
+                transfer_id: self.manifest.transfer_id.clone(),
+                chunk_index,
+                offset,
+                sha256,
+                data,
+            })
+        }
+    }
+
+    /// Reads and hashes a specific chunk from disk (or from the attached shared FD).
     pub fn read_chunk(&self, chunk_index: u32) -> Result<ChunkFrame> {
-        let mut file = File::open(&self.path)?;
-        self.read_chunk_from(&mut file, chunk_index)
+        #[cfg(unix)]
+        {
+            let file = self.open_shared_file()?;
+            self.read_chunk_at(&file, chunk_index)
+        }
+        #[cfg(not(unix))]
+        {
+            let mut file = File::open(&self.path)?;
+            self.read_chunk_from(&mut file, chunk_index)
+        }
     }
 }
 
@@ -480,7 +673,7 @@ pub fn prepare_batch(paths: &[PathBuf], chunk_size: u32) -> Result<(BatchManifes
     Ok((batch, senders))
 }
 
-const MAX_FOLDER_FILES: usize = 2000;
+pub const MAX_FOLDER_FILES: usize = 2000;
 
 /// Recursively prepares a structure-preserving folder drop batch (skipping symlinks & `.DS_Store`).
 /// Every file's manifest carries a sanitized `relative_path` rooted at the dropped folder name.
@@ -580,6 +773,7 @@ pub struct FileReceiver {
     checkpoint: TransferCheckpoint,
     part_file: Option<File>,
     chunks_since_checkpoint_flush: u32,
+    last_checkpoint_flush: Instant,
     already_verified_on_disk: bool,
 }
 
@@ -638,6 +832,7 @@ impl FileReceiver {
                                 checkpoint: ckpt,
                                 part_file: None,
                                 chunks_since_checkpoint_flush: 0,
+                                last_checkpoint_flush: Instant::now(),
                                 already_verified_on_disk: true,
                             });
                         }
@@ -678,6 +873,7 @@ impl FileReceiver {
             checkpoint,
             part_file: Some(part_file),
             chunks_since_checkpoint_flush: 0,
+            last_checkpoint_flush: Instant::now(),
             already_verified_on_disk: false,
         })
     }
@@ -743,14 +939,23 @@ impl FileReceiver {
         let part_file = self.part_file.as_mut().ok_or_else(|| {
             BrimdropError::Storage("receiver part file handle missing".into())
         })?;
-        part_file.seek(SeekFrom::Start(expected_offset))?;
-        part_file.write_all(&chunk.data)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileExt;
+            part_file.write_all_at(&chunk.data, expected_offset)?;
+        }
+        #[cfg(not(unix))]
+        {
+            part_file.seek(SeekFrom::Start(expected_offset))?;
+            part_file.write_all(&chunk.data)?;
+        }
         self.checkpoint
             .mark_chunk_received(chunk.chunk_index, chunk.data.len() as u64);
 
         self.chunks_since_checkpoint_flush += 1;
         if self.chunks_since_checkpoint_flush >= 64
-            || self.checkpoint.received_chunks == self.checkpoint.manifest.total_chunks
+            && self.last_checkpoint_flush.elapsed() >= Duration::from_secs(2)
+            && self.checkpoint.received_chunks < self.checkpoint.manifest.total_chunks
         {
             self.flush_checkpoint()?;
         }
@@ -814,6 +1019,7 @@ impl FileReceiver {
         }
         self.checkpoint.save_to(&self.checkpoint_path)?;
         self.chunks_since_checkpoint_flush = 0;
+        self.last_checkpoint_flush = Instant::now();
         Ok(())
     }
 
@@ -1091,5 +1297,61 @@ mod tests {
             b"jpeg-bytes-12345"
         );
         assert!(!dst_dir.path().join("KyotoTrip/.DS_Store").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prepare_from_file_and_concurrent_pread_four_stripes_zero_corruption() {
+        let src_dir = tempdir().unwrap();
+        let src_path = src_dir.path().join("striped_5m.bin");
+        let payload_len = 5 * 1024 * 1024 + 1337usize;
+        let payload: Vec<u8> = (0..payload_len)
+            .map(|i| ((i.wrapping_mul(131) ^ (i >> 7) ^ 0x5A) & 0xff) as u8)
+            .collect();
+        fs::write(&src_path, &payload).unwrap();
+
+        let mut raw_file = File::open(&src_path).unwrap();
+        // Move the shared open-file-description offset far from 0 to prove stateless `pread`
+        // ignores and never races on the kernel seek cursor.
+        raw_file.seek(SeekFrom::Start(123_456)).unwrap();
+        let shared = Arc::new(raw_file);
+
+        let sender = FileSender::prepare_from_file(
+            Arc::clone(&shared),
+            LARGE_CHUNK_SIZE,
+            "striped_5m.bin",
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(sender.manifest.file_size, payload_len as u64);
+        assert_eq!(sender.manifest.total_chunks, 6);
+
+        let expected_sha = hex::encode(hash_slice_sha256(&payload));
+        assert_eq!(sender.manifest.file_sha256_hex, expected_sha);
+
+        // Read all 6 chunks concurrently across 4 OS threads sharing the exact same Arc<File>.
+        let sender_arc = Arc::new(sender);
+        let payload_arc = Arc::new(payload);
+        let mut handles = Vec::new();
+        for stripe in 0..4u32 {
+            let s = Arc::clone(&sender_arc);
+            let f = Arc::clone(&shared);
+            let p = Arc::clone(&payload_arc);
+            handles.push(std::thread::spawn(move || {
+                let mut idx = stripe;
+                while idx < s.manifest.total_chunks {
+                    let frame = s.read_chunk_at(&f, idx).unwrap();
+                    let start = frame.offset as usize;
+                    let end = start + frame.data.len();
+                    assert_eq!(frame.data, &p[start..end], "chunk {idx} bytes corrupted");
+                    assert_eq!(hash_slice_sha256(&frame.data), frame.sha256);
+                    idx += 4;
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
     }
 }

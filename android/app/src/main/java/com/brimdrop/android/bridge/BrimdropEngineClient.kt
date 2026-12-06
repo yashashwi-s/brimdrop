@@ -18,6 +18,7 @@ import uniffi.brimdrop_ffi.FfiConnectionState
 import uniffi.brimdrop_ffi.FfiDeviceRole
 import uniffi.brimdrop_ffi.FfiEventKind
 import uniffi.brimdrop_ffi.FfiException
+import uniffi.brimdrop_ffi.FfiFolderFileEntry
 import uniffi.brimdrop_ffi.FfiRouteKind
 import uniffi.brimdrop_ffi.FfiRoutePermissions
 import uniffi.brimdrop_ffi.FfiRouteStatus
@@ -94,6 +95,11 @@ interface BrimdropEngineClient {
     fun sendFile(deviceId: String, filePath: String): TransferReceipt
     fun sendFileFd(deviceId: String, fd: Int, displayName: String): TransferReceipt
     fun sendFolder(deviceId: String, folderPath: String): BatchTransferReceipt
+    fun sendFolderEntries(
+        deviceId: String,
+        folderName: String,
+        entries: List<FfiFolderFileEntry>,
+    ): BatchTransferReceipt
     fun sendPhotoBatch(deviceId: String, filePaths: List<String>): BatchTransferReceipt
     fun cancelTransfer(transferId: String): Boolean
     fun activeTransfers(): List<TransferProgressRecord>
@@ -266,6 +272,12 @@ class NativeBrimdropEngineClient(
 
     override fun sendFolder(deviceId: String, folderPath: String): BatchTransferReceipt =
         requireEngine().sendFolder(deviceId, folderPath)
+
+    override fun sendFolderEntries(
+        deviceId: String,
+        folderName: String,
+        entries: List<FfiFolderFileEntry>,
+    ): BatchTransferReceipt = requireEngine().sendFolderEntries(deviceId, folderName, entries)
 
     override fun sendPhotoBatch(deviceId: String, filePaths: List<String>): BatchTransferReceipt =
         requireEngine().sendPhotoBatch(deviceId, filePaths)
@@ -1058,8 +1070,83 @@ class DemoBrimdropEngineClient(
                 route.routeId,
                 "Folder ${receipt.batchId}",
                 "${files.size} files verified (tree preserved)",
+                payloadJson = """{"transfer_id":"${receipt.batchId}","batch_id":"${receipt.batchId}","file_name":"${root.name.ifBlank { "Folder" }}","total_files":${files.size},"delivered_files":${files.size},"corrupt_files":0,"total_bytes":$totalBytes,"direction":"outbound"}""",
             )
             return receipt
+        }
+    }
+
+    override fun sendFolderEntries(
+        deviceId: String,
+        folderName: String,
+        entries: List<FfiFolderFileEntry>,
+    ): BatchTransferReceipt {
+        if (entries.isEmpty()) {
+            throw FfiException.InvalidInput("Folder contains no transferable files.")
+        }
+        synchronized(lock) {
+            val route = requireActiveRouteForScopeLocked(deviceId) { it.files }
+            var totalBytes = 0L
+            for (entry in entries) {
+                val rel = entry.relativePath.trim()
+                if (rel.isEmpty() ||
+                    rel.startsWith("/") ||
+                    rel.contains("\\") ||
+                    rel.contains('\u0000') ||
+                    rel.contains(':') ||
+                    rel.split('/').any { seg -> seg.isEmpty() || seg == "." || seg == ".." }
+                ) {
+                    throw FfiException.InvalidInput("Invalid relative path '${entry.relativePath}'.")
+                }
+                if (entry.fd == null && entry.filePath.isNullOrBlank()) {
+                    throw FfiException.InvalidInput("Folder entry '${entry.relativePath}' has neither fd nor filePath.")
+                }
+                val diskFile = entry.filePath?.let { File(it) }
+                totalBytes += if (diskFile != null && diskFile.exists() && diskFile.isFile) {
+                    diskFile.length()
+                } else {
+                    1_048_576L
+                }
+            }
+            val batchId = "folder-${UUID.randomUUID().toString().take(8)}"
+            val label = folderName.trim().ifBlank { "${entries.size} files" }
+            val receipt = BatchTransferReceipt(
+                batchId = batchId,
+                totalFiles = entries.size.toUInt(),
+                totalBytes = totalBytes.toULong(),
+                deliveredFiles = entries.size.toUInt(),
+                corruptFiles = 0u,
+                routeId = route.routeId,
+            )
+            pushEvent(
+                FfiEventKind.BATCH_COMPLETED,
+                deviceId,
+                route.routeId,
+                label,
+                "${entries.size}/${entries.size} files, $totalBytes bytes",
+                payloadJson = """{"transfer_id":"$batchId","batch_id":"$batchId","file_name":"$label","total_files":${entries.size},"delivered_files":${entries.size},"corrupt_files":0,"total_bytes":$totalBytes,"direction":"outbound"}""",
+            )
+            return receipt
+        }
+    }
+
+    internal fun enqueueTestEvent(
+        kind: FfiEventKind,
+        deviceId: String? = DEMO_MAC_DEVICE_ID,
+        routeId: String? = "lan-direct-1",
+        title: String? = null,
+        body: String? = null,
+        payloadJson: String? = null,
+    ) {
+        synchronized(lock) {
+            pushEvent(
+                kind = kind,
+                deviceId = deviceId,
+                routeId = routeId,
+                title = title,
+                body = body,
+                payloadJson = payloadJson,
+            )
         }
     }
 

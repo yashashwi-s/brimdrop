@@ -9,8 +9,13 @@ struct RecentPhotosStrip: View {
     @State private var downloadingIds: Set<String> = []
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Brim.sp8) {
-            BrimSectionLabel(title: "Recent Photos")
+        VStack(alignment: .leading, spacing: 8) {
+            BrimSectionHeader("Recent Photos") {
+                Text("\(media.count) from phone")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 14)
 
             HStack(spacing: 6) {
                 ForEach(Array(media.prefix(5)), id: \.mediaId) { item in
@@ -26,11 +31,10 @@ struct RecentPhotosStrip: View {
                     Spacer(minLength: 0)
                 }
             }
+            .padding(.horizontal, 12)
         }
-        .padding(.horizontal, Brim.sp16)
-        .padding(.vertical, Brim.sp12)
+        .padding(.vertical, 10)
         .onChange(of: bridge.displayedTransfers.count) { _, _ in
-            // Clear spinner once a matching inbound transfer arrives.
             for item in media where downloadedPath(for: item) != nil {
                 downloadingIds.remove(item.mediaId)
             }
@@ -64,6 +68,7 @@ private struct PhotoThumbTile: View {
     let isDownloading: Bool
     let onTap: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     private var isVideo: Bool {
@@ -77,23 +82,25 @@ private struct PhotoThumbTile: View {
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFill()
+                        .scaleEffect(isHovered && !reduceMotion ? 1.06 : 1.0)
+                        .animation(Brim.fade(reduceMotion: reduceMotion), value: isHovered)
                 } else {
                     Rectangle()
-                        .fill(Brim.fillQuiet)
+                        .fill(Brim.surfaceWell)
                     Image(systemName: isVideo ? "video" : "photo")
                         .font(.system(size: 16))
                         .foregroundStyle(.secondary)
                 }
 
                 if isHovered && !isDownloading {
-                    Color.black.opacity(0.28)
-                    Image(systemName: downloadedPath != nil ? "magnifyingglass" : "arrow.down")
-                        .font(.system(size: 15, weight: .semibold))
+                    Color.black.opacity(0.32)
+                    Image(systemName: downloadedPath != nil ? "folder" : "arrow.down")
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white)
                 }
 
                 if isDownloading {
-                    Color.black.opacity(0.35)
+                    Color.black.opacity(0.38)
                     ProgressView()
                         .controlSize(.small)
                         .colorScheme(.dark)
@@ -119,24 +126,24 @@ private struct PhotoThumbTile: View {
                             Spacer()
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 13))
-                                .foregroundStyle(.white, Brim.accent)
+                                .foregroundStyle(.white, Brim.emerald)
                                 .padding(4)
                         }
                         Spacer()
                     }
                 }
             }
-            .frame(width: 60, height: 60)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .frame(width: 65, height: 65)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Brim.hairline, lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(isHovered ? Brim.accent.opacity(0.6) : Brim.borderSubtle, lineWidth: isHovered ? 1.0 : 0.6)
             }
         }
         .buttonStyle(.plain)
         .onHover { hovering in
             isHovered = hovering
         }
-        .help(downloadedPath != nil ? "Show in Finder" : "Download to Mac")
+        .help(downloadedPath != nil ? "Reveal in Finder" : "Download \(item.fileName)")
     }
 }

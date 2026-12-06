@@ -40,6 +40,7 @@ import uniffi.brimdrop_ffi.FfiClipboardSyncOutcome
 import uniffi.brimdrop_ffi.FfiConnectionState
 import uniffi.brimdrop_ffi.FfiEventKind
 import uniffi.brimdrop_ffi.FfiException
+import uniffi.brimdrop_ffi.FfiFolderFileEntry
 import uniffi.brimdrop_ffi.FfiRoutePermissions
 import uniffi.brimdrop_ffi.LoopbackSelftestReport
 import uniffi.brimdrop_ffi.PairedDeviceRecord
@@ -63,6 +64,7 @@ data class TransferHistoryItem(
     val deduplicated: Boolean = false,
     val exportedUri: String? = null,
     val savedPath: String? = null,
+    val relativePath: String? = null,
 )
 
 data class IncomingFileOfferItem(
@@ -71,18 +73,38 @@ data class IncomingFileOfferItem(
     val fileName: String,
     val fileSize: Long,
     val expiresAtMs: Long,
+    val senderName: String = "Your Mac",
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val relativePath: String? = null,
 )
+
+enum class TransferPhase {
+    PREPARING,
+    WAITING_FOR_ACCEPT,
+    TRANSFERRING,
+    VERIFYING,
+}
 
 data class ActiveTransferProgress(
     val id: String,
     val fileName: String,
     val isInbound: Boolean,
-    val isPreparing: Boolean = false,
+    val phase: TransferPhase = TransferPhase.TRANSFERRING,
     val bytesTransferred: Long = 0L,
     val totalBytes: Long = 0L,
     val throughputMbps: Double = 0.0,
     val prepId: String? = null,
+    val statusBody: String? = null,
 ) {
+    val isPreparing: Boolean
+        get() = phase == TransferPhase.PREPARING
+
+    val isWaitingForAccept: Boolean
+        get() = phase == TransferPhase.WAITING_FOR_ACCEPT
+
+    val isVerifying: Boolean
+        get() = phase == TransferPhase.VERIFYING
+
     val progress: Float
         get() = if (totalBytes > 0L) {
             (bytesTransferred.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f)
@@ -775,7 +797,7 @@ class CoreRepository(
             id = id,
             fileName = fileName,
             isInbound = false,
-            isPreparing = true,
+            phase = TransferPhase.PREPARING,
             bytesTransferred = bytesCopied,
             totalBytes = totalBytes,
             throughputMbps = 0.0,
@@ -889,6 +911,7 @@ class CoreRepository(
 
             runCatching {
                 val receipt = client.sendPhotoBatch(deviceId, filePaths)
+                recordTerminalId(receipt.batchId)
                 val historyEntry = TransferHistoryItem(
                     id = receipt.batchId.ifBlank { UUID.randomUUID().toString() },
                     label = "Photo Batch (${receipt.totalFiles} items)",
@@ -905,16 +928,88 @@ class CoreRepository(
                 )
                 _uiState.update {
                     it.copy(
-                        transferHistory = listOf(historyEntry) + it.transferHistory.take(49),
+                        activeTransfers = it.activeTransfers.filterNot { active ->
+                            active.id == receipt.batchId || active.isPreparing
+                        },
+                        transferHistory = listOf(historyEntry) + it.transferHistory.filterNot { h -> h.id == historyEntry.id }.take(49),
                         lastError = null,
                     )
                 }
                 engineMutex.withLock { runCatching { refreshLocked(client) } }
                 receipt
             }.onFailure { err ->
-                _uiState.update { it.copy(lastError = userFriendlyError(err, deviceId)) }
+                _uiState.update {
+                    it.copy(
+                        activeTransfers = it.activeTransfers.filterNot { active -> !active.isInbound },
+                        lastError = userFriendlyError(err, deviceId),
+                    )
+                }
             }
         }
+
+    suspend fun sendFolderEntries(
+        deviceId: String,
+        folderName: String,
+        entries: List<FfiFolderFileEntry>,
+        displayLabel: String? = null,
+    ): Result<BatchTransferReceipt> = withContext(ioDispatcher) {
+        val client = engineMutex.withLock {
+            runCatching {
+                val c = activeClientLocked()
+                ensureStartedLocked(c)
+                c
+            }
+        }.getOrElse { err ->
+            val msg = userFriendlyError(err, deviceId)
+            _uiState.update { it.copy(lastError = msg) }
+            return@withContext Result.failure(err)
+        }
+
+        // Stream outside engineMutex so waitForEvents() and cancelTransfer() stay instant.
+        runCatching {
+            val receipt = client.sendFolderEntries(deviceId, folderName, entries)
+            recordTerminalId(receipt.batchId)
+            val cleanFolder = folderName.trim()
+            val resolvedLabel = displayLabel ?: when {
+                cleanFolder.isNotEmpty() -> "$cleanFolder/ (${receipt.deliveredFiles} files)"
+                receipt.deliveredFiles == 1u -> entries.firstOrNull()?.relativePath ?: "1 file"
+                else -> "${receipt.deliveredFiles} files"
+            }
+            val historyEntry = TransferHistoryItem(
+                id = receipt.batchId.ifBlank { UUID.randomUUID().toString() },
+                label = resolvedLabel,
+                isBatch = true,
+                totalFiles = receipt.totalFiles.toInt(),
+                deliveredFiles = receipt.deliveredFiles.toInt(),
+                corruptFiles = receipt.corruptFiles.toInt(),
+                totalBytes = receipt.totalBytes.toLong(),
+                sha256Preview = "Per-file SHA-256 verified (${receipt.corruptFiles} corrupt)",
+                routeId = receipt.routeId,
+                verified = receipt.corruptFiles == 0u,
+                timestampUnix = System.currentTimeMillis() / 1000L,
+                isInbound = false,
+            )
+            _uiState.update {
+                it.copy(
+                    activeTransfers = it.activeTransfers.filterNot { active ->
+                        active.id == receipt.batchId ||
+                            (active.isPreparing && (active.fileName == cleanFolder || active.fileName == "Folder"))
+                    },
+                    transferHistory = listOf(historyEntry) + it.transferHistory.filterNot { h -> h.id == historyEntry.id }.take(49),
+                    lastError = null,
+                )
+            }
+            engineMutex.withLock { runCatching { refreshLocked(client) } }
+            receipt
+        }.onFailure { err ->
+            _uiState.update {
+                it.copy(
+                    activeTransfers = it.activeTransfers.filterNot { active -> !active.isInbound },
+                    lastError = userFriendlyError(err, deviceId),
+                )
+            }
+        }
+    }
 
     suspend fun runLocalLoopbackSelftest(): Result<LoopbackSelftestReport> =
         withContext(ioDispatcher) {
@@ -1064,13 +1159,22 @@ class CoreRepository(
                     }
                 }
                 FfiEventKind.CLIPBOARD_RECEIVED -> {
-                    val json = event.payloadJson?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
-                    val sha = json?.optString("sha256_hex")?.takeIf { it.isNotBlank() }
-                    ClipboardSyncHelper.applyRemoteClipboard(
-                        context = context,
-                        text = event.body,
-                        sha256Hex = sha,
-                    )
+                    val json = PayloadJson.parse(event.payloadJson)
+                    val sha = json?.string("sha256_hex")
+                    val hasBinary = json?.boolean("has_binary", false) == true
+                    val textBody = event.body
+                    if (!hasBinary && !textBody.isNullOrEmpty()) {
+                        ClipboardSyncHelper.applyRemoteClipboard(
+                            context = context,
+                            text = textBody,
+                            sha256Hex = sha,
+                        )
+                    } else if (hasBinary) {
+                        // Binary-only clip (e.g. screenshot): state already refreshed via CLIPBOARD_REFRESH_KINDS.
+                        _uiState.update { current ->
+                            current.copy(lastClipboardText = current.clipboardState?.preview ?: current.lastClipboardText)
+                        }
+                    }
                 }
                 FfiEventKind.INCOMING_FILE_OFFER -> {
                     handleIncomingFileOfferEvent(context, event)
@@ -1084,20 +1188,24 @@ class CoreRepository(
     }
 
     private fun handleIncomingFileOfferEvent(context: Context, event: CoreEvent) {
-        val json = event.payloadJson?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
-            ?: return
-        val transferId = json.optString("transfer_id").takeIf { it.isNotBlank() } ?: return
-        val fileName = json.optString("file_name").takeIf { it.isNotBlank() }
+        val json = PayloadJson.parse(event.payloadJson) ?: return
+        val transferId = json.string("transfer_id") ?: return
+        val fileName = json.string("file_name")
             ?: event.title
             ?: "Incoming file"
-        val fileSize = json.optLong("file_size", 0L).coerceAtLeast(0L)
-        val expiresSecs = json.optLong("expires_in_secs", 60L).coerceIn(5L, 300L)
+        val fileSize = json.long("file_size", 0L).coerceAtLeast(0L)
+        val expiresSecs = json.long("expires_in_secs", 60L).coerceIn(5L, 300L)
+        val relativePath = json.string("relative_path")
+        val nowMs = System.currentTimeMillis()
         val offer = IncomingFileOfferItem(
             transferId = transferId,
             deviceId = event.deviceId ?: _uiState.value.selectedDeviceId,
             fileName = fileName,
             fileSize = fileSize,
-            expiresAtMs = System.currentTimeMillis() + expiresSecs * 1000L,
+            expiresAtMs = nowMs + expiresSecs * 1000L,
+            senderName = pairedMacDisplayName(event.deviceId),
+            createdAtMs = nowMs,
+            relativePath = relativePath,
         )
         _uiState.update { current ->
             val filtered = current.pendingFileOffers.filterNot { it.transferId == transferId }
@@ -1118,17 +1226,18 @@ class CoreRepository(
 
     private suspend fun handleFileReceivedExport(context: Context, event: CoreEvent) {
         val fileName = event.title?.takeIf { it.isNotBlank() } ?: return
-        val json = event.payloadJson?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
-        val transferId = json?.optString("transfer_id")?.takeIf { it.isNotBlank() }
-            ?: "rx-${event.eventId}"
-        val savedPath = json?.optString("saved_path")?.takeIf { it.isNotBlank() }
+        val json = PayloadJson.parse(event.payloadJson)
+        val transferId = json?.string("transfer_id") ?: "rx-${event.eventId}"
+        val savedPath = json?.string("saved_path")
             ?: event.body?.takeIf { it.isNotBlank() }
+        val relativePath = json?.string("relative_path")
 
         val exported = withContext(ioDispatcher) {
             ReceivedFileExporter.exportToDownloads(
                 context = context,
                 sourcePath = savedPath,
                 displayName = fileName,
+                relativePath = relativePath,
             )
         }
         val uriString = exported?.uriString
@@ -1137,7 +1246,11 @@ class CoreRepository(
         _uiState.update { current ->
             val updatedHistory = current.transferHistory.map { item ->
                 if (item.id == transferId) {
-                    item.copy(exportedUri = uriString, savedPath = fallbackPath)
+                    item.copy(
+                        exportedUri = uriString,
+                        savedPath = fallbackPath,
+                        relativePath = relativePath ?: item.relativePath,
+                    )
                 } else {
                     item
                 }
@@ -1151,6 +1264,7 @@ class CoreRepository(
             fileName = fileName,
             uriString = uriString,
             fallbackPath = fallbackPath,
+            relativePath = relativePath,
         )
     }
 
@@ -1281,6 +1395,10 @@ class CoreRepository(
             .filter { it.kind == FfiEventKind.TRANSFER_PROGRESS }
             .mapNotNull { parseTransferProgressEvent(it) }
 
+        val batchCompletedHistory = drained
+            .filter { it.kind == FfiEventKind.BATCH_COMPLETED }
+            .mapNotNull { parseBatchCompletedHistory(it) }
+
         var failedError: String? = null
         val deduplicatedIds = mutableSetOf<String>()
         val completedIds = buildSet {
@@ -1290,28 +1408,38 @@ class CoreRepository(
             }
             drained.filter {
                 it.kind == FfiEventKind.FILE_SENT ||
+                    it.kind == FfiEventKind.BATCH_COMPLETED ||
                     it.kind == FfiEventKind.TRANSFER_CANCELLED ||
                     it.kind == FfiEventKind.TRANSFER_FAILED
             }.forEach { ev ->
-                val json = ev.payloadJson?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
-                val tid = json?.optString("transfer_id")?.takeIf { it.isNotBlank() }
+                val json = PayloadJson.parse(ev.payloadJson)
+                val tid = json?.string("transfer_id")
                 tid?.let {
                     add(it)
                     recordTerminalId(it)
                 }
-                if (ev.kind == FfiEventKind.FILE_SENT && json?.optBoolean("deduplicated", false) == true && tid != null) {
+                val bid = json?.string("batch_id")
+                bid?.let {
+                    add(it)
+                    recordTerminalId(it)
+                }
+                if (ev.kind == FfiEventKind.FILE_SENT && json?.boolean("deduplicated", false) == true && tid != null) {
                     deduplicatedIds.add(tid)
                     recordDeduplicatedId(tid)
                 }
-                json?.optString("prep_id")?.takeIf { it.isNotBlank() }?.let {
+                json?.string("prep_id")?.let {
                     add(it)
                     recordTerminalId(it)
                 }
                 if (ev.kind == FfiEventKind.TRANSFER_FAILED) {
-                    val reason = json?.optString("reason")?.takeIf { it.isNotBlank() }
+                    val reason = json?.string("reason")
                         ?: ev.body?.takeIf { it.isNotBlank() }
                     if (reason != null) {
-                        failedError = if (reason.contains("declined", ignoreCase = true)) {
+                        failedError = if (
+                            reason.contains("declined", ignoreCase = true) ||
+                            reason.contains("no response", ignoreCase = true) ||
+                            reason.contains("timed out", ignoreCase = true)
+                        ) {
                             reason
                         } else {
                             "Transfer failed: $reason"
@@ -1332,11 +1460,12 @@ class CoreRepository(
         } else {
             (drained.reversed() + current.recentEvents).take(40)
         }
-        val baseTransfers = if (inboundTransfers.isEmpty()) {
+        val freshHistory = inboundTransfers + batchCompletedHistory
+        val baseTransfers = if (freshHistory.isEmpty()) {
             current.transferHistory
         } else {
             val existingIds = current.transferHistory.map { it.id }.toSet()
-            val fresh = inboundTransfers.filter { it.id !in existingIds }
+            val fresh = freshHistory.filter { it.id !in existingIds }
             if (fresh.isEmpty()) current.transferHistory else (fresh + current.transferHistory).take(50)
         }
         val mergedTransfers = if (deduplicatedIds.isEmpty()) {
@@ -1395,40 +1524,76 @@ class CoreRepository(
     }
 
     private fun parseTransferProgressEvent(event: CoreEvent): ActiveTransferProgress? {
-        val json = event.payloadJson?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
-            ?: return null
-        val id = json.optString("transfer_id").takeIf { it.isNotBlank() } ?: return null
-        val prepId = json.optString("prep_id").takeIf { it.isNotBlank() }
-        val fileName = json.optString("file_name").takeIf { it.isNotBlank() }
+        val json = PayloadJson.parse(event.payloadJson) ?: return null
+        val id = json.string("transfer_id") ?: json.string("batch_id") ?: return null
+        val prepId = json.string("prep_id")
+        val fileName = json.string("file_name")
             ?: event.title
             ?: "Transfer"
-        val isInbound = json.optString("direction").equals("inbound", ignoreCase = true)
-        val isPreparing = json.optString("phase").equals("preparing", ignoreCase = true)
-        val done = json.optLong("bytes_transferred", 0L).coerceAtLeast(0L)
-        val total = json.optLong("total_bytes", 0L).coerceAtLeast(0L)
-        val mbps = json.optDouble("throughput_mbps", 0.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0
+        val isInbound = json.string("direction").equals("inbound", ignoreCase = true)
+        val phase = when (json.string("phase")?.lowercase()) {
+            "preparing" -> TransferPhase.PREPARING
+            "waiting_for_accept" -> TransferPhase.WAITING_FOR_ACCEPT
+            "verifying" -> TransferPhase.VERIFYING
+            else -> TransferPhase.TRANSFERRING
+        }
+        val done = json.long("bytes_transferred", 0L).coerceAtLeast(0L)
+        val total = json.long("total_bytes", 0L).coerceAtLeast(0L)
+        val mbps = json.double("throughput_mbps", 0.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0
         return ActiveTransferProgress(
             id = id,
             fileName = fileName,
             isInbound = isInbound,
-            isPreparing = isPreparing,
+            phase = phase,
             bytesTransferred = done,
             totalBytes = total,
             throughputMbps = mbps,
             prepId = prepId,
+            statusBody = event.body?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    private fun parseBatchCompletedHistory(event: CoreEvent): TransferHistoryItem? {
+        val json = PayloadJson.parse(event.payloadJson) ?: return null
+        val batchId = json.string("batch_id") ?: json.string("transfer_id") ?: return null
+        val labelRaw = json.string("file_name") ?: event.title?.takeIf { it.isNotBlank() } ?: "Batch transfer"
+        val totalFiles = json.long("total_files", 0L).toInt().coerceAtLeast(0)
+        val deliveredFiles = json.long("delivered_files", totalFiles.toLong()).toInt().coerceAtLeast(0)
+        val corruptFiles = json.long("corrupt_files", 0L).toInt().coerceAtLeast(0)
+        val totalBytes = json.long("total_bytes", 0L).coerceAtLeast(0L)
+        val isInbound = json.string("direction").equals("inbound", ignoreCase = true)
+        val displayLabel = if (deliveredFiles > 1 && !labelRaw.contains("(")) {
+            "$labelRaw ($deliveredFiles items)"
+        } else {
+            labelRaw
+        }
+        return TransferHistoryItem(
+            id = batchId,
+            label = displayLabel,
+            isBatch = true,
+            totalFiles = totalFiles.coerceAtLeast(1),
+            deliveredFiles = deliveredFiles,
+            corruptFiles = corruptFiles,
+            totalBytes = totalBytes,
+            sha256Preview = "Per-file SHA-256 verified ($corruptFiles corrupt)",
+            routeId = event.routeId ?: "iroh-quic",
+            verified = corruptFiles == 0,
+            timestampUnix = event.timestampUnix.toLong(),
+            isInbound = isInbound,
         )
     }
 
     private fun parseInboundTransferHistory(event: CoreEvent): TransferHistoryItem? {
         val fileName = event.title?.takeIf { it.isNotBlank() } ?: return null
-        val json = event.payloadJson?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
-        val transferId = json?.optString("transfer_id")?.takeIf { it.isNotBlank() }
-            ?: "rx-${event.eventId}"
-        val fileSize = json?.optLong("file_size", 0L) ?: 0L
-        val sha = json?.optString("sha256_hex")?.takeIf { it.isNotBlank() }
-        val verified = json?.optBoolean("verified", true) ?: true
-        val savedPath = json?.optString("saved_path")?.takeIf { it.isNotBlank() }
+        val json = PayloadJson.parse(event.payloadJson)
+        val transferId = json?.string("transfer_id") ?: "rx-${event.eventId}"
+        val fileSize = json?.long("file_size", 0L) ?: 0L
+        val sha = json?.string("sha256_hex")
+        val verified = json?.boolean("verified", true) ?: true
+        val deduplicated = json?.boolean("deduplicated", false) ?: false
+        val savedPath = json?.string("saved_path")
             ?: event.body?.takeIf { it.isNotBlank() }
+        val relativePath = json?.string("relative_path")
         return TransferHistoryItem(
             id = transferId,
             label = fileName,
@@ -1442,7 +1607,149 @@ class CoreRepository(
             verified = verified,
             timestampUnix = event.timestampUnix.toLong(),
             isInbound = true,
+            deduplicated = deduplicated,
             savedPath = savedPath,
+            relativePath = relativePath,
         )
+    }
+}
+
+/**
+ * Lightweight flat JSON reader backed by Android's [JSONObject] on device, with a zero-dependency
+ * pure-Kotlin parser fallback when running under JVM unit tests where `android.jar` stubs
+ * `org.json.JSONObject` with default return values.
+ */
+internal class PayloadJson private constructor(
+    private val jsonObject: JSONObject?,
+    private val fallbackMap: Map<String, String>?,
+) {
+    fun string(key: String): String? {
+        if (jsonObject != null) {
+            if (!jsonObject.has(key) || jsonObject.isNull(key)) return null
+            return jsonObject.optString(key).takeIf { it.isNotBlank() }
+        }
+        return fallbackMap?.get(key)?.takeIf { it.isNotBlank() }
+    }
+
+    fun long(key: String, default: Long = 0L): Long {
+        if (jsonObject != null) {
+            return if (jsonObject.has(key) && !jsonObject.isNull(key)) jsonObject.optLong(key, default) else default
+        }
+        return fallbackMap?.get(key)?.toLongOrNull() ?: default
+    }
+
+    fun double(key: String, default: Double = 0.0): Double {
+        if (jsonObject != null) {
+            return if (jsonObject.has(key) && !jsonObject.isNull(key)) jsonObject.optDouble(key, default) else default
+        }
+        return fallbackMap?.get(key)?.toDoubleOrNull() ?: default
+    }
+
+    fun boolean(key: String, default: Boolean = false): Boolean {
+        if (jsonObject != null) {
+            return if (jsonObject.has(key) && !jsonObject.isNull(key)) jsonObject.optBoolean(key, default) else default
+        }
+        return when (fallbackMap?.get(key)?.lowercase()) {
+            "true" -> true
+            "false" -> false
+            else -> default
+        }
+    }
+
+    companion object {
+        fun parse(raw: String?): PayloadJson? {
+            if (raw.isNullOrBlank()) return null
+            val obj = runCatching { JSONObject(raw) }.getOrNull()
+            if (obj != null && obj.length() > 0) {
+                return PayloadJson(jsonObject = obj, fallbackMap = null)
+            }
+            val parsed = parseFlatJsonFallback(raw) ?: return null
+            return PayloadJson(jsonObject = null, fallbackMap = parsed)
+        }
+
+        private fun parseFlatJsonFallback(raw: String): Map<String, String>? {
+            val s = raw.trim()
+            if (!s.startsWith("{") || !s.endsWith("}")) return null
+            val out = LinkedHashMap<String, String>()
+            var i = 1
+            val n = s.length - 1
+            fun skipWs() {
+                while (i < n && s[i].isWhitespace()) i++
+            }
+            fun readQuoted(): String? {
+                if (i >= n || s[i] != '"') return null
+                i++
+                val sb = StringBuilder()
+                while (i < n) {
+                    val ch = s[i++]
+                    if (ch == '"') return sb.toString()
+                    if (ch == '\\' && i < n) {
+                        when (val esc = s[i++]) {
+                            '"', '\\', '/' -> sb.append(esc)
+                            'b' -> sb.append('\b')
+                            'f' -> sb.append('\u000C')
+                            'n' -> sb.append('\n')
+                            'r' -> sb.append('\r')
+                            't' -> sb.append('\t')
+                            'u' -> if (i + 4 <= n) {
+                                val code = s.substring(i, i + 4).toIntOrNull(16)
+                                if (code != null) {
+                                    sb.append(code.toChar())
+                                    i += 4
+                                }
+                            }
+                            else -> sb.append(esc)
+                        }
+                    } else {
+                        sb.append(ch)
+                    }
+                }
+                return null
+            }
+            while (i < n) {
+                skipWs()
+                if (i >= n) break
+                val key = readQuoted() ?: break
+                skipWs()
+                if (i >= n || s[i] != ':') break
+                i++
+                skipWs()
+                if (i >= n) break
+                when (s[i]) {
+                    '"' -> {
+                        val value = readQuoted() ?: break
+                        out[key] = value
+                    }
+                    '{', '[' -> {
+                        val open = s[i]
+                        val close = if (open == '{') '}' else ']'
+                        var depth = 0
+                        var inStr = false
+                        while (i < n) {
+                            val c = s[i++]
+                            if (c == '"' && s.getOrNull(i - 2) != '\\') inStr = !inStr
+                            if (!inStr) {
+                                if (c == open) depth++
+                                else if (c == close) {
+                                    depth--
+                                    if (depth == 0) break
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        val start = i
+                        while (i < n && s[i] != ',' && !s[i].isWhitespace()) i++
+                        val token = s.substring(start, i)
+                        if (token != "null") {
+                            out[key] = token
+                        }
+                    }
+                }
+                skipWs()
+                if (i < n && s[i] == ',') i++
+            }
+            return out
+        }
     }
 }

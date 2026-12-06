@@ -9,8 +9,17 @@ import com.brimdrop.android.service.BrimdropForegroundService
 import com.brimdrop.android.transfer.FileTransferManager
 import com.brimdrop.android.transfer.RecentMediaScanner
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 class BrimdropApplication : Application() {
+
+    /**
+     * Application-scoped IO coroutine scope for background transfers initiated from transient
+     * entry points (such as [ShareReceiveActivity]) so transfers outlive short-lived Activities.
+     */
+    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     lateinit var repository: CoreRepository
         private set

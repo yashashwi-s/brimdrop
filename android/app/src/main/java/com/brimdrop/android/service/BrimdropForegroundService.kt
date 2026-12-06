@@ -26,6 +26,7 @@ import com.brimdrop.android.BrimdropApplication
 import com.brimdrop.android.MainActivity
 import com.brimdrop.android.R
 import com.brimdrop.android.bridge.IncomingFileOfferItem
+import com.brimdrop.android.bridge.TransferPhase
 import com.brimdrop.android.transfer.ReceivedFileExporter
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
@@ -60,7 +61,8 @@ class BrimdropForegroundService : Service() {
         const val CHANNEL_SYNC = "brimdrop_sync_channel"
         const val CHANNEL_TRANSFER = "brimdrop_transfer_channel"
         const val CHANNEL_RING = "brimdrop_ring_channel"
-        const val CHANNEL_OFFERS = "brimdrop_offers_channel"
+        const val CHANNEL_OFFERS = "brimdrop_offers_v2"
+        private const val LEGACY_CHANNEL_OFFERS = "brimdrop_offers_channel"
         const val CHANNEL_RECEIVED = "brimdrop_received_channel"
 
         const val NOTIFICATION_ID = 1001
@@ -82,6 +84,8 @@ class BrimdropForegroundService : Service() {
         private const val BATTERY_MIN_INTERVAL_MS = 5 * 60_000L
         private const val SCREEN_OFF_IDLE_DELAY_MS = 2 * 60_000L
         private const val NOTIFICATION_TRANSFER_THROTTLE_MS = 1_000L
+        private const val CLIPBOARD_NOTIF_HIGHLIGHT_MS = 15_000L
+        private const val BRIMDROP_ACCENT_ARGB = 0xFFFF4D1A.toInt()
         private val RECONNECT_BACKOFF_MS = longArrayOf(2_000L, 5_000L, 10_000L, 30_000L, 60_000L)
 
         private const val PREFS_NAME = "brimdrop_service_prefs"
@@ -135,6 +139,9 @@ class BrimdropForegroundService : Service() {
             ).apply {
                 description = context.getString(R.string.offers_channel_description)
                 setShowBadge(true)
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 180L, 90L, 180L)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             val receivedChannel = NotificationChannel(
                 CHANNEL_RECEIVED,
@@ -144,6 +151,8 @@ class BrimdropForegroundService : Service() {
                 description = context.getString(R.string.received_channel_description)
                 setShowBadge(true)
             }
+            // Retire v1.0.5 channel ID so upgrading devices pick up heads-up vibration + public lockscreen visibility.
+            runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_OFFERS) }
             nm.createNotificationChannel(syncChannel)
             nm.createNotificationChannel(transferChannel)
             nm.createNotificationChannel(ringChannel)
@@ -252,14 +261,29 @@ class BrimdropForegroundService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             val sizeText = Formatter.formatShortFileSize(context, offer.fileSize)
+            val saveFolderLabel = ReceivedFileExporter.getCustomSaveFolderLabel(context)
+            val remainingMs = (offer.expiresAtMs - System.currentTimeMillis()).coerceIn(5_000L, 300_000L)
             val notification = NotificationCompat.Builder(context, CHANNEL_OFFERS)
                 .setSmallIcon(R.drawable.ic_stat_brimdrop)
-                .setContentTitle("Incoming file from Mac")
+                .setColor(BRIMDROP_ACCENT_ARGB)
+                .setContentTitle("${offer.senderName} wants to send a file")
                 .setContentText("${offer.fileName} ($sizeText)")
+                .setStyle(
+                    NotificationCompat.BigTextStyle().bigText(
+                        "${offer.fileName} ($sizeText)\nSaves to $saveFolderLabel · Respond before timer expires",
+                    ),
+                )
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setOngoing(true)
                 .setAutoCancel(false)
-                .setTimeoutAfter(60_000L)
+                .setWhen(offer.expiresAtMs)
+                .setShowWhen(true)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(true)
+                .setTimeoutAfter(remainingMs)
                 .setContentIntent(openIntent)
                 .addAction(0, "Accept", acceptIntent)
                 .addAction(0, "Decline", declineIntent)
@@ -279,6 +303,7 @@ class BrimdropForegroundService : Service() {
             fileName: String,
             uriString: String?,
             fallbackPath: String?,
+            relativePath: String? = null,
         ) {
             ensureChannels(context)
             val notifId = NOTIFICATION_ID_RECEIVED_BASE + (transferId.hashCode() and 0x3FF)
@@ -294,10 +319,14 @@ class BrimdropForegroundService : Service() {
                 openFileIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
+            val baseLabel = ReceivedFileExporter.getCustomSaveFolderLabel(context)
+            val subdirs = ReceivedFileExporter.sanitizeRelativeSubdirs(relativePath)
+            val saveDest = if (subdirs.isEmpty()) baseLabel else "$baseLabel/${subdirs.joinToString("/")}"
             val notification = NotificationCompat.Builder(context, CHANNEL_RECEIVED)
                 .setSmallIcon(R.drawable.ic_stat_brimdrop)
+                .setColor(BRIMDROP_ACCENT_ARGB)
                 .setContentTitle("Received $fileName")
-                .setContentText("Saved to Downloads/Brimdrop · Tap to open")
+                .setContentText("Saved to $saveDest · Tap to open")
                 .setAutoCancel(true)
                 .setContentIntent(openPending)
                 .addAction(0, "Open", openPending)
@@ -314,6 +343,7 @@ class BrimdropForegroundService : Service() {
         val title: String,
         val content: String,
         val percent: Int?,
+        val indeterminate: Boolean = false,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -326,6 +356,7 @@ class BrimdropForegroundService : Service() {
     private var networkReconnectDebounceJob: Job? = null
     private var reconnectJob: Job? = null
     private var idleTimerJob: Job? = null
+    private var clipboardNotifResetJob: Job? = null
 
     @Volatile
     private var lastNetworkHandle: Long = -1L
@@ -509,6 +540,7 @@ class BrimdropForegroundService : Service() {
         networkReconnectDebounceJob?.cancel()
         reconnectJob?.cancel()
         idleTimerJob?.cancel()
+        clipboardNotifResetJob?.cancel()
         unregisterNetworkCallback()
         unregisterBatteryReceiver()
         unregisterScreenReceiver()
@@ -566,10 +598,13 @@ class BrimdropForegroundService : Service() {
 
                     var peerConnected = false
                     var peerDisconnected = false
+                    var clipboardUpdated = false
                     for (ev in events) {
                         when (ev.kind) {
                             FfiEventKind.PEER_CONNECTED -> peerConnected = true
                             FfiEventKind.PEER_DISCONNECTED -> peerDisconnected = true
+                            FfiEventKind.CLIPBOARD_RECEIVED,
+                            FfiEventKind.CLIPBOARD_SENT -> clipboardUpdated = true
                             else -> Unit
                         }
                     }
@@ -589,7 +624,15 @@ class BrimdropForegroundService : Service() {
                         }
                     }
 
-                    updateStatusNotification(force = peerConnected || peerDisconnected)
+                    if (clipboardUpdated) {
+                        clipboardNotifResetJob?.cancel()
+                        clipboardNotifResetJob = scope.launch {
+                            delay(CLIPBOARD_NOTIF_HIGHLIGHT_MS + 1_000L)
+                            if (isRunning) updateStatusNotification(force = true)
+                        }
+                    }
+
+                    updateStatusNotification(force = peerConnected || peerDisconnected || clipboardUpdated)
                 } catch (t: Throwable) {
                     Log.w(LOG_TAG, "Event loop iteration error: ${t.message}")
                     delay(1_000L)
@@ -743,6 +786,7 @@ class BrimdropForegroundService : Service() {
         networkReconnectDebounceJob?.cancel()
         reconnectJob?.cancel()
         idleTimerJob?.cancel()
+        clipboardNotifResetJob?.cancel()
         unregisterNetworkCallback()
         unregisterBatteryReceiver()
         unregisterScreenReceiver()
@@ -819,35 +863,62 @@ class BrimdropForegroundService : Service() {
 
         val activeTransfer = state?.activeTransfers?.firstOrNull()
         val transfer = activeTransferLabel
+        val isWaitingForAccept = activeTransfer?.phase == TransferPhase.WAITING_FOR_ACCEPT
+        val isPreparing = activeTransfer?.phase == TransferPhase.PREPARING
+        val isVerifying = activeTransfer?.phase == TransferPhase.VERIFYING
         val title = when {
-            activeTransfer != null -> {
-                val verb = when {
-                    activeTransfer.isPreparing -> "Preparing"
-                    activeTransfer.isInbound -> "Receiving"
-                    else -> "Sending"
+            activeTransfer != null -> when (activeTransfer.phase) {
+                TransferPhase.WAITING_FOR_ACCEPT -> "Waiting for $deviceName…"
+                TransferPhase.PREPARING -> "Preparing ${activeTransfer.fileName}"
+                TransferPhase.VERIFYING -> "Verifying ${activeTransfer.fileName}"
+                TransferPhase.TRANSFERRING -> {
+                    val verb = if (activeTransfer.isInbound) "Receiving" else "Sending"
+                    "$verb ${activeTransfer.fileName}"
                 }
-                "$verb ${activeTransfer.fileName}"
             }
             transfer != null -> "Sending $transfer"
             connState == FfiConnectionState.CONNECTED -> "Connected to $deviceName"
             isInIdleMode -> "Brimdrop paused while asleep"
             else -> "Waiting for $deviceName"
         }
+        val recentClipboardNote: String? = if (activeTransfer == null && transfer == null && connState == FfiConnectionState.CONNECTED) {
+            val clip = state?.clipboardState
+            val syncedAt = clip?.lastSyncedAtMs
+            if (clip != null && syncedAt != null && (System.currentTimeMillis() - syncedAt) in 0L..CLIPBOARD_NOTIF_HIGHLIGHT_MS) {
+                if (!clip.originIsLocal) "Clipboard synced from $deviceName" else "Clipboard synced"
+            } else {
+                null
+            }
+        } else {
+            null
+        }
         val content = when {
+            activeTransfer != null && isWaitingForAccept -> {
+                "${activeTransfer.fileName} · Tap Accept on $deviceName"
+            }
+            activeTransfer != null && isVerifying -> {
+                "Verifying SHA-256 integrity…"
+            }
             activeTransfer != null -> {
                 val doneStr = Formatter.formatShortFileSize(this, activeTransfer.bytesTransferred)
                 val totalStr = Formatter.formatShortFileSize(this, activeTransfer.totalBytes)
-                val speed = if (!activeTransfer.isPreparing && activeTransfer.throughputMbps >= 0.1) {
+                val speed = if (!isPreparing && activeTransfer.throughputMbps >= 0.1) {
                     " · %.1f MB/s".format(activeTransfer.throughputMbps)
                 } else {
                     ""
                 }
-                "$doneStr of $totalStr · ${activeTransfer.percent}%$speed"
+                if (activeTransfer.totalBytes > 0L) {
+                    "$doneStr of $totalStr · ${activeTransfer.percent}%$speed"
+                } else {
+                    if (isPreparing) "Preparing transfer…" else "Transferring…"
+                }
             }
             transfer != null -> "Transferring via $activeRoute"
+            recentClipboardNote != null -> "$activeRoute · $recentClipboardNote"
             else -> activeRoute
         }
-        val percent = if (activeTransfer != null && activeTransfer.totalBytes > 0L) activeTransfer.percent else null
+        val indeterminate = isWaitingForAccept || isVerifying || (activeTransfer != null && activeTransfer.totalBytes <= 0L)
+        val percent = if (activeTransfer != null && !indeterminate && activeTransfer.totalBytes > 0L) activeTransfer.percent else null
 
         val openIntent = PendingIntent.getActivity(
             this,
@@ -874,6 +945,7 @@ class BrimdropForegroundService : Service() {
         val channelId = if (transfer != null || activeTransfer != null) CHANNEL_TRANSFER else CHANNEL_SYNC
         val builder = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_stat_brimdrop)
+            .setColor(BRIMDROP_ACCENT_ARGB)
             .setContentTitle(title)
             .setContentText(content)
             .setOngoing(true)
@@ -881,14 +953,20 @@ class BrimdropForegroundService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(openIntent)
-        if (percent != null) {
-            builder.setProgress(100, percent, false)
+        when {
+            indeterminate -> builder.setProgress(0, 0, true)
+            percent != null -> builder.setProgress(100, percent, false)
         }
         val notification = builder
             .addAction(0, "Send clipboard", clipboardIntent)
             .addAction(0, "Disconnect", stopIntent)
             .build()
-        return notification to NotificationKey(title = title, content = content, percent = percent)
+        return notification to NotificationKey(
+            title = title,
+            content = content,
+            percent = percent,
+            indeterminate = indeterminate,
+        )
     }
 
     private fun transportMaskOf(caps: NetworkCapabilities?): Int {

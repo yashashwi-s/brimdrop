@@ -36,6 +36,11 @@ public final class CoreBridge {
     public private(set) var clipboardState: FfiClipboardState?
     public private(set) var clipboardStatusText: String?
     public var isPopoverOpen: Bool = false
+    public var isPopoverPinned: Bool = false
+    @ObservationIgnored
+    public var onIncomingFileOffer: ((PendingFileOffer) -> Void)?
+    @ObservationIgnored
+    public var onRequestOpenPopover: (() -> Void)?
     public private(set) var discoveredLanAddrs: [String] = []
     public private(set) var latestSelftestReport: LoopbackSelftestReport?
     public private(set) var isRunningSelftest: Bool = false
@@ -81,6 +86,17 @@ public final class CoreBridge {
     public private(set) var customSaveFolderPath: String?
     public var effectiveSaveFolderPath: String {
         customSaveFolderPath ?? receivedFilesDir
+    }
+    public var formattedSaveFolderPath: String {
+        let path = effectiveSaveFolderPath
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if path == home {
+            return "~"
+        }
+        if path.hasPrefix(home + "/") {
+            return "~" + String(path.dropFirst(home.count))
+        }
+        return path
     }
     private static let customSaveBookmarkDefaultsKey = "brimdrop.customSaveFolderBookmark"
     private static let customSavePathDefaultsKey = "brimdrop.customSaveFolderPath"
@@ -209,7 +225,7 @@ public final class CoreBridge {
         return clipboardState
     }
 
-    private var activePhoneName: String {
+    public var activePhoneName: String {
         activeDevice?.deviceName ?? "Phone"
     }
 
@@ -1065,6 +1081,42 @@ public final class CoreBridge {
         }
     }
 
+    /// Unified entry point for sending mixed files and folders from menu bar drops,
+    /// popover drops, Finder Services, and file/folder pickers.
+    public func sendItems(_ urls: [URL], deviceId: String? = nil) async {
+        guard !urls.isEmpty else { return }
+        guard activeDevice != nil else {
+            lastErrorMessage = "Pair an Android phone first."
+            return
+        }
+        if !isDemoMode && displayedConnectionStatus.state != .connected {
+            lastErrorMessage = "Connect to \(activePhoneName) first."
+            return
+        }
+
+        for url in urls {
+            let accessed = url.startAccessingSecurityScopedResource()
+            var isDir: ObjCBool = false
+            let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+            if accessed {
+                url.stopAccessingSecurityScopedResource()
+            }
+            guard exists else {
+                lastErrorMessage = "Couldn't access \(url.lastPathComponent)."
+                continue
+            }
+            do {
+                if isDir.boolValue {
+                    _ = try await sendFolder(url: url, deviceId: deviceId)
+                } else {
+                    _ = try await sendFile(url: url, deviceId: deviceId)
+                }
+            } catch {
+                lastErrorMessage = Self.describe(error)
+            }
+        }
+    }
+
     /// Recursively transfers a folder while preserving its relative directory structure.
     @discardableResult
     public func sendFolder(url: URL, deviceId: String? = nil) async throws -> BatchTransferReceipt {
@@ -1103,27 +1155,43 @@ public final class CoreBridge {
             )
         }
         let path = url.path
-        let receipt = try await Self.runOffMain {
-            try engine.sendFolder(deviceId: targetId, folderPath: path)
+        do {
+            let receipt = try await Self.runOffMain {
+                try engine.sendFolder(deviceId: targetId, folderPath: path)
+            }
+            markTransferTerminal(receipt.batchId)
+            drainEngineEvents()
+            if !transfers.contains(where: { $0.id == receipt.batchId }) {
+                let fileWord = receipt.totalFiles == 1 ? "file" : "files"
+                transfers.insert(
+                    TransferFeedItem(
+                        id: receipt.batchId,
+                        fileName: "\(url.lastPathComponent)/ (\(receipt.totalFiles) \(fileWord))",
+                        fileSize: receipt.totalBytes,
+                        totalChunks: max(1, receipt.totalFiles),
+                        completedChunks: receipt.deliveredFiles,
+                        sha256Hex: "",
+                        routeId: receipt.routeId,
+                        direction: .outbound,
+                        status: receipt.deliveredFiles == receipt.totalFiles ? .verified : .queued,
+                        bytesTransferred: receipt.totalBytes,
+                        batchId: receipt.batchId
+                    ),
+                    at: 0
+                )
+                if transfers.count > 50 {
+                    transfers.removeLast(transfers.count - 50)
+                }
+            }
+            let fileWord = receipt.totalFiles == 1 ? "file" : "files"
+            lastBannerMessage = "Sent \(url.lastPathComponent) (\(receipt.totalFiles) \(fileWord))"
+            lastErrorMessage = nil
+            return receipt
+        } catch {
+            drainEngineEvents()
+            lastErrorMessage = Self.describe(error)
+            throw error
         }
-        transfers.insert(
-            TransferFeedItem(
-                id: receipt.batchId,
-                fileName: "\(url.lastPathComponent)/ (\(receipt.totalFiles) files)",
-                fileSize: receipt.totalBytes,
-                totalChunks: max(1, receipt.totalFiles),
-                completedChunks: receipt.deliveredFiles,
-                sha256Hex: "",
-                routeId: receipt.routeId,
-                direction: .outbound,
-                status: receipt.deliveredFiles == receipt.totalFiles ? .verified : .queued
-            ),
-            at: 0
-        )
-        drainEngineEvents()
-        lastBannerMessage = "Sent \(url.lastPathComponent) (\(receipt.totalFiles) files)"
-        lastErrorMessage = nil
-        return receipt
     }
 
     /// Cancels an active transfer cleanly.
@@ -1294,11 +1362,12 @@ public final class CoreBridge {
             let metadata = Self.parseReceivedFileMetadata(from: event.payloadJson)
             let fileName = metadata?.fileName ?? event.title ?? "Received File"
             let rawSavedPath = metadata?.savedPath ?? event.body
-            let savedPath = relocateToCustomSaveFolderIfNeeded(sourcePath: rawSavedPath, fileName: fileName) ?? rawSavedPath
             let transferId = metadata?.transferId ?? "recv-\(event.eventId)"
-            let fileSize = metadata?.fileSize ?? Self.fileSizeAtPath(savedPath)
+            let fileSize = metadata?.fileSize ?? Self.fileSizeAtPath(rawSavedPath)
             let sha256Hex = metadata?.sha256Hex ?? ""
             let isVerified = metadata?.verified ?? true
+            let relativePath = metadata?.relativePath
+            let batchId = metadata?.batchId
             let chunkCount = UInt32(max(1, (fileSize + 262_143) / 262_144))
 
             markTransferTerminal(transferId)
@@ -1314,14 +1383,32 @@ public final class CoreBridge {
                 routeId: event.routeId ?? activeRoute?.routeId ?? "iroh-direct",
                 direction: .inbound,
                 status: isVerified ? .verified : .failed(reason: "SHA-256 verification failed"),
-                savedFilePath: (savedPath?.isEmpty == false) ? savedPath : nil,
+                savedFilePath: (rawSavedPath?.isEmpty == false) ? rawSavedPath : nil,
                 bytesTransferred: fileSize,
+                relativePath: relativePath,
+                batchId: batchId,
                 timestamp: Date(timeIntervalSince1970: TimeInterval(event.timestampUnix))
             )
             transfers.removeAll(where: { $0.id == transfer.id })
             transfers.insert(transfer, at: 0)
             if transfers.count > 50 {
                 transfers.removeLast(transfers.count - 50)
+            }
+            if let destDir = customSaveFolderURL, let sourcePath = rawSavedPath, !sourcePath.isEmpty {
+                Task { @MainActor [weak self] in
+                    let relocated = try? await Self.runOffMain {
+                        Self.relocateFileOffMain(
+                            sourcePath: sourcePath,
+                            destDirURL: destDir,
+                            fileName: fileName,
+                            relativePath: relativePath
+                        )
+                    }
+                    guard let self, let relocated,
+                          let idx = self.transfers.firstIndex(where: { $0.id == transferId })
+                    else { return }
+                    self.transfers[idx].savedFilePath = relocated
+                }
             }
             lastBannerMessage = "Received \(fileName)"
             deliverLocalUserNotification(
@@ -1429,16 +1516,22 @@ public final class CoreBridge {
             let fileName = meta.fileName ?? event.title ?? "Incoming file"
             let fileSize = meta.fileSize ?? 0
             let expiresIn = max(UInt64(5), meta.expiresInSecs ?? 60)
+            let now = Date()
             let offer = PendingFileOffer(
                 transferId: tid,
                 fileName: fileName,
                 fileSize: fileSize,
-                expiresAt: Date().addingTimeInterval(TimeInterval(expiresIn))
+                expiresAt: now.addingTimeInterval(TimeInterval(expiresIn)),
+                createdAt: now,
+                expiresInSecs: expiresIn,
+                relativePath: meta.relativePath,
+                batchId: meta.batchId
             )
             pendingFileOffers.removeAll(where: { $0.transferId == tid })
             pendingFileOffers.insert(offer, at: 0)
             scheduleOfferExpiry(transferId: tid, expiresInSecs: expiresIn)
             deliverIncomingFileOfferNotification(offer)
+            onIncomingFileOffer?(offer)
             lastBannerMessage = "Incoming file: \(fileName)"
 
         case .telemetryUpdated:
@@ -1477,9 +1570,9 @@ public final class CoreBridge {
                 let done = min(total, meta.bytesTransferred ?? 0)
                 let pct = Double(done) / Double(total)
                 let direction: TransferDirection = (meta.direction == "inbound") ? .inbound : .outbound
-                let isPreparing = (meta.phase == "preparing")
+                let phase = TransferPhase.fromCorePhase(meta.phase)
                 let name = meta.fileName ?? event.title ?? "Transfer"
-                let effectivePrepId = meta.prepId ?? (isPreparing ? tid : nil)
+                let effectivePrepId = meta.prepId ?? (phase == .preparing ? tid : nil)
                 let now = Date()
                 let item = TransferFeedItem(
                     id: tid,
@@ -1494,13 +1587,13 @@ public final class CoreBridge {
                     status: .inProgress(progress: pct),
                     bytesTransferred: done,
                     throughputMbps: meta.throughputMbps ?? 0,
-                    isPreparing: isPreparing,
+                    phase: phase,
                     timestamp: now,
                     lastUpdatedAt: now
                 )
                 removeMatchingTransferRows(
                     transferId: tid,
-                    prepId: isPreparing ? nil : effectivePrepId
+                    prepId: phase == .preparing ? nil : effectivePrepId
                 )
                 transfers.insert(item, at: 0)
             }
@@ -1574,8 +1667,54 @@ public final class CoreBridge {
             }
             lastErrorMessage = "\(fileName): \(reasonText)"
 
+        case .batchCompleted:
+            let meta = Self.parseBatchCompletedMetadata(from: event.payloadJson)
+            let batchId = meta?.batchId ?? meta?.transferId ?? "batch-\(event.eventId)"
+            let prepId = meta?.prepId
+            markTransferTerminal(batchId, meta?.transferId, prepId)
+            removeMatchingTransferRows(transferId: batchId, prepId: prepId)
+            if let tid = meta?.transferId, tid != batchId {
+                removeMatchingTransferRows(transferId: tid, prepId: prepId)
+            }
+            let totalFiles = meta?.totalFiles ?? 1
+            let deliveredFiles = meta?.deliveredFiles ?? totalFiles
+            let corruptFiles = meta?.corruptFiles ?? 0
+            let totalBytes = meta?.totalBytes ?? 0
+            let direction: TransferDirection = (meta?.direction == "inbound") ? .inbound : .outbound
+            let fileName = meta?.fileName ?? event.title ?? "Folder (\(totalFiles) files)"
+            let status: TransferItemStatus
+            if corruptFiles > 0 {
+                status = .failed(reason: "\(corruptFiles) file(s) failed verification")
+            } else if deliveredFiles >= totalFiles {
+                status = .verified
+            } else {
+                status = .queued
+            }
+            let item = TransferFeedItem(
+                id: batchId,
+                prepId: prepId,
+                fileName: fileName,
+                fileSize: totalBytes,
+                totalChunks: max(1, totalFiles),
+                completedChunks: deliveredFiles,
+                sha256Hex: "",
+                routeId: event.routeId ?? activeRoute?.routeId ?? "iroh-direct",
+                direction: direction,
+                status: status,
+                bytesTransferred: totalBytes,
+                batchId: batchId,
+                timestamp: Date(timeIntervalSince1970: TimeInterval(event.timestampUnix))
+            )
+            transfers.insert(item, at: 0)
+            if transfers.count > 50 {
+                transfers.removeLast(transfers.count - 50)
+            }
+            if status == .verified {
+                lastBannerMessage = "Sent \(fileName)"
+            }
+
         case .notificationSent, .notificationReplyReceived, .clipboardSent,
-             .batchCompleted, .ringPhoneRequested, .mediaControlRequested, .mediaPullRequested:
+             .ringPhoneRequested, .mediaControlRequested, .mediaPullRequested:
             break
         }
     }
@@ -1583,8 +1722,9 @@ public final class CoreBridge {
     internal func reapStalledTransfers(now: Date = Date(), timeout: TimeInterval = 30) {
         for idx in transfers.indices {
             let item = transfers[idx]
+            let effectiveTimeout: TimeInterval = (item.phase == .waitingForAccept) ? 75.0 : timeout
             guard item.status.isInProgress,
-                  now.timeIntervalSince(item.lastUpdatedAt) >= timeout
+                  now.timeIntervalSince(item.lastUpdatedAt) >= effectiveTimeout
             else { continue }
             markTransferTerminal(item.id, item.prepId)
             transfers[idx] = TransferFeedItem(
@@ -1601,7 +1741,9 @@ public final class CoreBridge {
                 savedFilePath: item.savedFilePath,
                 bytesTransferred: item.bytesTransferred,
                 throughputMbps: 0,
-                isPreparing: false,
+                phase: .transferring,
+                relativePath: item.relativePath,
+                batchId: item.batchId,
                 timestamp: item.timestamp,
                 lastUpdatedAt: now
             )
@@ -1698,31 +1840,90 @@ public final class CoreBridge {
         }
     }
 
-    private func relocateToCustomSaveFolderIfNeeded(sourcePath: String?, fileName: String) -> String? {
-        guard let sourcePath, !sourcePath.isEmpty, let destDir = customSaveFolderURL else {
+    internal func setCustomSaveFolderForTesting(_ url: URL?) {
+        customSaveFolderURL = url
+        customSaveFolderPath = url?.path
+    }
+
+    /// Validates and decomposes a relative path from a peer (e.g. `"TripAlbum/Day1/photo.jpg"`)
+    /// into safe path segments, rejecting traversal (`..`, `.`), absolute paths, backslashes,
+    /// NUL bytes, Windows drive prefixes, and excessive nesting (> 16 levels).
+    internal nonisolated static func sanitizedRelativePathComponents(_ relativePath: String?) -> [String] {
+        guard let raw = relativePath, !raw.isEmpty else { return [] }
+        if raw.hasPrefix("/") || raw.contains("\\") || raw.contains("\0") {
+            return []
+        }
+        let parts = raw.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard !parts.isEmpty, parts.count <= 16 else { return [] }
+        for part in parts {
+            if part.isEmpty || part == "." || part == ".." || part.contains(":") {
+                return []
+            }
+        }
+        return parts
+    }
+
+    /// Relocates a received file off `@MainActor` into `destDirURL`, recreating sanitized nested
+    /// `relativePath` subdirectories cleanly and preferring instant same-volume `moveItem` over `copyItem`.
+    internal nonisolated static func relocateFileOffMain(
+        sourcePath: String,
+        destDirURL: URL,
+        fileName: String,
+        relativePath: String?
+    ) -> String? {
+        let sourceURL = URL(fileURLWithPath: sourcePath)
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: sourceURL.path) else { return nil }
+
+        let accessed = destDirURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { destDirURL.stopAccessingSecurityScopedResource() }
+        }
+
+        let safeComponents = sanitizedRelativePathComponents(relativePath)
+        let targetDir: URL
+        let safeFileName: String
+
+        if safeComponents.count >= 2 {
+            targetDir = safeComponents.dropLast().reduce(destDirURL) { partial, segment in
+                partial.appendingPathComponent(segment, isDirectory: true)
+            }
+            safeFileName = safeComponents.last ?? URL(fileURLWithPath: fileName).lastPathComponent
+        } else if let single = safeComponents.first {
+            targetDir = destDirURL
+            safeFileName = single
+        } else {
+            targetDir = destDirURL
+            safeFileName = URL(fileURLWithPath: fileName).lastPathComponent
+        }
+
+        do {
+            try fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
+        } catch {
             return nil
         }
-        let sourceURL = URL(fileURLWithPath: sourcePath)
-        guard FileManager.default.fileExists(atPath: sourceURL.path) else { return nil }
-        let accessed = destDir.startAccessingSecurityScopedResource()
-        defer {
-            if accessed { destDir.stopAccessingSecurityScopedResource() }
-        }
-        let safeName = URL(fileURLWithPath: fileName).lastPathComponent
-        var candidate = destDir.appendingPathComponent(safeName)
+
+        var candidate = targetDir.appendingPathComponent(safeFileName)
         let base = candidate.deletingPathExtension().lastPathComponent
         let ext = candidate.pathExtension
         var idx = 1
-        while FileManager.default.fileExists(atPath: candidate.path), idx < 1000 {
+        while fm.fileExists(atPath: candidate.path), idx < 1000 {
             let numbered = ext.isEmpty ? "\(base) (\(idx))" : "\(base) (\(idx)).\(ext)"
-            candidate = destDir.appendingPathComponent(numbered)
+            candidate = targetDir.appendingPathComponent(numbered)
             idx += 1
         }
+
         do {
-            try FileManager.default.copyItem(at: sourceURL, to: candidate)
+            try fm.moveItem(at: sourceURL, to: candidate)
             return candidate.path
         } catch {
-            return nil
+            do {
+                try fm.copyItem(at: sourceURL, to: candidate)
+                try? fm.removeItem(at: sourceURL)
+                return candidate.path
+            } catch {
+                return nil
+            }
         }
     }
 
@@ -1787,12 +1988,16 @@ public final class CoreBridge {
         let fileName: String?
         let fileSize: UInt64?
         let expiresInSecs: UInt64?
+        let relativePath: String?
+        let batchId: String?
 
         enum CodingKeys: String, CodingKey {
             case transferId = "transfer_id"
             case fileName = "file_name"
             case fileSize = "file_size"
             case expiresInSecs = "expires_in_secs"
+            case relativePath = "relative_path"
+            case batchId = "batch_id"
         }
     }
 
@@ -1943,6 +2148,37 @@ public final class CoreBridge {
         return try? JSONDecoder().decode(TransferFailedEventPayload.self, from: data)
     }
 
+    private struct BatchCompletedEventPayload: Decodable {
+        let transferId: String?
+        let batchId: String?
+        let prepId: String?
+        let fileName: String?
+        let totalFiles: UInt32?
+        let deliveredFiles: UInt32?
+        let corruptFiles: UInt32?
+        let totalBytes: UInt64?
+        let direction: String?
+
+        enum CodingKeys: String, CodingKey {
+            case transferId = "transfer_id"
+            case batchId = "batch_id"
+            case prepId = "prep_id"
+            case fileName = "file_name"
+            case totalFiles = "total_files"
+            case deliveredFiles = "delivered_files"
+            case corruptFiles = "corrupt_files"
+            case totalBytes = "total_bytes"
+            case direction
+        }
+    }
+
+    private static func parseBatchCompletedMetadata(from payloadJson: String?) -> BatchCompletedEventPayload? {
+        guard let json = payloadJson, let data = json.data(using: .utf8) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(BatchCompletedEventPayload.self, from: data)
+    }
+
     private struct ReceivedFileEventPayload: Decodable {
         let transferId: String?
         let fileName: String?
@@ -1950,6 +2186,8 @@ public final class CoreBridge {
         let sha256Hex: String?
         let savedPath: String?
         let verified: Bool?
+        let relativePath: String?
+        let batchId: String?
 
         enum CodingKeys: String, CodingKey {
             case transferId = "transfer_id"
@@ -1958,6 +2196,8 @@ public final class CoreBridge {
             case sha256Hex = "sha256_hex"
             case savedPath = "saved_path"
             case verified
+            case relativePath = "relative_path"
+            case batchId = "batch_id"
         }
     }
 
@@ -2470,9 +2710,13 @@ public final class CoreBridge {
 
     private func deliverIncomingFileOfferNotification(_ offer: PendingFileOffer) {
         guard Self.canUseUserNotifications else { return }
+        let saveFolderName = URL(fileURLWithPath: effectiveSaveFolderPath).lastPathComponent
         let content = UNMutableNotificationContent()
         content.title = "Incoming File from \(activePhoneName)"
-        content.body = "\(offer.fileName) (\(offer.formattedSize))"
+        content.subtitle = "\(offer.fileName) · \(offer.formattedSize)"
+        content.body = "Tap Accept to save to \(saveFolderName)."
+        content.sound = .default
+        content.interruptionLevel = .timeSensitive
         content.categoryIdentifier = FileOfferNotificationDelegate.offerCategoryId
         content.userInfo = ["transfer_id": offer.transferId]
         let request = UNNotificationRequest(
@@ -2525,6 +2769,14 @@ private final class FileOfferNotificationDelegate: NSObject, UNUserNotificationC
 
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound, .list])
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
@@ -2537,6 +2789,10 @@ private final class FileOfferNotificationDelegate: NSObject, UNUserNotificationC
             let accept = (actionId == Self.acceptActionId)
             Task { @MainActor [weak bridge] in
                 bridge?.respondToFileOffer(transferId: transferId, accept: accept)
+            }
+        } else if actionId == UNNotificationDefaultActionIdentifier {
+            Task { @MainActor [weak bridge] in
+                bridge?.onRequestOpenPopover?()
             }
         }
         completionHandler()

@@ -285,6 +285,59 @@ class MainViewModel(
         }
     }
 
+    fun sendMultipleFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        if (uris.size == 1) {
+            sendSingleFile(uris.first())
+            return
+        }
+        val state = coreState.value
+        val deviceId = state.selectedDeviceId
+        if (deviceId == null || state.connectionStatus.state != FfiConnectionState.CONNECTED) {
+            postBanner("Connect to your Mac first.")
+            return
+        }
+        viewModelScope.launch {
+            val count = uris.size.coerceAtMost(FileTransferManager.MAX_PHOTO_BATCH_SIZE)
+            _actionState.update {
+                it.copy(isTransferBusy = true, transferStatusMessage = "Sending $count files…")
+            }
+            transferManager.sendMultipleUris(deviceId, uris)
+                .onSuccess { receipt ->
+                    postBanner("Sent ${receipt.deliveredFiles} of ${receipt.totalFiles} files")
+                }
+                .onFailure { err ->
+                    postBanner(errMessage(err))
+                }
+            _actionState.update { it.copy(isTransferBusy = false, transferStatusMessage = null) }
+        }
+    }
+
+    fun sendFolder(treeUri: Uri) {
+        val state = coreState.value
+        val deviceId = state.selectedDeviceId
+        if (deviceId == null || state.connectionStatus.state != FfiConnectionState.CONNECTED) {
+            postBanner("Connect to your Mac first.")
+            return
+        }
+        viewModelScope.launch {
+            _actionState.update { it.copy(isTransferBusy = true, transferStatusMessage = "Preparing folder…") }
+            transferManager.sendFolderTreeUri(deviceId, treeUri)
+                .onSuccess { receipt ->
+                    val noun = if (receipt.deliveredFiles == 1u) "file" else "files"
+                    postBanner("Sent folder (${receipt.deliveredFiles} $noun)")
+                }
+                .onFailure { err ->
+                    postBanner(errMessage(err))
+                }
+            _actionState.update { it.copy(isTransferBusy = false, transferStatusMessage = null) }
+        }
+    }
+
+    fun postStatusBanner(message: String) {
+        postBanner(message)
+    }
+
     fun sendPhotoBatch(uris: List<Uri>) {
         if (uris.isEmpty()) return
         val state = coreState.value

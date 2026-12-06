@@ -62,7 +62,7 @@
 - **Q: Can I send full folders, screenshots, and 1 GB+ videos without restarts?**
   A: Yes. Dragging a folder preserves nested subdirectories while blocking path traversal (`..`, symlinks). Files `>= 4 MiB` transfer over 4 parallel QUIC streams with content-addressed deterministic checkpoints — re-dropping an interrupted file even after an app restart resumes only missing chunks, and identical already-received files finish in 0 network bytes.
 - **Q: Is Brimdrop Mac App Store sandboxed with zero background daemons?**
-  A: Yes. The macOS binary (`com.brimdrop.app`) runs strictly inside Apple's App Sandbox with only 4 minimal entitlements (`app-sandbox`, `network.client`, `network.server`, `files.user-selected.read-write`), zero private Apple APIs, and zero privileged helper binaries.
+  A: Yes. The macOS binary (`com.brimdrop.app`) runs strictly inside Apple's App Sandbox with only 5 minimal entitlements (`app-sandbox`, `network.client`, `network.server`, `files.user-selected.read-write`, `files.bookmarks.app-scope`), zero private Apple APIs, and zero privileged helper binaries.
 - **Q: How does Brimdrop stay alive overnight on Samsung, Xiaomi, OnePlus, and Pixel?**
   A: Brimdrop uses an Android 15–compliant foreground service (`connectedDevice` + on-demand `dataSync` with `onTimeout` handling), WorkManager watchdog recovery, and an in-app OEM Battery Survival wizard with deep links for Samsung Sleeping Apps, Xiaomi Autostart, OnePlus Battery Optimization, and Pixel unrestricted background mode.
 - **Q: How much does Brimdrop cost, and is there a one-time lifetime option?**

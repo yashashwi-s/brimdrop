@@ -74,8 +74,7 @@ struct PairingQRView: View {
                     Button("Try Again") {
                         Task { await refreshOfferIfNeeded(force: true) }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(BrimPillButtonStyle(tone: .accent, compact: true))
                 }
             }
 

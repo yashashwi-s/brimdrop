@@ -10,7 +10,9 @@ use iroh::endpoint::Connection;
 use iroh::{EndpointAddr, EndpointId, RelayUrl, TransportAddr};
 use sha2::{Digest, Sha256};
 use brimdrop_core::error::BrimdropError;
-use brimdrop_core::pairing::{now_unix_secs, PairingPayload, PairingStore, DEFAULT_PAIRING_TTL_SECS};
+use brimdrop_core::pairing::{
+    generate_random_bytes, now_unix_secs, PairingPayload, PairingStore, DEFAULT_PAIRING_TTL_SECS,
+};
 use brimdrop_core::protocol::{
     enforce_otp_policy, read_envelope, read_envelope_after_first_byte, validate_open_url,
     validate_recent_media, write_envelope, MediaAction, RecentMediaEntry, WireEnvelope, WireFrame,
@@ -21,16 +23,18 @@ use brimdrop_core::route::{
 };
 use brimdrop_core::session::{DeviceRole, DeviceSession, RoutePermissions, ScopeKind, SessionStore};
 use brimdrop_core::transfer::{
-    prepare_batch, prepare_folder, FileManifest, FileSender, DEFAULT_CHUNK_SIZE, LARGE_CHUNK_SIZE,
+    prepare_batch, prepare_folder, sanitize_file_name, sanitize_relative_path, BatchManifest,
+    FileManifest, FileSender, DEFAULT_CHUNK_SIZE, LARGE_CHUNK_SIZE, MAX_FOLDER_FILES,
 };
 use brimdrop_core::transport::{
-    load_or_generate_secret_key, read_striped_offer_header, read_striped_worker_transfer_id,
-    recv_file_on_stream_after_tag_with_gate, recv_file_over_connection,
-    recv_file_striped_with_workers_and_progress, send_batch_over_connection,
-    send_file_over_connection, send_file_over_connection_with_controls,
-    send_file_striped_over_connection_with_controls, IrohTransport, TransferProgressCallback,
-    TransferRecvProgressCallback, TransportConfig, CONTROL_STREAM_PRIORITY, WIRE_TAG_OFFER,
-    WIRE_TAG_STRIPED_OFFER, WIRE_TAG_STRIPED_WORKER, write_decline, FileAcceptGate,
+    load_or_generate_secret_key, normalize_decline_reason, read_striped_offer_header,
+    read_striped_worker_transfer_id, recv_file_on_stream_after_tag_with_gate,
+    recv_file_over_connection, recv_file_striped_with_workers_and_progress,
+    send_batch_over_connection_with_controls, send_file_over_connection,
+    send_file_over_connection_with_hooks, send_file_striped_over_connection_with_hooks,
+    write_decline, FileAcceptGate, IrohTransport, TransferProgressCallback,
+    TransferRecvProgressCallback, TransferWaitingCallback, TransportConfig,
+    CONTROL_STREAM_PRIORITY, WIRE_TAG_OFFER, WIRE_TAG_STRIPED_OFFER, WIRE_TAG_STRIPED_WORKER,
 };
 
 uniffi::setup_scaffolding!();
@@ -129,9 +133,15 @@ impl From<BrimdropError> for FfiError {
             BrimdropError::Storage(_) | BrimdropError::Io(_) => FfiError::StorageError {
                 message: err.to_string(),
             },
-            BrimdropError::TransferDeclined(reason) => FfiError::TransferError {
-                message: format!("Declined on phone/Mac ({reason})"),
-            },
+            BrimdropError::TransferDeclined(reason) => {
+                let clean = normalize_decline_reason(&reason);
+                let message = if clean.to_ascii_lowercase().contains("declined") {
+                    clean
+                } else {
+                    format!("Declined — {clean}")
+                };
+                FfiError::TransferError { message }
+            }
         }
     }
 }
@@ -398,38 +408,23 @@ fn dup_caller_fd(fd: i32) -> Result<std::os::fd::OwnedFd, FfiError> {
         })
 }
 
-/// A path that re-opens the descriptor's file with an independent offset, so the sender's
-/// parallel stripe readers can seek safely (no staging copy needed).
-#[cfg(any(target_os = "linux", target_os = "android"))]
-fn reopenable_fd_path(fd: &std::os::fd::OwnedFd) -> Result<PathBuf, FfiError> {
-    use std::os::fd::AsRawFd;
-    Ok(PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd())))
-}
-
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-fn reopenable_fd_path(fd: &std::os::fd::OwnedFd) -> Result<PathBuf, FfiError> {
-    use std::os::fd::AsRawFd;
-    use std::os::unix::ffi::OsStrExt;
-    let mut buf = vec![0u8; libc::PATH_MAX as usize + 1];
-    // SAFETY: F_GETPATH writes at most PATH_MAX bytes plus a NUL into `buf`.
-    let rc = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) };
-    if rc == -1 {
+/// Duplicates a caller-owned Unix file descriptor into an owned `Arc<std::fs::File>` verified
+/// via `fstat` (`file.metadata().is_file()`). All chunk reads use stateless positional `pread`
+/// (`FileExt::read_at`), avoiding `/proc/self/fd` re-opens (and Android scoped-storage `EACCES`)
+/// as well as any shared-offset seek races across parallel stripes.
+#[cfg(unix)]
+fn dup_caller_file(fd: i32) -> Result<Arc<std::fs::File>, FfiError> {
+    let owned = dup_caller_fd(fd)?;
+    let file = std::fs::File::from(owned);
+    let meta = file.metadata().map_err(|e| FfiError::InvalidInput {
+        message: format!("cannot inspect file descriptor {fd}: {e}"),
+    })?;
+    if !meta.is_file() {
         return Err(FfiError::InvalidInput {
-            message: format!("cannot resolve file descriptor path: {}", std::io::Error::last_os_error()),
+            message: "descriptor is not a seekable regular file; stage a copy instead".into(),
         });
     }
-    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(&buf[..len])))
-}
-
-#[cfg(all(
-    unix,
-    not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))
-))]
-fn reopenable_fd_path(_fd: &std::os::fd::OwnedFd) -> Result<PathBuf, FfiError> {
-    Err(FfiError::InvalidInput {
-        message: "send_file_fd is not supported on this platform".into(),
-    })
+    Ok(Arc::new(file))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -650,6 +645,15 @@ pub struct TransferReceipt {
     pub delivered: bool,
 }
 
+/// One file entry inside a structure-preserving folder transfer (`send_folder_entries`),
+/// supporting zero-copy Unix FDs (e.g. Android SAF DocumentTree descriptors) or disk paths.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiFolderFileEntry {
+    pub relative_path: String,
+    pub file_path: Option<String>,
+    pub fd: Option<i32>,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct BatchTransferReceipt {
     pub batch_id: String,
@@ -709,7 +713,7 @@ struct EngineState {
     started_at_unix: u64,
     reconnect_samples_ms: Vec<u64>,
     clipboard_latest: HashMap<String, ClipLatest>,
-    pending_file_offers: HashMap<String, tokio::sync::oneshot::Sender<bool>>,
+    pending_file_offers: HashMap<String, Vec<tokio::sync::oneshot::Sender<bool>>>,
     event_cv: Arc<Condvar>,
     idle_mode: bool,
 }
@@ -743,6 +747,7 @@ impl BrimdropEngine {
             FfiEventKind::TransferProgress
                 | FfiEventKind::FileSent
                 | FfiEventKind::FileReceived
+                | FfiEventKind::BatchCompleted
                 | FfiEventKind::TransferFailed
                 | FfiEventKind::TransferCancelled
         ) {
@@ -1213,10 +1218,37 @@ impl BrimdropEngine {
 
     fn failure_reason(err: &BrimdropError) -> (String, bool) {
         match err {
-            BrimdropError::TransferDeclined(r) => (r.clone(), false),
+            BrimdropError::TransferDeclined(r) => (normalize_decline_reason(r), false),
             BrimdropError::FileHashMismatch { .. } => (err.to_string(), false),
             _ => (err.to_string(), true),
         }
+    }
+
+    fn build_file_received_payload(
+        manifest: &FileManifest,
+        saved_path_str: &str,
+        striped: bool,
+    ) -> String {
+        let mut map = serde_json::Map::new();
+        map.insert("transfer_id".into(), serde_json::json!(manifest.transfer_id));
+        map.insert("file_name".into(), serde_json::json!(manifest.file_name));
+        map.insert("file_size".into(), serde_json::json!(manifest.file_size));
+        map.insert(
+            "sha256_hex".into(),
+            serde_json::json!(manifest.file_sha256_hex),
+        );
+        map.insert("saved_path".into(), serde_json::json!(saved_path_str));
+        map.insert("verified".into(), serde_json::json!(true));
+        if striped {
+            map.insert("striped".into(), serde_json::json!(true));
+        }
+        if let Some(ref rel) = manifest.relative_path {
+            map.insert("relative_path".into(), serde_json::json!(rel));
+        }
+        if let Some(ref bid) = manifest.batch_id {
+            map.insert("batch_id".into(), serde_json::json!(bid));
+        }
+        serde_json::Value::Object(map).to_string()
     }
 
     /// Accept gate for incoming files: auto-accepts when `trusted_auto_accept` is on (default),
@@ -1242,14 +1274,24 @@ impl BrimdropEngine {
                     let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
                     guard
                         .pending_file_offers
-                        .insert(manifest.transfer_id.clone(), tx);
-                    let payload_json = serde_json::json!({
-                        "transfer_id": manifest.transfer_id,
-                        "file_name": manifest.file_name,
-                        "file_size": manifest.file_size,
-                        "expires_in_secs": FILE_OFFER_TIMEOUT_SECS,
-                    })
-                    .to_string();
+                        .entry(manifest.transfer_id.clone())
+                        .or_default()
+                        .push(tx);
+                    let mut offer_map = serde_json::Map::new();
+                    offer_map.insert("transfer_id".into(), serde_json::json!(manifest.transfer_id));
+                    offer_map.insert("file_name".into(), serde_json::json!(manifest.file_name));
+                    offer_map.insert("file_size".into(), serde_json::json!(manifest.file_size));
+                    offer_map.insert(
+                        "expires_in_secs".into(),
+                        serde_json::json!(FILE_OFFER_TIMEOUT_SECS),
+                    );
+                    if let Some(ref rel) = manifest.relative_path {
+                        offer_map.insert("relative_path".into(), serde_json::json!(rel));
+                    }
+                    if let Some(ref bid) = manifest.batch_id {
+                        offer_map.insert("batch_id".into(), serde_json::json!(bid));
+                    }
+                    let payload_json = serde_json::Value::Object(offer_map).to_string();
                     Self::push_event_locked(
                         &mut guard,
                         &counter,
@@ -1265,12 +1307,17 @@ impl BrimdropEngine {
                 let decision =
                     tokio::time::timeout(Duration::from_secs(FILE_OFFER_TIMEOUT_SECS), rx).await;
                 if let Ok(mut guard) = state.lock() {
-                    guard.pending_file_offers.remove(&manifest.transfer_id);
+                    if let Some(waiters) = guard.pending_file_offers.get_mut(&manifest.transfer_id) {
+                        waiters.retain(|s| !s.is_closed());
+                        if waiters.is_empty() {
+                            guard.pending_file_offers.remove(&manifest.transfer_id);
+                        }
+                    }
                 }
                 match decision {
                     Ok(Ok(true)) => Ok(()),
-                    Ok(_) => Err("declined".to_string()),
-                    Err(_) => Err("timeout".to_string()),
+                    Ok(_) => Err("Declined by recipient".to_string()),
+                    Err(_) => Err("No response (timed out)".to_string()),
                 }
             })
         })
@@ -1428,17 +1475,32 @@ impl BrimdropEngine {
         &self,
         device_id: String,
         path: PathBuf,
+        shared_file: Option<Arc<std::fs::File>>,
         display_name: Option<String>,
     ) -> Result<TransferReceipt, FfiError> {
         let (route_id, conn) = self.require_files_route(&device_id)?;
 
-        let meta = std::fs::metadata(&path).ok();
-        if display_name.is_some() && !meta.as_ref().map(|m| m.is_file()).unwrap_or(false) {
-            return Err(FfiError::InvalidInput {
-                message: "descriptor is not a seekable regular file; stage a copy instead".into(),
-            });
-        }
-        let file_len = meta.map(|m| m.len()).unwrap_or(0);
+        let file_len = if let Some(ref f) = shared_file {
+            let meta = f.metadata().map_err(|e| FfiError::InvalidInput {
+                message: format!("cannot inspect file descriptor: {e}"),
+            })?;
+            if !meta.is_file() {
+                return Err(FfiError::InvalidInput {
+                    message: "descriptor is not a seekable regular file; stage a copy instead"
+                        .into(),
+                });
+            }
+            meta.len()
+        } else {
+            let meta = std::fs::metadata(&path).ok();
+            if display_name.is_some() && !meta.as_ref().map(|m| m.is_file()).unwrap_or(false) {
+                return Err(FfiError::InvalidInput {
+                    message: "descriptor is not a seekable regular file; stage a copy instead"
+                        .into(),
+                });
+            }
+            meta.map(|m| m.len()).unwrap_or(0)
+        };
         let raw_name = display_name.clone().unwrap_or_else(|| {
             path.file_name()
                 .and_then(|s| s.to_str())
@@ -1477,9 +1539,19 @@ impl BrimdropEngine {
         } else {
             DEFAULT_CHUNK_SIZE
         };
-        let prepared = match display_name.as_deref() {
-            Some(name) => FileSender::prepare_with_display_name(&path, chunk_size, name),
-            None => FileSender::prepare(&path, chunk_size, None),
+        let prepared = if let Some(file) = shared_file {
+            FileSender::prepare_from_file(
+                file,
+                chunk_size,
+                display_name.as_deref().unwrap_or(&raw_name),
+                None,
+                None,
+            )
+        } else {
+            match display_name.as_deref() {
+                Some(name) => FileSender::prepare_with_display_name(&path, chunk_size, name),
+                None => FileSender::prepare(&path, chunk_size, None),
+            }
         };
         let sender = match prepared {
             Ok(s) => s,
@@ -1506,7 +1578,7 @@ impl BrimdropEngine {
         let total_bytes = sender.manifest.file_size;
 
         let cancel_flag = Arc::new(AtomicBool::new(false));
-        if let Ok(mut guard) = self.state.lock() {
+        let peer_display_name = if let Ok(mut guard) = self.state.lock() {
             guard
                 .active_transfer_cancels
                 .insert(transfer_id.clone(), Arc::clone(&cancel_flag));
@@ -1523,7 +1595,49 @@ impl BrimdropEngine {
                     cancelled: false,
                 },
             );
-        }
+            guard
+                .sessions
+                .get(&device_id)
+                .map(|s| s.device_name.clone())
+                .unwrap_or_else(|| "recipient".into())
+        } else {
+            "recipient".into()
+        };
+
+        let state_w = Arc::clone(&self.state);
+        let counter_w = Arc::clone(&self.next_event_id);
+        let tid_w = transfer_id.clone();
+        let prep_w = prep_id.clone();
+        let dev_w = device_id.clone();
+        let route_w = route_id.clone();
+        let fname_w = file_name.clone();
+        let wait_body = format!("Waiting for {peer_display_name} to accept…");
+        let waiting_cb: TransferWaitingCallback = Arc::new(move || {
+            if let Ok(mut guard) = state_w.lock() {
+                let payload_json = serde_json::json!({
+                    "transfer_id": tid_w,
+                    "prep_id": prep_w,
+                    "file_name": fname_w,
+                    "direction": "outbound",
+                    "phase": "waiting_for_accept",
+                    "bytes_transferred": 0u64,
+                    "total_bytes": total_bytes,
+                    "throughput_mbps": 0.0,
+                    "eta_secs": 0u64,
+                })
+                .to_string();
+                Self::push_event_locked(
+                    &mut guard,
+                    &counter_w,
+                    FfiEventKind::TransferProgress,
+                    Some(dev_w.clone()),
+                    Some(route_w.clone()),
+                    Some(fname_w.clone()),
+                    Some(wait_body.clone()),
+                    Some(payload_json),
+                );
+            }
+        });
 
         let state_cb = Arc::clone(&self.state);
         let counter_cb = Arc::clone(&self.next_event_id);
@@ -1596,7 +1710,7 @@ impl BrimdropEngine {
 
         let send_res = if file_len >= 4 * 1024 * 1024 {
             self.runtime
-                .block_on(send_file_striped_over_connection_with_controls(
+                .block_on(send_file_striped_over_connection_with_hooks(
                     &conn,
                     &sender,
                     4,
@@ -1604,16 +1718,18 @@ impl BrimdropEngine {
                     false,
                     Some(Arc::clone(&cancel_flag)),
                     Some(progress_cb),
+                    Some(waiting_cb),
                 ))
         } else {
             self.runtime
-                .block_on(send_file_over_connection_with_controls(
+                .block_on(send_file_over_connection_with_hooks(
                     &conn,
                     &sender,
                     None,
                     false,
                     Some(Arc::clone(&cancel_flag)),
                     Some(progress_cb),
+                    Some(waiting_cb),
                 ))
         };
         let was_cancelled = cancel_flag.load(Ordering::Relaxed);
@@ -1737,6 +1853,275 @@ impl BrimdropEngine {
         })
     }
 
+    fn push_batch_preparing(
+        &self,
+        device_id: &str,
+        route_id: &str,
+        prep_id: &str,
+        label: &str,
+    ) {
+        if let Ok(mut guard) = self.state.lock() {
+            let payload_json = serde_json::json!({
+                "transfer_id": prep_id,
+                "prep_id": prep_id,
+                "file_name": label,
+                "direction": "outbound",
+                "phase": "preparing",
+                "bytes_transferred": 0u64,
+                "total_bytes": 0u64,
+                "throughput_mbps": 0.0,
+                "eta_secs": 0u64,
+            })
+            .to_string();
+            Self::push_event_locked(
+                &mut guard,
+                &self.next_event_id,
+                FfiEventKind::TransferProgress,
+                Some(device_id.to_string()),
+                Some(route_id.to_string()),
+                Some(label.to_string()),
+                Some("Preparing".into()),
+                Some(payload_json),
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn send_batch_impl(
+        &self,
+        device_id: String,
+        route_id: String,
+        conn: Connection,
+        batch: BatchManifest,
+        senders: Vec<FileSender>,
+        display_label: String,
+        prep_id: Option<String>,
+    ) -> Result<BatchTransferReceipt, FfiError> {
+        let batch_id = batch.batch_id.clone();
+        let total_bytes = batch.total_bytes;
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+
+        let peer_display_name = if let Ok(mut guard) = self.state.lock() {
+            guard
+                .active_transfer_cancels
+                .insert(batch_id.clone(), Arc::clone(&cancel_flag));
+            guard.active_transfer_progress.insert(
+                batch_id.clone(),
+                TransferProgressRecord {
+                    transfer_id: batch_id.clone(),
+                    device_id: device_id.clone(),
+                    file_name: display_label.clone(),
+                    bytes_transferred: 0,
+                    total_bytes,
+                    throughput_mbps: 0.0,
+                    eta_secs: 0,
+                    cancelled: false,
+                },
+            );
+            guard
+                .sessions
+                .get(&device_id)
+                .map(|s| s.device_name.clone())
+                .unwrap_or_else(|| "recipient".into())
+        } else {
+            "recipient".into()
+        };
+
+        let state_w = Arc::clone(&self.state);
+        let counter_w = Arc::clone(&self.next_event_id);
+        let bid_w = batch_id.clone();
+        let prep_w = prep_id.clone();
+        let dev_w = device_id.clone();
+        let route_w = route_id.clone();
+        let label_w = display_label.clone();
+        let wait_body = format!("Waiting for {peer_display_name} to accept…");
+        let waiting_cb: TransferWaitingCallback = Arc::new(move || {
+            if let Ok(mut guard) = state_w.lock() {
+                let payload_json = serde_json::json!({
+                    "transfer_id": bid_w,
+                    "batch_id": bid_w,
+                    "prep_id": prep_w,
+                    "file_name": label_w,
+                    "direction": "outbound",
+                    "phase": "waiting_for_accept",
+                    "bytes_transferred": 0u64,
+                    "total_bytes": total_bytes,
+                    "throughput_mbps": 0.0,
+                    "eta_secs": 0u64,
+                })
+                .to_string();
+                Self::push_event_locked(
+                    &mut guard,
+                    &counter_w,
+                    FfiEventKind::TransferProgress,
+                    Some(dev_w.clone()),
+                    Some(route_w.clone()),
+                    Some(label_w.clone()),
+                    Some(wait_body.clone()),
+                    Some(payload_json),
+                );
+            }
+        });
+
+        let state_cb = Arc::clone(&self.state);
+        let counter_cb = Arc::clone(&self.next_event_id);
+        let bid_cb = batch_id.clone();
+        let prep_cb = prep_id.clone();
+        let dev_cb = device_id.clone();
+        let route_cb = route_id.clone();
+        let label_cb = display_label.clone();
+        let progress_cb: TransferProgressCallback = Arc::new(move |done, total, mbps| {
+            let remaining_mb = total.saturating_sub(done) as f64 / 1_000_000.0;
+            let eta_secs = if mbps > 0.01 {
+                (remaining_mb / mbps).ceil() as u64
+            } else {
+                0
+            };
+            if let Ok(mut guard) = state_cb.lock() {
+                guard.active_transfer_progress.insert(
+                    bid_cb.clone(),
+                    TransferProgressRecord {
+                        transfer_id: bid_cb.clone(),
+                        device_id: dev_cb.clone(),
+                        file_name: label_cb.clone(),
+                        bytes_transferred: done,
+                        total_bytes: total,
+                        throughput_mbps: mbps,
+                        eta_secs,
+                        cancelled: false,
+                    },
+                );
+                let payload_json = serde_json::json!({
+                    "transfer_id": bid_cb,
+                    "batch_id": bid_cb,
+                    "prep_id": prep_cb,
+                    "file_name": label_cb,
+                    "direction": "outbound",
+                    "phase": "transferring",
+                    "bytes_transferred": done,
+                    "total_bytes": total,
+                    "throughput_mbps": (mbps * 10.0).round() / 10.0,
+                    "eta_secs": eta_secs,
+                })
+                .to_string();
+                Self::push_event_locked(
+                    &mut guard,
+                    &counter_cb,
+                    FfiEventKind::TransferProgress,
+                    Some(dev_cb.clone()),
+                    Some(route_cb.clone()),
+                    Some(label_cb.clone()),
+                    Some(format!("{:.1} MB/s", mbps)),
+                    Some(payload_json),
+                );
+            }
+        });
+
+        let batch_res = self.runtime.block_on(send_batch_over_connection_with_controls(
+            &conn,
+            &batch,
+            &senders,
+            6,
+            Some(Arc::clone(&cancel_flag)),
+            Some(progress_cb),
+            Some(waiting_cb),
+        ));
+
+        let was_cancelled = cancel_flag.load(Ordering::Relaxed);
+        let mut guard = self.lock_state()?;
+        guard.active_transfer_cancels.remove(&batch_id);
+        guard.active_transfer_progress.remove(&batch_id);
+
+        let summary = match batch_res {
+            Ok(s) => s,
+            Err(e) => {
+                let (reason, resumable) = Self::failure_reason(&e);
+                let conn_closed = conn.close_reason().is_some();
+                if conn_closed {
+                    Self::drop_peer_connection_locked(
+                        &mut guard,
+                        &self.next_event_id,
+                        &device_id,
+                        conn.stable_id(),
+                    );
+                }
+                Self::push_transfer_failed_locked(
+                    &mut guard,
+                    &self.next_event_id,
+                    &device_id,
+                    Some(route_id.clone()),
+                    &batch_id,
+                    prep_id.as_deref(),
+                    &display_label,
+                    "outbound",
+                    &reason,
+                    resumable,
+                );
+                if conn_closed {
+                    return Err(not_connected(&device_id));
+                }
+                return Err(e.into());
+            }
+        };
+
+        if was_cancelled && summary.files_completed < batch.total_files {
+            Self::push_event_locked(
+                &mut guard,
+                &self.next_event_id,
+                FfiEventKind::TransferCancelled,
+                Some(device_id),
+                Some(route_id.clone()),
+                Some(display_label),
+                Some("Batch transfer cancelled".into()),
+                Some(
+                    serde_json::json!({
+                        "transfer_id": batch_id,
+                        "batch_id": batch_id,
+                        "prep_id": prep_id,
+                        "direction": "outbound",
+                    })
+                    .to_string(),
+                ),
+            );
+        } else {
+            let payload_json = serde_json::json!({
+                "transfer_id": batch.batch_id,
+                "batch_id": batch.batch_id,
+                "prep_id": prep_id,
+                "file_name": display_label,
+                "total_files": batch.total_files,
+                "delivered_files": summary.files_completed,
+                "corrupt_files": summary.corrupt_files,
+                "total_bytes": batch.total_bytes,
+                "direction": "outbound",
+            })
+            .to_string();
+            Self::push_event_locked(
+                &mut guard,
+                &self.next_event_id,
+                FfiEventKind::BatchCompleted,
+                Some(device_id),
+                Some(route_id.clone()),
+                Some(display_label),
+                Some(format!(
+                    "{}/{} files, {} bytes",
+                    summary.files_completed, batch.total_files, batch.total_bytes
+                )),
+                Some(payload_json),
+            );
+        }
+        drop(guard);
+
+        Ok(BatchTransferReceipt {
+            batch_id: batch.batch_id,
+            total_files: batch.total_files,
+            total_bytes: batch.total_bytes,
+            delivered_files: summary.files_completed,
+            corrupt_files: summary.corrupt_files,
+            route_id,
+        })
+    }
+
     fn handle_incoming_connection(
         rt: tokio::runtime::Handle,
         conn: Connection,
@@ -1780,27 +2165,39 @@ impl BrimdropEngine {
 
                     // Demux multi-stream striped file transfers (0x06) with parallel SHA-256 verification.
                     if first[0] == WIRE_TAG_STRIPED_OFFER {
-                        let dirs = {
+                        let perm_check = {
                             let guard = match state_clone.lock() {
                                 Ok(g) => g,
                                 Err(_) => return,
                             };
                             if guard.sessions.get_active(&remote_clone).is_err() {
-                                return;
-                            }
-                            if let Ok(rid) = Self::resolve_active_route_id(&guard, &remote_clone) {
+                                Err("Device is not paired")
+                            } else if let Ok(rid) = Self::resolve_active_route_id(&guard, &remote_clone) {
                                 if guard
                                     .routes
                                     .check_permission(&remote_clone, &rid, ScopeKind::Files)
                                     .is_err()
                                 {
-                                    return;
+                                    Err("File transfers disabled on this route")
+                                } else {
+                                    Ok((
+                                        guard.data_dir.join("Received"),
+                                        guard.data_dir.join("Checkpoints"),
+                                    ))
                                 }
+                            } else {
+                                Ok((
+                                    guard.data_dir.join("Received"),
+                                    guard.data_dir.join("Checkpoints"),
+                                ))
                             }
-                            (
-                                guard.data_dir.join("Received"),
-                                guard.data_dir.join("Checkpoints"),
-                            )
+                        };
+                        let dirs = match perm_check {
+                            Ok(d) => d,
+                            Err(reason) => {
+                                let _ = write_decline(&mut send, reason).await;
+                                return;
+                            }
                         };
 
                         let Ok((stripe_count, manifest)) =
@@ -1914,16 +2311,11 @@ impl BrimdropEngine {
                                     .as_ref()
                                     .map(|p| p.to_string_lossy().into_owned())
                                     .unwrap_or_default();
-                                let payload_json = serde_json::json!({
-                                    "transfer_id": outcome.manifest.transfer_id,
-                                    "file_name": outcome.manifest.file_name,
-                                    "file_size": outcome.manifest.file_size,
-                                    "sha256_hex": outcome.manifest.file_sha256_hex,
-                                    "saved_path": saved_path_str,
-                                    "verified": true,
-                                    "striped": true,
-                                })
-                                .to_string();
+                                let payload_json = Self::build_file_received_payload(
+                                    &outcome.manifest,
+                                    &saved_path_str,
+                                    true,
+                                );
                                 if let Ok(mut guard) = state_clone.lock() {
                                     Self::push_event_locked(
                                         &mut guard,
@@ -1977,27 +2369,39 @@ impl BrimdropEngine {
 
                     // Demux single-stream binary file transfer streams (0x01) from WireEnvelopes (0x00).
                     if first[0] == WIRE_TAG_OFFER {
-                        let dirs = {
+                        let perm_check = {
                             let guard = match state_clone.lock() {
                                 Ok(g) => g,
                                 Err(_) => return,
                             };
                             if guard.sessions.get_active(&remote_clone).is_err() {
-                                return;
-                            }
-                            if let Ok(rid) = Self::resolve_active_route_id(&guard, &remote_clone) {
+                                Err("Device is not paired")
+                            } else if let Ok(rid) = Self::resolve_active_route_id(&guard, &remote_clone) {
                                 if guard
                                     .routes
                                     .check_permission(&remote_clone, &rid, ScopeKind::Files)
                                     .is_err()
                                 {
-                                    return;
+                                    Err("File transfers disabled on this route")
+                                } else {
+                                    Ok((
+                                        guard.data_dir.join("Received"),
+                                        guard.data_dir.join("Checkpoints"),
+                                    ))
                                 }
+                            } else {
+                                Ok((
+                                    guard.data_dir.join("Received"),
+                                    guard.data_dir.join("Checkpoints"),
+                                ))
                             }
-                            (
-                                guard.data_dir.join("Received"),
-                                guard.data_dir.join("Checkpoints"),
-                            )
+                        };
+                        let dirs = match perm_check {
+                            Ok(d) => d,
+                            Err(reason) => {
+                                let _ = write_decline(&mut send, reason).await;
+                                return;
+                            }
                         };
 
                         let state_recv_cb = Arc::clone(&state_clone);
@@ -2083,15 +2487,11 @@ impl BrimdropEngine {
                                     .as_ref()
                                     .map(|p| p.to_string_lossy().into_owned())
                                     .unwrap_or_default();
-                                let payload_json = serde_json::json!({
-                                    "transfer_id": outcome.manifest.transfer_id,
-                                    "file_name": outcome.manifest.file_name,
-                                    "file_size": outcome.manifest.file_size,
-                                    "sha256_hex": outcome.manifest.file_sha256_hex,
-                                    "saved_path": saved_path_str,
-                                    "verified": true,
-                                })
-                                .to_string();
+                                let payload_json = Self::build_file_received_payload(
+                                    &outcome.manifest,
+                                    &saved_path_str,
+                                    false,
+                                );
                                 if let Ok(mut guard) = state_clone.lock() {
                                     Self::push_event_locked(
                                         &mut guard,
@@ -2785,20 +3185,20 @@ impl BrimdropEngine {
         let routes = RouteManager::load_or_create(dir.join("routes.json"))?;
 
         let runtime = {
+            let workers = std::thread::available_parallelism()
+                .map(|n| n.get().clamp(2, 4))
+                .unwrap_or(4);
             #[cfg(target_os = "android")]
             {
                 tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(2)
-                    .max_blocking_threads(8)
+                    .worker_threads(workers)
+                    .max_blocking_threads(12)
                     .thread_keep_alive(Duration::from_secs(5))
                     .enable_all()
                     .build()
             }
             #[cfg(not(target_os = "android"))]
             {
-                let workers = std::thread::available_parallelism()
-                    .map(|n| n.get().clamp(2, 4))
-                    .unwrap_or(4);
                 tokio::runtime::Builder::new_multi_thread()
                     .worker_threads(workers)
                     .enable_all()
@@ -4288,13 +4688,21 @@ impl BrimdropEngine {
     /// Accepts or declines a pending `IncomingFileOffer` gated when auto-accept is disabled.
     /// Returns `true` if a waiting offer was resolved, `false` if it already expired or finished.
     pub fn respond_to_file_offer(&self, transfer_id: String, accept: bool) -> bool {
-        let tx = self
+        let senders = self
             .state
             .lock()
             .ok()
             .and_then(|mut g| g.pending_file_offers.remove(&transfer_id));
-        match tx {
-            Some(sender) => sender.send(accept).is_ok(),
+        match senders {
+            Some(waiters) => {
+                let mut resolved = false;
+                for tx in waiters {
+                    if tx.send(accept).is_ok() {
+                        resolved = true;
+                    }
+                }
+                resolved
+            }
             None => false,
         }
     }
@@ -4358,12 +4766,13 @@ impl BrimdropEngine {
         device_id: String,
         file_path: String,
     ) -> Result<TransferReceipt, FfiError> {
-        self.send_file_impl(device_id, PathBuf::from(file_path), None)
+        self.send_file_impl(device_id, PathBuf::from(file_path), None, None)
     }
 
     /// Sends a seekable file directly from an open Unix file descriptor (e.g. an Android SAF
-    /// `ParcelFileDescriptor`) without a staging copy. Duplicates `fd` internally so the caller
-    /// retains ownership of its descriptor.
+    /// `ParcelFileDescriptor`) without a staging copy. Duplicates `fd` internally into an owned
+    /// `Arc<File>` and streams concurrently via stateless `pread` (`FileExt::read_at`), never
+    /// re-opening `/proc/self/fd`.
     pub fn send_file_fd(
         &self,
         device_id: String,
@@ -4372,11 +4781,8 @@ impl BrimdropEngine {
     ) -> Result<TransferReceipt, FfiError> {
         #[cfg(unix)]
         {
-            let owned = dup_caller_fd(fd)?;
-            let path = reopenable_fd_path(&owned)?;
-            let res = self.send_file_impl(device_id, path, Some(display_name));
-            drop(owned);
-            res
+            let file = dup_caller_file(fd)?;
+            self.send_file_impl(device_id, PathBuf::new(), Some(file), Some(display_name))
         }
         #[cfg(not(unix))]
         {
@@ -4411,59 +4817,189 @@ impl BrimdropEngine {
     }
 
     /// Recursively transfers a folder over multiplexed QUIC streams while preserving its relative
-    /// directory tree (skipping symlinks & `.DS_Store`, strictly blocking path traversal).
+    /// directory tree (skipping symlinks & `.DS_Store`, strictly blocking path traversal) and
+    /// emitting live `TransferProgress` events.
     pub fn send_folder(
         &self,
         device_id: String,
         folder_path: String,
     ) -> Result<BatchTransferReceipt, FfiError> {
         let (route_id, conn) = self.require_files_route(&device_id)?;
-        let (batch, senders) = prepare_folder(&folder_path, DEFAULT_CHUNK_SIZE)?;
-        let summary = match self
-            .runtime
-            .block_on(send_batch_over_connection(&conn, &batch, &senders, 6))
-        {
-            Ok(s) => s,
+        let root_name = PathBuf::from(&folder_path)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(sanitize_file_name)
+            .unwrap_or_else(|| "Folder".to_string());
+        let prep_id = new_prep_id();
+        self.push_batch_preparing(&device_id, &route_id, &prep_id, &root_name);
+        let (batch, senders) = match prepare_folder(&folder_path, DEFAULT_CHUNK_SIZE) {
+            Ok(pair) => pair,
             Err(e) => {
-                if conn.close_reason().is_some() {
-                    if let Ok(mut guard) = self.state.lock() {
-                        Self::drop_peer_connection_locked(
-                            &mut guard,
-                            &self.next_event_id,
-                            &device_id,
-                            conn.stable_id(),
-                        );
-                    }
-                    return Err(not_connected(&device_id));
+                if let Ok(mut guard) = self.state.lock() {
+                    Self::push_transfer_failed_locked(
+                        &mut guard,
+                        &self.next_event_id,
+                        &device_id,
+                        Some(route_id.clone()),
+                        &prep_id,
+                        Some(&prep_id),
+                        &root_name,
+                        "outbound",
+                        &e.to_string(),
+                        false,
+                    );
                 }
                 return Err(e.into());
             }
         };
+        let label = format!("{root_name} ({} files)", batch.total_files);
+        self.send_batch_impl(device_id, route_id, conn, batch, senders, label, Some(prep_id))
+    }
 
-        if let Ok(mut guard) = self.state.lock() {
-            Self::push_event_locked(
-                &mut guard,
-                &self.next_event_id,
-                FfiEventKind::BatchCompleted,
-                Some(device_id),
-                Some(route_id.clone()),
-                Some(format!("Folder {} transferred", batch.batch_id)),
-                Some(format!(
-                    "{} files, {} bytes",
-                    batch.total_files, batch.total_bytes
-                )),
-                None,
-            );
+    /// Transfers a structure-preserving folder constructed from explicit entries (e.g. Android SAF
+    /// `OpenDocumentTree` file descriptors and/or local paths). Every `relative_path` is strictly
+    /// sanitized against path traversal (`..`, leading `/`, NUL bytes, drive prefixes, depth > 16).
+    /// `folder_name` is prepended as the root directory when non-empty.
+    pub fn send_folder_entries(
+        &self,
+        device_id: String,
+        folder_name: String,
+        entries: Vec<FfiFolderFileEntry>,
+    ) -> Result<BatchTransferReceipt, FfiError> {
+        let (route_id, conn) = self.require_files_route(&device_id)?;
+        if entries.is_empty() {
+            return Err(FfiError::InvalidInput {
+                message: "folder contains no transferable files".into(),
+            });
+        }
+        if entries.len() > MAX_FOLDER_FILES {
+            return Err(FfiError::InvalidInput {
+                message: format!("folder exceeds maximum of {MAX_FOLDER_FILES} files"),
+            });
+        }
+        let trimmed_root = folder_name.trim();
+        let root_prefix = if trimmed_root.is_empty() {
+            None
+        } else {
+            Some(sanitize_file_name(trimmed_root))
+        };
+        let display_root = root_prefix.clone().unwrap_or_else(|| "Folder".into());
+        let prep_id = new_prep_id();
+        self.push_batch_preparing(&device_id, &route_id, &prep_id, &display_root);
+
+        let batch_id = hex::encode(generate_random_bytes::<12>()?);
+        let mut senders = Vec::with_capacity(entries.len());
+        let mut manifests = Vec::with_capacity(entries.len());
+        let mut total_bytes = 0u64;
+
+        let prepare_res: Result<(), FfiError> = (|| {
+            for entry in entries {
+                let rel_checked =
+                    sanitize_relative_path(&entry.relative_path).map_err(|e| FfiError::InvalidInput {
+                        message: e.to_string(),
+                    })?;
+                let rel_norm = rel_checked.to_string_lossy().replace('\\', "/");
+                let full_rel_raw = match &root_prefix {
+                    Some(root) => format!("{root}/{rel_norm}"),
+                    None => rel_norm,
+                };
+                let full_rel_path =
+                    sanitize_relative_path(&full_rel_raw).map_err(|e| FfiError::InvalidInput {
+                        message: e.to_string(),
+                    })?;
+                let full_rel = full_rel_path.to_string_lossy().replace('\\', "/");
+                let leaf_name = full_rel_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(sanitize_file_name)
+                    .unwrap_or_else(|| "file.bin".to_string());
+
+                let sender = if let Some(raw_fd) = entry.fd {
+                    #[cfg(unix)]
+                    {
+                        let file = dup_caller_file(raw_fd)?;
+                        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+                        let chunk_size = if len >= 4 * 1024 * 1024 {
+                            LARGE_CHUNK_SIZE
+                        } else {
+                            DEFAULT_CHUNK_SIZE
+                        };
+                        FileSender::prepare_from_file(
+                            file,
+                            chunk_size,
+                            &leaf_name,
+                            Some(batch_id.clone()),
+                            Some(full_rel),
+                        )?
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        let _ = raw_fd;
+                        return Err(FfiError::InvalidInput {
+                            message: "Unix file descriptors are not supported on this platform"
+                                .into(),
+                        });
+                    }
+                } else if let Some(ref fpath) = entry.file_path {
+                    if fpath.trim().is_empty() {
+                        return Err(FfiError::InvalidInput {
+                            message: format!("empty file_path for folder entry '{full_rel}'"),
+                        });
+                    }
+                    let len = std::fs::metadata(fpath).map(|m| m.len()).unwrap_or(0);
+                    let chunk_size = if len >= 4 * 1024 * 1024 {
+                        LARGE_CHUNK_SIZE
+                    } else {
+                        DEFAULT_CHUNK_SIZE
+                    };
+                    FileSender::prepare_with_relative_path(
+                        fpath,
+                        chunk_size,
+                        Some(batch_id.clone()),
+                        Some(full_rel),
+                    )?
+                } else {
+                    return Err(FfiError::InvalidInput {
+                        message: format!(
+                            "folder entry '{}' must provide either fd or file_path",
+                            entry.relative_path
+                        ),
+                    });
+                };
+
+                total_bytes = total_bytes.saturating_add(sender.manifest.file_size);
+                manifests.push(sender.manifest.clone());
+                senders.push(sender);
+            }
+            Ok(())
+        })();
+
+        if let Err(err) = prepare_res {
+            if let Ok(mut guard) = self.state.lock() {
+                Self::push_transfer_failed_locked(
+                    &mut guard,
+                    &self.next_event_id,
+                    &device_id,
+                    Some(route_id.clone()),
+                    &prep_id,
+                    Some(&prep_id),
+                    &display_root,
+                    "outbound",
+                    &err.to_string(),
+                    false,
+                );
+            }
+            return Err(err);
         }
 
-        Ok(BatchTransferReceipt {
-            batch_id: batch.batch_id,
-            total_files: batch.total_files,
-            total_bytes: batch.total_bytes,
-            delivered_files: summary.files_completed,
-            corrupt_files: summary.corrupt_files,
-            route_id,
-        })
+        let batch = BatchManifest {
+            batch_id,
+            total_files: manifests.len() as u32,
+            total_bytes,
+            files: manifests,
+        };
+        let label = format!("{display_root} ({} files)", batch.total_files);
+        self.send_batch_impl(device_id, route_id, conn, batch, senders, label, Some(prep_id))
     }
 
     pub fn send_photo_batch(
@@ -4472,53 +5008,33 @@ impl BrimdropEngine {
         file_paths: Vec<String>,
     ) -> Result<BatchTransferReceipt, FfiError> {
         let (route_id, conn) = self.require_files_route(&device_id)?;
+        let count = file_paths.len();
+        let prep_label = format!("Photo Batch ({count} items)");
+        let prep_id = new_prep_id();
+        self.push_batch_preparing(&device_id, &route_id, &prep_id, &prep_label);
         let paths: Vec<PathBuf> = file_paths.into_iter().map(PathBuf::from).collect();
-        let (batch, senders) = prepare_batch(&paths, DEFAULT_CHUNK_SIZE)?;
-        let summary = match self
-            .runtime
-            .block_on(send_batch_over_connection(&conn, &batch, &senders, 6))
-        {
-            Ok(s) => s,
+        let (batch, senders) = match prepare_batch(&paths, DEFAULT_CHUNK_SIZE) {
+            Ok(pair) => pair,
             Err(e) => {
-                if conn.close_reason().is_some() {
-                    if let Ok(mut guard) = self.state.lock() {
-                        Self::drop_peer_connection_locked(
-                            &mut guard,
-                            &self.next_event_id,
-                            &device_id,
-                            conn.stable_id(),
-                        );
-                    }
-                    return Err(not_connected(&device_id));
+                if let Ok(mut guard) = self.state.lock() {
+                    Self::push_transfer_failed_locked(
+                        &mut guard,
+                        &self.next_event_id,
+                        &device_id,
+                        Some(route_id.clone()),
+                        &prep_id,
+                        Some(&prep_id),
+                        &prep_label,
+                        "outbound",
+                        &e.to_string(),
+                        false,
+                    );
                 }
                 return Err(e.into());
             }
         };
-
-        if let Ok(mut guard) = self.state.lock() {
-            Self::push_event_locked(
-                &mut guard,
-                &self.next_event_id,
-                FfiEventKind::BatchCompleted,
-                Some(device_id),
-                Some(route_id.clone()),
-                Some(format!("Batch {} transferred", batch.batch_id)),
-                Some(format!(
-                    "{} files, {} bytes",
-                    batch.total_files, batch.total_bytes
-                )),
-                None,
-            );
-        }
-
-        Ok(BatchTransferReceipt {
-            batch_id: batch.batch_id,
-            total_files: batch.total_files,
-            total_bytes: batch.total_bytes,
-            delivered_files: summary.files_completed,
-            corrupt_files: summary.corrupt_files,
-            route_id,
-        })
+        let label = format!("Photo Batch ({} items)", batch.total_files);
+        self.send_batch_impl(device_id, route_id, conn, batch, senders, label, Some(prep_id))
     }
 
     pub fn poll_events(&self) -> Vec<CoreEvent> {
@@ -5643,6 +6159,412 @@ mod tests {
         phone.exit_idle_mode();
         phone.connect_device(mac_id).unwrap();
         assert_eq!(phone.connection_status().state, FfiConnectionState::Connected);
+
+        mac.stop().unwrap();
+        phone.stop().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn four_stripe_pread_send_file_fd_large_file_sha256_verified() {
+        use std::io::{Seek, SeekFrom};
+        use std::os::fd::AsRawFd;
+
+        let dir_mac = tempdir().unwrap();
+        let dir_phone = tempdir().unwrap();
+        let src_dir = tempdir().unwrap();
+        let (mac, phone, mac_id, _phone_id) = pair_two_engines(dir_mac.path(), dir_phone.path());
+
+        // > 4 MiB triggers 4-stripe parallel transfer with LARGE_CHUNK_SIZE (1 MiB) + trailing partial chunk.
+        let payload_len = 6 * 1024 * 1024 + 4099usize;
+        let payload: Vec<u8> = (0..payload_len)
+            .map(|i| ((i.wrapping_mul(97) ^ (i >> 5) ^ 0xA3) & 0xff) as u8)
+            .collect();
+        let src_path = src_dir.path().join("camera_4k.mp4");
+        std::fs::write(&src_path, &payload).unwrap();
+
+        // Seek caller FD to a non-zero offset to prove stateless `pread` across 4 stripes
+        // neither corrupts offsets nor depends on /proc/self/fd re-opens.
+        let mut fd_file = std::fs::File::open(&src_path).unwrap();
+        fd_file.seek(SeekFrom::Start(999_999)).unwrap();
+
+        let receipt = phone
+            .send_file_fd(mac_id, fd_file.as_raw_fd(), "camera_4k.mp4".into())
+            .unwrap();
+        assert!(receipt.delivered, "6 MiB 4-stripe FD send must succeed");
+        assert_eq!(receipt.file_size, payload_len as u64);
+        assert_eq!(receipt.file_name, "camera_4k.mp4");
+
+        // Caller's FD remains open and untouched at its original seek offset.
+        assert_eq!(fd_file.stream_position().unwrap(), 999_999);
+
+        let recv_ev = wait_for_event(&mac, FfiEventKind::FileReceived, Duration::from_secs(6))
+            .expect("Mac must receive 4-stripe FD file");
+        let meta: serde_json::Value =
+            serde_json::from_str(recv_ev.payload_json.as_deref().unwrap()).unwrap();
+        assert_eq!(meta["striped"], serde_json::json!(true));
+        assert_eq!(meta["verified"], serde_json::json!(true));
+        assert_eq!(meta["sha256_hex"], serde_json::json!(receipt.sha256_hex));
+        // Single non-folder file must NOT carry a bogus null relative_path key.
+        assert!(meta.get("relative_path").is_none());
+
+        let saved_path = PathBuf::from(recv_ev.body.unwrap());
+        assert_eq!(std::fs::read(&saved_path).unwrap(), payload);
+
+        mac.stop().unwrap();
+        phone.stop().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auto_accept_off_waits_5s_without_premature_failure_emits_waiting_phase_and_clean_decline() {
+        use std::os::fd::AsRawFd;
+
+        let dir_mac = tempdir().unwrap();
+        let dir_phone = tempdir().unwrap();
+        let src_dir = tempdir().unwrap();
+        let (mac, phone, mac_id, phone_id) = pair_two_engines(dir_mac.path(), dir_phone.path());
+
+        // Disable auto-accept on Mac (Android -> Mac manual accept scenario).
+        mac.set_trusted_auto_accept(phone_id, false).unwrap();
+
+        let payload_len = 5 * 1024 * 1024 + 512usize;
+        let payload: Vec<u8> = (0..payload_len)
+            .map(|i| ((i.wrapping_mul(41) ^ (i >> 6)) & 0xff) as u8)
+            .collect();
+        let src_path = src_dir.path().join("delayed_accept.bin");
+        std::fs::write(&src_path, &payload).unwrap();
+
+        // 1. Wait 5.5s on Mac before accepting -> phone MUST emit waiting_for_accept,
+        // MUST NOT fail prematurely, and MUST complete with SHA-256 verification!
+        let phone_c = Arc::clone(&phone);
+        let mac_id_c = mac_id.clone();
+        let src_c = src_path.clone();
+        let send_thread = std::thread::spawn(move || {
+            let f = std::fs::File::open(&src_c).unwrap();
+            phone_c.send_file_fd(mac_id_c, f.as_raw_fd(), "delayed_accept.bin".into())
+        });
+
+        let offer_ev = wait_for_event(
+            &mac,
+            FfiEventKind::IncomingFileOffer,
+            Duration::from_secs(4),
+        )
+        .expect("Mac must emit IncomingFileOffer");
+        let offer_meta: serde_json::Value =
+            serde_json::from_str(offer_ev.payload_json.as_deref().unwrap()).unwrap();
+        let offer_tid = offer_meta["transfer_id"].as_str().unwrap().to_string();
+
+        // Verify phone emitted waiting_for_accept phase right after sending the offer.
+        let mut saw_waiting = false;
+        let wait_check_deadline = Instant::now() + Duration::from_secs(3);
+        while !saw_waiting && Instant::now() < wait_check_deadline {
+            for ev in phone.poll_events() {
+                assert_ne!(
+                    ev.kind,
+                    FfiEventKind::TransferFailed,
+                    "Phone must NOT fail while waiting for Mac accept: {ev:?}"
+                );
+                if ev.kind == FfiEventKind::TransferProgress {
+                    if let Some(p) = ev.payload_json.as_deref() {
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(p) {
+                            if v["phase"] == serde_json::json!("waiting_for_accept") {
+                                saw_waiting = true;
+                                assert!(
+                                    ev.body.as_deref().unwrap_or("").contains("Waiting for"),
+                                    "waiting_for_accept body should mention Waiting for, got {:?}",
+                                    ev.body
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            if !saw_waiting {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        assert!(
+            saw_waiting,
+            "Phone must emit TransferProgress with phase=waiting_for_accept"
+        );
+
+        // Hold Mac decision for 5.5 seconds — verify phone stays healthy with zero failures.
+        let hold_until = Instant::now() + Duration::from_millis(5500);
+        while Instant::now() < hold_until {
+            for ev in phone.poll_events() {
+                assert_ne!(
+                    ev.kind,
+                    FfiEventKind::TransferFailed,
+                    "Premature TransferFailed during 5.5s accept wait: {ev:?}"
+                );
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+
+        // Now accept on Mac -> transfer completes cleanly with SHA-256 match!
+        assert!(mac.respond_to_file_offer(offer_tid, true));
+        let receipt = send_thread.join().unwrap().unwrap();
+        assert!(receipt.delivered);
+        let recv_ev = wait_for_event(&mac, FfiEventKind::FileReceived, Duration::from_secs(8))
+            .expect("Mac must emit FileReceived after delayed accept");
+        assert_eq!(std::fs::read(recv_ev.body.unwrap()).unwrap(), payload);
+
+        // Drain residual events before testing decline.
+        let _ = phone.poll_events();
+        let _ = mac.poll_events();
+
+        // 2. Wait 1s then Decline on Mac -> phone gets clean "Declined by recipient" reason!
+        let decline_path = src_dir.path().join("will_decline.bin");
+        std::fs::write(&decline_path, vec![0x77u8; 256 * 1024]).unwrap();
+        let phone_c = Arc::clone(&phone);
+        let mac_id_c = mac_id.clone();
+        let decline_c = decline_path.clone();
+        let decline_thread = std::thread::spawn(move || {
+            let f = std::fs::File::open(&decline_c).unwrap();
+            phone_c.send_file_fd(mac_id_c, f.as_raw_fd(), "will_decline.bin".into())
+        });
+
+        let offer_ev2 = wait_for_event(
+            &mac,
+            FfiEventKind::IncomingFileOffer,
+            Duration::from_secs(4),
+        )
+        .expect("Mac must emit second IncomingFileOffer");
+        let offer_meta2: serde_json::Value =
+            serde_json::from_str(offer_ev2.payload_json.as_deref().unwrap()).unwrap();
+        let offer_tid2 = offer_meta2["transfer_id"].as_str().unwrap().to_string();
+
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(mac.respond_to_file_offer(offer_tid2, false));
+
+        let send_err = decline_thread.join().unwrap().unwrap_err();
+        assert!(
+            matches!(
+                send_err,
+                FfiError::TransferError { ref message } if message == "Declined by recipient"
+            ),
+            "expected clean 'Declined by recipient' error, got {send_err:?}"
+        );
+        let fail_ev = wait_for_event(&phone, FfiEventKind::TransferFailed, Duration::from_secs(4))
+            .expect("Phone must emit TransferFailed on decline");
+        let fail_meta: serde_json::Value =
+            serde_json::from_str(fail_ev.payload_json.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            fail_meta["reason"],
+            serde_json::json!("Declined by recipient")
+        );
+        assert_eq!(fail_meta["resumable"], serde_json::json!(false));
+
+        mac.stop().unwrap();
+        phone.stop().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn send_folder_entries_unix_fd_and_hybrid_preserves_nested_paths_and_emits_progress() {
+        use std::os::fd::AsRawFd;
+
+        let dir_mac = tempdir().unwrap();
+        let dir_phone = tempdir().unwrap();
+        let src_dir = tempdir().unwrap();
+        let (mac, phone, mac_id, phone_id) = pair_two_engines(dir_mac.path(), dir_phone.path());
+
+        let f1_path = src_dir.path().join("file1.bin");
+        let f2_path = src_dir.path().join("notes.txt");
+        let f3_path = src_dir.path().join("clip.dat");
+        let f1_bytes: Vec<u8> = (0..512 * 1024usize).map(|i| (i.wrapping_mul(17) & 0xff) as u8).collect();
+        let f2_bytes = b"Kyoto itinerary: Fushimi Inari at sunrise".to_vec();
+        let f3_bytes: Vec<u8> = (0..128 * 1024usize).map(|i| (i.wrapping_mul(31) & 0xff) as u8).collect();
+        std::fs::write(&f1_path, &f1_bytes).unwrap();
+        std::fs::write(&f2_path, &f2_bytes).unwrap();
+        std::fs::write(&f3_path, &f3_bytes).unwrap();
+
+        // 1. Strict path-traversal validation blocks unsafe relative paths!
+        for bad_rel in ["../escape.txt", "/etc/passwd", "sub/../../evil.bin", "C:/Windows/win.ini"] {
+            let err = phone
+                .send_folder_entries(
+                    mac_id.clone(),
+                    "TripAlbum".into(),
+                    vec![FfiFolderFileEntry {
+                        relative_path: bad_rel.into(),
+                        file_path: Some(f2_path.to_string_lossy().into_owned()),
+                        fd: None,
+                    }],
+                )
+                .expect_err("unsafe relative_path must be rejected");
+            assert!(
+                matches!(err, FfiError::InvalidInput { .. }),
+                "expected InvalidInput for '{bad_rel}', got {err:?}"
+            );
+        }
+        let _ = phone.poll_events();
+
+        // 2. Android -> Mac: send_folder_entries using real Unix FDs + hybrid disk path!
+        let f1_handle = std::fs::File::open(&f1_path).unwrap();
+        let f2_handle = std::fs::File::open(&f2_path).unwrap();
+        let entries = vec![
+            FfiFolderFileEntry {
+                relative_path: "sub/dir/file.bin".into(),
+                file_path: None,
+                fd: Some(f1_handle.as_raw_fd()),
+            },
+            FfiFolderFileEntry {
+                relative_path: "notes.txt".into(),
+                file_path: None,
+                fd: Some(f2_handle.as_raw_fd()),
+            },
+            FfiFolderFileEntry {
+                relative_path: "sub/media/clip.dat".into(),
+                file_path: Some(f3_path.to_string_lossy().into_owned()),
+                fd: None,
+            },
+        ];
+
+        // Observe live outbound TransferProgress events concurrently before BatchCompleted coalesces them.
+        let saw_progress = Arc::new(AtomicBool::new(false));
+        let stop_poll = Arc::new(AtomicBool::new(false));
+        let saw_batch_completed = Arc::new(AtomicBool::new(false));
+        let phone_poller = Arc::clone(&phone);
+        let saw_p = Arc::clone(&saw_progress);
+        let saw_bc = Arc::clone(&saw_batch_completed);
+        let stop_p = Arc::clone(&stop_poll);
+        let observed_batch_ids = Arc::new(Mutex::new(Vec::<String>::new()));
+        let obs_b = Arc::clone(&observed_batch_ids);
+        let poll_handle = std::thread::spawn(move || {
+            while !stop_p.load(Ordering::Relaxed) {
+                for ev in phone_poller.poll_events() {
+                    if ev.kind == FfiEventKind::TransferProgress {
+                        saw_p.store(true, Ordering::Relaxed);
+                    }
+                    if ev.kind == FfiEventKind::BatchCompleted {
+                        if let Some(bid) = ev
+                            .payload_json
+                            .as_deref()
+                            .and_then(|p| serde_json::from_str::<serde_json::Value>(p).ok())
+                            .and_then(|v| v["batch_id"].as_str().map(ToString::to_string))
+                        {
+                            obs_b.lock().unwrap().push(bid);
+                        }
+                        saw_bc.store(true, Ordering::Relaxed);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+
+        let receipt = phone
+            .send_folder_entries(mac_id, "TripAlbum".into(), entries)
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(40));
+        stop_poll.store(true, Ordering::Relaxed);
+        poll_handle.join().unwrap();
+        for ev in phone.poll_events() {
+            if ev.kind == FfiEventKind::TransferProgress {
+                saw_progress.store(true, Ordering::Relaxed);
+            }
+            if ev.kind == FfiEventKind::BatchCompleted {
+                if let Some(bid) = ev
+                    .payload_json
+                    .as_deref()
+                    .and_then(|p| serde_json::from_str::<serde_json::Value>(p).ok())
+                    .and_then(|v| v["batch_id"].as_str().map(ToString::to_string))
+                {
+                    observed_batch_ids.lock().unwrap().push(bid);
+                }
+                saw_batch_completed.store(true, Ordering::Relaxed);
+            }
+        }
+
+        assert_eq!(receipt.total_files, 3);
+        assert_eq!(receipt.delivered_files, 3);
+        assert_eq!(receipt.corrupt_files, 0);
+        assert_eq!(
+            receipt.total_bytes,
+            (f1_bytes.len() + f2_bytes.len() + f3_bytes.len()) as u64
+        );
+        assert!(
+            saw_progress.load(Ordering::Relaxed),
+            "send_folder_entries must emit live TransferProgress events"
+        );
+        assert!(
+            saw_batch_completed.load(Ordering::Relaxed)
+                && observed_batch_ids.lock().unwrap().contains(&receipt.batch_id),
+            "Phone must emit BatchCompleted with batch_id"
+        );
+
+        // Mac must emit 3 FileReceived events, each carrying its full nested relative_path & batch_id!
+        let mut received_rel_paths = std::collections::BTreeSet::new();
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while received_rel_paths.len() < 3 && Instant::now() < deadline {
+            for ev in mac.poll_events() {
+                if ev.kind == FfiEventKind::FileReceived {
+                    let meta: serde_json::Value =
+                        serde_json::from_str(ev.payload_json.as_deref().unwrap()).unwrap();
+                    assert_eq!(meta["batch_id"], serde_json::json!(receipt.batch_id));
+                    let rel = meta["relative_path"]
+                        .as_str()
+                        .expect("FileReceived must include relative_path for folder transfers")
+                        .to_string();
+                    received_rel_paths.insert(rel);
+                }
+            }
+            if received_rel_paths.len() < 3 {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        assert_eq!(
+            received_rel_paths,
+            [
+                "TripAlbum/notes.txt".to_string(),
+                "TripAlbum/sub/dir/file.bin".to_string(),
+                "TripAlbum/sub/media/clip.dat".to_string(),
+            ]
+            .into_iter()
+            .collect()
+        );
+
+        let mac_recv = PathBuf::from(mac.received_files_dir());
+        assert_eq!(
+            std::fs::read(mac_recv.join("TripAlbum/sub/dir/file.bin")).unwrap(),
+            f1_bytes
+        );
+        assert_eq!(
+            std::fs::read(mac_recv.join("TripAlbum/notes.txt")).unwrap(),
+            f2_bytes
+        );
+        assert_eq!(
+            std::fs::read(mac_recv.join("TripAlbum/sub/media/clip.dat")).unwrap(),
+            f3_bytes
+        );
+
+        // 3. Mac -> Android: send_folder also includes relative_path & batch_id in phone's FileReceived!
+        let mac_folder = src_dir.path().join("MacExport");
+        std::fs::create_dir_all(mac_folder.join("Nested")).unwrap();
+        std::fs::write(mac_folder.join("Nested/readme.md"), b"Hello Android").unwrap();
+        let mac_receipt = mac
+            .send_folder(phone_id, mac_folder.to_string_lossy().into_owned())
+            .unwrap();
+        assert_eq!(mac_receipt.delivered_files, 1);
+        let phone_rx = wait_for_event(&phone, FfiEventKind::FileReceived, Duration::from_secs(5))
+            .expect("Phone must receive Mac folder file");
+        let phone_meta: serde_json::Value =
+            serde_json::from_str(phone_rx.payload_json.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            phone_meta["relative_path"],
+            serde_json::json!("MacExport/Nested/readme.md")
+        );
+        assert_eq!(
+            phone_meta["batch_id"],
+            serde_json::json!(mac_receipt.batch_id)
+        );
+        assert_eq!(
+            std::fs::read(
+                PathBuf::from(phone.received_files_dir()).join("MacExport/Nested/readme.md")
+            )
+            .unwrap(),
+            b"Hello Android"
+        );
 
         mac.stop().unwrap();
         phone.stop().unwrap();

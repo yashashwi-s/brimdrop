@@ -33,6 +33,34 @@ object ReceivedFileExporter {
     private const val PREFS_NAME = "brimdrop_user_prefs"
     private const val KEY_CUSTOM_SAVE_TREE_URI = "custom_save_tree_uri"
     private const val KEY_CUSTOM_SAVE_LABEL = "custom_save_tree_label"
+    private const val MAX_SUBDIR_DEPTH = 12
+    private const val MAX_SUBDIR_SEGMENT_LENGTH = 100
+
+    /**
+     * Extracts safe nested directory segments from a received file's `relative_path`
+     * (dropping the trailing filename component). Fail-closed on traversal (`..`), drive
+     * prefixes (`:`), control characters / NUL bytes, or overlong segments (>100 chars),
+     * and caps total nesting depth at 12 levels.
+     */
+    fun sanitizeRelativeSubdirs(relativePath: String?): List<String> {
+        if (relativePath.isNullOrBlank()) return emptyList()
+        if (relativePath.any { it.code < 0x20 || it.code == 0x7F }) return emptyList()
+        val normalized = relativePath.replace('\\', '/').trim('/')
+        if (normalized.isEmpty()) return emptyList()
+        val parts = normalized.split('/')
+        if (parts.size <= 1) return emptyList()
+        val rawDirs = parts.dropLast(1)
+        val safe = ArrayList<String>(rawDirs.size.coerceAtMost(MAX_SUBDIR_DEPTH))
+        for (raw in rawDirs) {
+            val seg = raw.trim()
+            if (seg.isEmpty() || seg == ".") continue
+            if (seg == ".." || seg.contains(':')) return emptyList()
+            if (seg.length > MAX_SUBDIR_SEGMENT_LENGTH) return emptyList()
+            safe.add(seg)
+            if (safe.size >= MAX_SUBDIR_DEPTH) break
+        }
+        return safe
+    }
 
     fun hasCustomSaveFolder(context: Context): Boolean =
         !context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -88,6 +116,7 @@ object ReceivedFileExporter {
         context: Context,
         sourcePath: String?,
         displayName: String,
+        relativePath: String? = null,
     ): ExportedReceivedFile? {
         val safeName = displayName.substringAfterLast('/').substringAfterLast('\\').ifBlank { "received_file" }
         val mimeType = guessMimeType(safeName)
@@ -98,9 +127,10 @@ object ReceivedFileExporter {
         if (!sourceFile.exists() || !sourceFile.isFile) {
             return null
         }
+        val subdirs = sanitizeRelativeSubdirs(relativePath)
 
         // Respect user-chosen SAF save folder if configured.
-        val customUri = exportViaCustomTree(context, sourceFile, safeName, mimeType)
+        val customUri = exportViaCustomTree(context, sourceFile, safeName, mimeType, subdirs)
         if (customUri != null) {
             runCatching { sourceFile.delete() }
             return ExportedReceivedFile(
@@ -112,7 +142,7 @@ object ReceivedFileExporter {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val exportedUri = exportViaMediaStore(context, sourceFile, safeName, mimeType)
+            val exportedUri = exportViaMediaStore(context, sourceFile, safeName, mimeType, subdirs)
             if (exportedUri != null) {
                 runCatching { sourceFile.delete() }
                 return ExportedReceivedFile(
@@ -123,7 +153,7 @@ object ReceivedFileExporter {
                 )
             }
         } else {
-            val exportedFile = exportViaLegacyDownloads(sourceFile, safeName)
+            val exportedFile = exportViaLegacyDownloads(sourceFile, safeName, subdirs)
             if (exportedFile != null) {
                 runCatching { sourceFile.delete() }
                 return ExportedReceivedFile(
@@ -196,24 +226,39 @@ object ReceivedFileExporter {
         sourceFile: File,
         displayName: String,
         mimeType: String,
+        subdirs: List<String>,
     ): Uri? {
         val rawTree = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_CUSTOM_SAVE_TREE_URI, null)
             ?.takeIf { it.isNotBlank() }
             ?: return null
         return try {
+            val resolver = context.contentResolver
             val treeUri = Uri.parse(rawTree)
-            val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(
-                treeUri,
-                DocumentsContract.getTreeDocumentId(treeUri),
-            )
+            var currentDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            for (segment in subdirs) {
+                val existingId = findChildDirectoryId(context, treeUri, currentDocId, segment)
+                currentDocId = if (existingId != null) {
+                    existingId
+                } else {
+                    val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, currentDocId)
+                    val createdDirUri = DocumentsContract.createDocument(
+                        resolver,
+                        parentUri,
+                        DocumentsContract.Document.MIME_TYPE_DIR,
+                        segment,
+                    ) ?: return null
+                    DocumentsContract.getDocumentId(createdDirUri)
+                }
+            }
+            val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, currentDocId)
             val createdUri = DocumentsContract.createDocument(
-                context.contentResolver,
+                resolver,
                 parentDocUri,
                 mimeType,
                 displayName,
             ) ?: return null
-            val outStream = context.contentResolver.openOutputStream(createdUri)
+            val outStream = resolver.openOutputStream(createdUri)
                 ?: throw IllegalStateException("openOutputStream returned null for custom tree")
             FileInputStream(sourceFile).use { input ->
                 outStream.use { output ->
@@ -233,18 +278,53 @@ object ReceivedFileExporter {
         }
     }
 
+    private fun findChildDirectoryId(
+        context: Context,
+        treeUri: Uri,
+        parentDocId: String,
+        directoryName: String,
+    ): String? {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+        )
+        return runCatching {
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx) else null
+                    val name = if (nameIdx >= 0) cursor.getString(nameIdx) else null
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR && name == directoryName) {
+                        return@use if (idIdx >= 0) cursor.getString(idIdx) else null
+                    }
+                }
+                null
+            }
+        }.getOrNull()
+    }
+
     private fun exportViaMediaStore(
         context: Context,
         sourceFile: File,
         displayName: String,
         mimeType: String,
+        subdirs: List<String>,
     ): Uri? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         val resolver = context.contentResolver
+        val relDir = if (subdirs.isEmpty()) {
+            "${Environment.DIRECTORY_DOWNLOADS}/Brimdrop"
+        } else {
+            "${Environment.DIRECTORY_DOWNLOADS}/Brimdrop/${subdirs.joinToString("/")}"
+        }
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, displayName)
             put(MediaStore.Downloads.MIME_TYPE, mimeType)
-            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Brimdrop")
+            put(MediaStore.Downloads.RELATIVE_PATH, relDir)
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = runCatching {
@@ -278,10 +358,14 @@ object ReceivedFileExporter {
     }
 
     @Suppress("DEPRECATION")
-    private fun exportViaLegacyDownloads(sourceFile: File, displayName: String): File? {
+    private fun exportViaLegacyDownloads(
+        sourceFile: File,
+        displayName: String,
+        subdirs: List<String>,
+    ): File? {
         return try {
             val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            val targetDir = File(downloads, "Brimdrop")
+            val targetDir = subdirs.fold(File(downloads, "Brimdrop")) { acc, seg -> File(acc, seg) }
             if (!targetDir.exists() && !targetDir.mkdirs()) return null
             var candidate = File(targetDir, displayName)
             if (candidate.exists()) {

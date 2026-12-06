@@ -761,4 +761,221 @@ final class CoreBridgeIntegrationTests: XCTestCase {
         XCTAssertEqual(TransferItemStatus.queued.label, "Queued")
         XCTAssertFalse(TransferItemStatus.queued.isTerminalSuccess)
     }
+
+    func testWaitingForAcceptPhaseAnd75SecondStallExemption() async throws {
+        let bridge = CoreBridge(
+            dataDir: tempDir.path,
+            deviceName: "WaitAccept Mac",
+            enableSystemObservers: false
+        )
+
+        let waitProg = CoreEvent(
+            eventId: 601,
+            timestampUnix: UInt64(Date().timeIntervalSince1970),
+            kind: .transferProgress,
+            deviceId: "peer-1",
+            routeId: "lan",
+            title: "presentation.key",
+            body: "Waiting for Pixel 9 to accept…",
+            payloadJson: #"{"transfer_id":"xfer-wait-1","prep_id":"prep-wait-1","file_name":"presentation.key","direction":"outbound","phase":"waiting_for_accept","bytes_transferred":0,"total_bytes":5000000,"throughput_mbps":0,"eta_secs":0}"#
+        )
+        bridge.processEngineEvent(waitProg)
+
+        let row = try XCTUnwrap(bridge.transfers.first(where: { $0.id == "xfer-wait-1" }))
+        XCTAssertEqual(row.phase, .waitingForAccept)
+        XCTAssertFalse(row.isPreparing)
+        XCTAssertTrue(row.status.isInProgress)
+
+        // Exempt from standard 30s stall timeout (still waiting at 35s and 65s)
+        bridge.reapStalledTransfers(now: Date().addingTimeInterval(35), timeout: 30)
+        XCTAssertTrue(
+            bridge.transfers.first(where: { $0.id == "xfer-wait-1" })?.status.isInProgress == true,
+            "waiting_for_accept must not be reaped at 35s"
+        )
+
+        bridge.reapStalledTransfers(now: Date().addingTimeInterval(65), timeout: 30)
+        XCTAssertTrue(
+            bridge.transfers.first(where: { $0.id == "xfer-wait-1" })?.status.isInProgress == true,
+            "waiting_for_accept must not be reaped at 65s"
+        )
+
+        // Reaped cleanly after 75s safety bound
+        bridge.reapStalledTransfers(now: Date().addingTimeInterval(80), timeout: 30)
+        XCTAssertEqual(
+            bridge.transfers.first(where: { $0.id == "xfer-wait-1" })?.status,
+            .failed(reason: "Stalled")
+        )
+    }
+
+    func testRelativePathSanitizationAndOffMainNestedFolderRelocation() async throws {
+        // 1. Strict sanitization rules
+        XCTAssertEqual(
+            CoreBridge.sanitizedRelativePathComponents("TripAlbum/Day1/IMG_01.jpg"),
+            ["TripAlbum", "Day1", "IMG_01.jpg"]
+        )
+        XCTAssertEqual(CoreBridge.sanitizedRelativePathComponents("../evil.txt"), [])
+        XCTAssertEqual(CoreBridge.sanitizedRelativePathComponents("TripAlbum/../evil.txt"), [])
+        XCTAssertEqual(CoreBridge.sanitizedRelativePathComponents("./a.txt"), [])
+        XCTAssertEqual(CoreBridge.sanitizedRelativePathComponents("/etc/passwd"), [])
+        XCTAssertEqual(CoreBridge.sanitizedRelativePathComponents("a\\b.txt"), [])
+        XCTAssertEqual(CoreBridge.sanitizedRelativePathComponents("C:/evil.txt"), [])
+        XCTAssertEqual(CoreBridge.sanitizedRelativePathComponents("a\0b.txt"), [])
+        XCTAssertEqual(CoreBridge.sanitizedRelativePathComponents("a//b.txt"), [])
+
+        // 2. End-to-end off-main-actor nested folder relocation on .fileReceived
+        let bridge = CoreBridge(
+            dataDir: tempDir.path,
+            deviceName: "Relocate Mac",
+            enableSystemObservers: false
+        )
+
+        let sourceDir = tempDir.appendingPathComponent("StagingSource", isDirectory: true)
+        let customSaveDir = tempDir.appendingPathComponent("CustomDownloads", isDirectory: true)
+        try FileManager.default.createDirectory(at: sourceDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: customSaveDir, withIntermediateDirectories: true)
+        bridge.setCustomSaveFolderForTesting(customSaveDir)
+
+        let payloadBytes = Data("nested folder payload bytes".utf8)
+        let stagedFile = sourceDir.appendingPathComponent("IMG_01.jpg")
+        try payloadBytes.write(to: stagedFile)
+
+        let payloadJson = """
+        {"transfer_id":"xfer-nested-1","file_name":"IMG_01.jpg","file_size":\(payloadBytes.count),"sha256_hex":"\(String(repeating: "cd", count: 32))","saved_path":"\(stagedFile.path)","verified":true,"relative_path":"TripAlbum/Day1/IMG_01.jpg","batch_id":"batch-trip-1"}
+        """
+        let rxEvent = CoreEvent(
+            eventId: 701,
+            timestampUnix: UInt64(Date().timeIntervalSince1970),
+            kind: .fileReceived,
+            deviceId: "peer-android",
+            routeId: "lan",
+            title: "IMG_01.jpg",
+            body: stagedFile.path,
+            payloadJson: payloadJson
+        )
+
+        bridge.processEngineEvent(rxEvent)
+
+        let initialRow = try XCTUnwrap(bridge.transfers.first(where: { $0.id == "xfer-nested-1" }))
+        XCTAssertEqual(initialRow.relativePath, "TripAlbum/Day1/IMG_01.jpg")
+        XCTAssertEqual(initialRow.displaySubfolder, "TripAlbum/Day1")
+        XCTAssertEqual(initialRow.batchId, "batch-trip-1")
+
+        let expectedRelocated = customSaveDir
+            .appendingPathComponent("TripAlbum", isDirectory: true)
+            .appendingPathComponent("Day1", isDirectory: true)
+            .appendingPathComponent("IMG_01.jpg")
+
+        for _ in 0..<40 {
+            if bridge.transfers.first(where: { $0.id == "xfer-nested-1" })?.savedFilePath == expectedRelocated.path {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        XCTAssertEqual(
+            bridge.transfers.first(where: { $0.id == "xfer-nested-1" })?.savedFilePath,
+            expectedRelocated.path
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: expectedRelocated.path))
+        XCTAssertEqual(try Data(contentsOf: expectedRelocated), payloadBytes)
+
+        // 3. Traversal relative_path safely falls back flat inside customSaveDir
+        let safeBytes = Data("safe fallback".utf8)
+        let stagedTraversal = sourceDir.appendingPathComponent("safe.txt")
+        try safeBytes.write(to: stagedTraversal)
+        let relocatedFallback = CoreBridge.relocateFileOffMain(
+            sourcePath: stagedTraversal.path,
+            destDirURL: customSaveDir,
+            fileName: "safe.txt",
+            relativePath: "../../escape.txt"
+        )
+        XCTAssertEqual(relocatedFallback, customSaveDir.appendingPathComponent("safe.txt").path)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("escape.txt").path))
+    }
+
+    func testDeduplicatedFileSentBatchCompletedAndIncomingOfferCallback() async throws {
+        let bridge = CoreBridge(
+            dataDir: tempDir.path,
+            deviceName: "Dedup Mac",
+            enableSystemObservers: false
+        )
+
+        // 1. Deduplicated FileSent shows 0 B sent + deduplicated flag
+        let dedupEvent = CoreEvent(
+            eventId: 801,
+            timestampUnix: UInt64(Date().timeIntervalSince1970),
+            kind: .fileSent,
+            deviceId: "peer-1",
+            routeId: "lan",
+            title: "already_there.zip",
+            body: nil,
+            payloadJson: #"{"transfer_id":"xfer-dedup-1","prep_id":"prep-dedup-1","file_name":"already_there.zip","file_size":10485760,"deduplicated":true,"sha256_hex":"abcd","direction":"outbound"}"#
+        )
+        bridge.processEngineEvent(dedupEvent)
+
+        let dedupRow = try XCTUnwrap(bridge.transfers.first(where: { $0.id == "xfer-dedup-1" }))
+        XCTAssertTrue(dedupRow.deduplicated)
+        XCTAssertEqual(dedupRow.bytesTransferred, 0)
+        XCTAssertEqual(dedupRow.status, .verified)
+        XCTAssertTrue(bridge.lastBannerMessage?.contains("0 B sent") == true)
+
+        // 2. BatchCompleted coalesces in-progress folder batch into one clean verified row and drops late progress
+        let batchProg = CoreEvent(
+            eventId: 802,
+            timestampUnix: UInt64(Date().timeIntervalSince1970),
+            kind: .transferProgress,
+            deviceId: "peer-1",
+            routeId: "lan",
+            title: "TripAlbum/ (3 files)",
+            body: nil,
+            payloadJson: #"{"transfer_id":"batch-99","prep_id":"prep-batch-99","file_name":"TripAlbum/ (3 files)","direction":"outbound","phase":"transferring","bytes_transferred":6000,"total_bytes":12000,"throughput_mbps":25.0,"eta_secs":1}"#
+        )
+        bridge.processEngineEvent(batchProg)
+        XCTAssertTrue(bridge.transfers.contains(where: { $0.id == "batch-99" && $0.status.isInProgress }))
+
+        let batchDone = CoreEvent(
+            eventId: 803,
+            timestampUnix: UInt64(Date().timeIntervalSince1970),
+            kind: .batchCompleted,
+            deviceId: "peer-1",
+            routeId: "lan",
+            title: "TripAlbum/ (3 files)",
+            body: "3/3 files, 12000 bytes",
+            payloadJson: #"{"transfer_id":"batch-99","batch_id":"batch-99","prep_id":"prep-batch-99","file_name":"TripAlbum/ (3 files)","total_files":3,"delivered_files":3,"corrupt_files":0,"total_bytes":12000,"direction":"outbound"}"#
+        )
+        bridge.processEngineEvent(batchDone)
+
+        let batchRows = bridge.transfers.filter { $0.id == "batch-99" }
+        XCTAssertEqual(batchRows.count, 1)
+        XCTAssertEqual(batchRows.first?.status, .verified)
+        XCTAssertEqual(batchRows.first?.completedChunks, 3)
+
+        // Late batch progress must be dropped
+        bridge.processEngineEvent(batchProg)
+        XCTAssertEqual(bridge.transfers.first(where: { $0.id == "batch-99" })?.status, .verified)
+
+        // 3. IncomingFileOffer invokes auto-open callback & populates countdown + relativePath
+        var callbackOffer: PendingFileOffer?
+        bridge.onIncomingFileOffer = { offer in
+            callbackOffer = offer
+        }
+        let offerEv = CoreEvent(
+            eventId: 804,
+            timestampUnix: UInt64(Date().timeIntervalSince1970),
+            kind: .incomingFileOffer,
+            deviceId: "peer-1",
+            routeId: nil,
+            title: "IMG_01.jpg",
+            body: nil,
+            payloadJson: #"{"transfer_id":"offer-v2-1","file_name":"IMG_01.jpg","file_size":409600,"expires_in_secs":60,"relative_path":"TripAlbum/Day1/IMG_01.jpg","batch_id":"batch-in-1"}"#
+        )
+        bridge.processEngineEvent(offerEv)
+
+        let receivedOffer = try XCTUnwrap(callbackOffer)
+        XCTAssertEqual(receivedOffer.transferId, "offer-v2-1")
+        XCTAssertEqual(receivedOffer.expiresInSecs, 60)
+        XCTAssertEqual(receivedOffer.relativePath, "TripAlbum/Day1/IMG_01.jpg")
+        XCTAssertEqual(receivedOffer.batchId, "batch-in-1")
+        XCTAssertGreaterThan(receivedOffer.remainingFraction(at: Date()), 0.5)
+    }
 }

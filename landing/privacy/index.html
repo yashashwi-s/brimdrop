@@ -155,7 +155,7 @@
         <section id="permissions">
           <h2>Permissions &amp; your control</h2>
           <ul class="doc-list">
-            <li><strong>macOS App Sandbox:</strong> Runs strictly inside Apple&rsquo;s App Sandbox using only 4 minimal entitlements (<code>app-sandbox</code>, <code>network.client</code>, <code>network.server</code>, and <code>files.user-selected.read-write</code>) with zero privileged helper daemons.</li>
+            <li><strong>macOS App Sandbox:</strong> Runs strictly inside Apple&rsquo;s App Sandbox using only 5 minimal entitlements (<code>app-sandbox</code>, <code>network.client</code>, <code>network.server</code>, <code>files.user-selected.read-write</code>, and <code>files.bookmarks.app-scope</code>) with zero privileged helper daemons.</li>
             <li><strong>Android permissions:</strong> Notification access is used solely to mirror and reply to notifications; camera access is used only to scan the pairing QR code; photo/media access is used only for the recent photos strip and file transfers; foreground service keeps active transfers and sync reliable.</li>
             <li><strong>Per-route toggles:</strong> You can disable Notifications, Clipboard, or Files independently per route (LAN, Tailscale, Direct QUIC, Relay) or unpair a device in one click.</li>
           </ul>

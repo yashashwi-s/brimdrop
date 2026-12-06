@@ -19,47 +19,47 @@ struct PaywallView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Brim.sp16) {
-                HStack(spacing: Brim.sp12) {
-                    BrimBrandMark(size: 52)
+        VStack(alignment: .leading, spacing: 20) {
+            BrimSettingsPaneHeader(
+                title: "Brimdrop Pro",
+                subtitle: "Unlimited file & folder transfers and custom routes. Android companion is always free."
+            )
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Brimdrop Pro")
-                            .font(.title2.weight(.semibold))
-                        Text("Unlimited file transfers and custom connections. The Android app is free.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+            if store.isProUnlocked {
+                BrimSettingsCard {
+                    BrimSettingsRow(
+                        icon: "checkmark.seal.fill",
+                        tint: Brim.emerald,
+                        title: "\(store.entitlementState.badgeTitle) Active",
+                        subtitle: "Thank you for supporting independent macOS software."
+                    ) {
+                        Text("UNLOCKED")
+                            .font(.system(size: 10, weight: .bold))
+                            .tracking(0.5)
+                            .foregroundStyle(Brim.emerald)
+                            .padding(.horizontal, 8)
+                            .frame(height: 22)
+                            .background(Brim.emerald.opacity(0.14), in: Capsule())
                     }
                 }
+            } else {
+                benefitsCard
+                pricingSection
+            }
 
-                if store.isProUnlocked {
-                    HStack(spacing: Brim.sp8) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(Brim.accent)
-                        Text("\(store.entitlementState.badgeTitle) is active on this Mac.")
-                            .font(.body.weight(.medium))
-                    }
-                    .padding(Brim.sp12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Brim.fillQuiet, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                } else {
-                    benefitsList
-                    pricingSection
-                }
+            if let status = store.statusMessage {
+                Text(status)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            if let error = store.errorMessage, !store.products.isEmpty {
+                Text(error)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Brim.danger)
+            }
 
-                if let status = store.statusMessage {
-                    Text(status)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                if let error = store.errorMessage, !store.products.isEmpty {
-                    Text(error)
-                        .font(.subheadline)
-                        .foregroundStyle(Brim.danger)
-                }
-
-                HStack(spacing: Brim.sp12) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
                     Button {
                         Task { await store.restorePurchases() }
                     } label: {
@@ -69,30 +69,27 @@ struct PaywallView: View {
                             Text("Restore Purchase")
                         }
                     }
-                    .buttonStyle(.plain)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .buttonStyle(BrimPillButtonStyle(compact: true))
                     .disabled(store.isRestoring || store.isPurchasing)
 
-                    Text("·").foregroundStyle(.tertiary)
+                    Spacer()
 
                     Link("Terms", destination: URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!)
-                        .font(.subheadline)
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
 
                     Text("·").foregroundStyle(.tertiary)
 
                     Link("Privacy", destination: URL(string: "https://brimdrop.app/privacy")!)
-                        .font(.subheadline)
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
 
                 Text("Annual plans start with a 7-day free trial for eligible Apple Accounts and renew automatically unless cancelled at least 24 hours before the end of the current period in Apple Account settings.")
-                    .font(.subheadline)
+                    .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(20)
         }
         .task {
             if store.products.isEmpty {
@@ -101,141 +98,190 @@ struct PaywallView: View {
         }
     }
 
-    private var benefitsList: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            benefitLine("Send unlimited files, folders, and full-resolution photo batches")
-            benefitLine("Choose connection priority across Wi-Fi, Tailscale, and internet")
-            benefitLine("No account required — works directly between your phone and Mac")
+    private var benefitsCard: some View {
+        BrimSettingsCard {
+            benefitRow(
+                icon: "folder.fill",
+                tint: Brim.accent,
+                title: "Unlimited Files & Nested Folders",
+                subtitle: "Full-speed striped transfers and lossless photo batches with SHA-256 verification."
+            )
+            BrimDivider(leadingInset: 54)
+            benefitRow(
+                icon: "network",
+                tint: Brim.emerald,
+                title: "Custom Route Priority & Tailscale",
+                subtitle: "Pin LAN Wi-Fi, Tailscale HTTPS, and direct peer-to-peer failover in your exact order."
+            )
+            BrimDivider(leadingInset: 54)
+            benefitRow(
+                icon: "lock.shield.fill",
+                tint: Brim.cyan,
+                title: "Private, Local-First Architecture",
+                subtitle: "Zero accounts, zero cloud staging, end-to-end encrypted directly between your devices."
+            )
         }
     }
 
-    private func benefitLine(_ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Brim.sp8) {
-            Image(systemName: "checkmark")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Brim.accentText)
-            Text(text)
-                .font(.callout)
-                .foregroundStyle(.primary)
+    private func benefitRow(icon: String, tint: Color, title: String, subtitle: String) -> some View {
+        HStack(spacing: 12) {
+            BrimIconWell(systemName: icon, tint: tint)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Text(subtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 
     @ViewBuilder
     private var pricingSection: some View {
         if store.isLoadingProducts {
-            HStack(spacing: Brim.sp8) {
-                ProgressView().controlSize(.small)
-                Text("Loading plans…")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+            BrimSettingsCard {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading App Store plans…")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(14)
             }
-            .padding(.vertical, Brim.sp8)
         } else if store.annualProduct == nil && store.lifetimeProduct == nil {
-            HStack(spacing: Brim.sp12) {
-                Text("Couldn't load prices.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                Button("Try Again") {
-                    Task { await store.loadProducts() }
+            BrimSettingsCard {
+                HStack(spacing: 12) {
+                    Text("Couldn't load App Store prices right now.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Try Again") {
+                        Task { await store.loadProducts() }
+                    }
+                    .buttonStyle(BrimPillButtonStyle())
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .padding(14)
             }
-            .padding(Brim.sp12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Brim.fillQuiet, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         } else {
-            VStack(spacing: Brim.sp8) {
-                if let annual = store.annualProduct {
-                    planRow(
-                        title: "Annual",
-                        subtitle: "7-day free trial, then \(annual.displayPrice) per year",
-                        price: annual.displayPrice,
-                        isSelected: selectedPlan == .annual
-                    ) {
-                        selectedPlan = .annual
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    if let annual = store.annualProduct {
+                        planCard(
+                            title: "Annual",
+                            badge: "7-Day Free Trial",
+                            subtitle: "Then \(annual.displayPrice) / year",
+                            price: annual.displayPrice,
+                            isSelected: selectedPlan == .annual
+                        ) {
+                            selectedPlan = .annual
+                        }
+                    }
+
+                    if let lifetime = store.lifetimeProduct {
+                        planCard(
+                            title: "Lifetime",
+                            badge: "One-Time",
+                            subtitle: "Pay once, own forever",
+                            price: lifetime.displayPrice,
+                            isSelected: selectedPlan == .lifetime
+                        ) {
+                            selectedPlan = .lifetime
+                        }
                     }
                 }
 
-                if let lifetime = store.lifetimeProduct {
-                    planRow(
-                        title: "Lifetime",
-                        subtitle: "Pay once, own Brimdrop Pro forever",
-                        price: lifetime.displayPrice,
-                        isSelected: selectedPlan == .lifetime
-                    ) {
-                        selectedPlan = .lifetime
+                Button {
+                    if let product = selectedProduct ?? store.annualProduct ?? store.lifetimeProduct {
+                        Task { await store.purchase(product) }
                     }
-                }
-            }
-
-            Button {
-                if let product = selectedProduct ?? store.annualProduct ?? store.lifetimeProduct {
-                    Task { await store.purchase(product) }
-                }
-            } label: {
-                HStack(spacing: Brim.sp8) {
-                    if store.isPurchasing {
-                        ProgressView().controlSize(.small).colorScheme(.dark)
+                } label: {
+                    HStack(spacing: 8) {
+                        if store.isPurchasing {
+                            ProgressView().controlSize(.small).colorScheme(.dark)
+                        }
+                        Text(primaryButtonTitle)
                     }
-                    Text(primaryButtonTitle)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
+                .buttonStyle(BrimPrimaryButtonStyle(height: 36))
+                .disabled(store.isPurchasing || (selectedProduct ?? store.annualProduct ?? store.lifetimeProduct) == nil)
             }
-            .buttonStyle(BrimPrimaryButtonStyle())
-            .disabled(store.isPurchasing || (selectedProduct ?? store.annualProduct ?? store.lifetimeProduct) == nil)
         }
     }
 
     private var primaryButtonTitle: String {
         switch selectedPlan {
         case .annual:
-            return "Start Free Trial"
+            return "Start 7-Day Free Trial"
         case .lifetime:
             if let price = store.lifetimeProduct?.displayPrice {
-                return "Buy for \(price)"
+                return "Unlock Lifetime for \(price)"
             }
-            return "Buy Lifetime"
+            return "Unlock Lifetime"
         }
     }
 
-    private func planRow(
+    private func planCard(
         title: String,
+        badge: String,
         subtitle: String,
         price: String,
         isSelected: Bool,
         onSelect: @escaping () -> Void
     ) -> some View {
         Button(action: onSelect) {
-            HStack(spacing: Brim.sp12) {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 16))
-                    .foregroundStyle(isSelected ? Brim.accent : .secondary)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(badge)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(isSelected ? Brim.accentText : .secondary)
+                        .padding(.horizontal, 7)
+                        .frame(height: 19)
+                        .background(
+                            isSelected ? Brim.accent.opacity(0.14) : Brim.surfaceWell,
+                            in: Capsule()
+                        )
+
+                    Spacer()
+
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 15))
+                        .foregroundStyle(isSelected ? Brim.accent : Color.secondary.opacity(0.6))
+                }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.body.weight(.medium))
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Text(price)
+                        .font(.system(size: 18, weight: .bold).monospacedDigit())
                         .foregroundStyle(.primary)
                     Text(subtitle)
-                        .font(.subheadline)
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-
-                Spacer()
-
-                Text(price)
-                    .font(.body.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(.primary)
             }
-            .padding(.horizontal, Brim.sp12)
-            .padding(.vertical, 10)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? Brim.accent.opacity(0.08) : Brim.fillQuiet)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isSelected ? Brim.accent.opacity(0.08) : Brim.surfaceCard)
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(isSelected ? Brim.accent : Brim.hairline, lineWidth: isSelected ? 1.25 : 0.75)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        isSelected ? Brim.accent : Brim.borderSubtle,
+                        lineWidth: isSelected ? 1.5 : 0.75
+                    )
             }
         }
         .buttonStyle(.plain)

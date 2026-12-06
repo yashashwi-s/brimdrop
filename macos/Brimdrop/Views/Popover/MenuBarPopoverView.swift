@@ -63,13 +63,14 @@ struct MenuBarPopoverView: View {
     private func pairedContent(for device: PairedDeviceRecord) -> some View {
         ZStack {
             VStack(spacing: 0) {
+                // 1. Device Hero Strip
                 PopoverHeader(
                     bridge: bridge,
                     device: device,
-                    transientFeedback: nil,
                     isConnected: isConnected
                 )
 
+                // 2. Transient feedback bar (conditional)
                 if let feedback = transientFeedback, !feedback.isEmpty {
                     BrimDivider()
                     transientBannerView(message: feedback, isError: transientFeedbackIsError)
@@ -78,23 +79,35 @@ struct MenuBarPopoverView: View {
 
                 BrimDivider()
 
+                // 3. Unmistakable Top-Priority Incoming File Offer Cards (conditional)
+                if !bridge.displayedPendingFileOffers.isEmpty {
+                    IncomingOfferStack(
+                        bridge: bridge,
+                        pendingOffers: bridge.displayedPendingFileOffers
+                    )
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
+                // 4. Interactive Drop & Send Zone + Quick Utility Strip
                 ActionRow(
                     bridge: bridge,
                     isConnected: isConnected,
+                    isDropTargeted: isDropTargeted,
                     now: clockNow,
                     onSendFiles: sendDroppedOrPickedFiles,
                     onShowFeedback: { showTransientFeedback($0, isError: false) }
                 )
 
-                if !bridge.displayedPendingFileOffers.isEmpty || !activeOrRecentTransfers.isEmpty {
+                // 5. Live & Recent Transfers (conditional)
+                if !activeOrRecentTransfers.isEmpty {
                     BrimDivider()
                     TransferSection(
                         bridge: bridge,
-                        pendingOffers: bridge.displayedPendingFileOffers,
                         transfers: activeOrRecentTransfers
                     )
                 }
 
+                // 6. Recent Photos Strip (conditional)
                 if !bridge.displayedRecentMedia.isEmpty {
                     BrimDivider()
                     RecentPhotosStrip(
@@ -106,6 +119,7 @@ struct MenuBarPopoverView: View {
 
                 BrimDivider()
 
+                // 7. Notifications Card + Crafted Empty State
                 NotificationsSection(
                     bridge: bridge,
                     notifications: bridge.displayedNotifications,
@@ -115,10 +129,16 @@ struct MenuBarPopoverView: View {
 
                 BrimDivider()
 
-                PopoverFooter(store: store)
+                // 8. Restrained Utility Footer
+                PopoverFooter(
+                    bridge: bridge,
+                    store: store,
+                    isConnected: isConnected
+                )
             }
             .frame(width: Brim.popoverWidth)
             .frame(maxHeight: Brim.popoverMaxHeight)
+            .background(.ultraThinMaterial)
 
             if isDropTargeted {
                 DropOverlay(deviceName: device.deviceName)
@@ -135,35 +155,36 @@ struct MenuBarPopoverView: View {
         }
         .animation(Brim.fade(reduceMotion: reduceMotion), value: isDropTargeted)
         .animation(Brim.fade(reduceMotion: reduceMotion), value: transientFeedback)
+        .animation(Brim.snap(reduceMotion: reduceMotion), value: bridge.displayedPendingFileOffers.count)
     }
 
     private func transientBannerView(message: String, isError: Bool) -> some View {
-        HStack(spacing: Brim.sp8) {
+        HStack(spacing: 8) {
             Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .font(.system(size: 12))
-                .foregroundStyle(isError ? Brim.danger : Brim.accent)
+                .foregroundStyle(isError ? Brim.danger : Brim.emerald)
 
             Text(message)
-                .font(.subheadline.weight(.medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(isError ? Brim.danger : .primary)
                 .lineLimit(2)
 
-            Spacer(minLength: Brim.sp4)
+            Spacer(minLength: 4)
 
             Button {
                 feedbackTask?.cancel()
                 transientFeedback = nil
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
             .help("Dismiss")
         }
-        .padding(.horizontal, Brim.sp16)
-        .padding(.vertical, Brim.sp8)
-        .background(isError ? Brim.danger.opacity(0.08) : Brim.fillQuiet)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(isError ? Brim.danger.opacity(0.10) : Brim.emerald.opacity(0.08))
     }
 
     private func handleFileDrop(providers: [NSItemProvider]) -> Bool {
@@ -186,7 +207,7 @@ struct MenuBarPopoverView: View {
 
                 guard let url = resolvedURL, url.isFileURL else { return }
                 Task { @MainActor in
-                    sendDroppedOrPickedFiles([url])
+                    await bridge.sendItems([url])
                 }
             }
         }
@@ -196,16 +217,7 @@ struct MenuBarPopoverView: View {
     private func sendDroppedOrPickedFiles(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
         Task {
-            for url in urls {
-                do {
-                    _ = try await bridge.sendFile(url: url)
-                } catch {
-                    showTransientFeedback(
-                        (error as? FfiError)?.userFriendlyMessage ?? "Couldn't send \(url.lastPathComponent)",
-                        isError: true
-                    )
-                }
-            }
+            await bridge.sendItems(urls)
         }
     }
 

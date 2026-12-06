@@ -1,14 +1,20 @@
 package com.brimdrop.android.ui.screens
 
 import android.content.Context
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -24,11 +30,8 @@ import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -46,22 +49,32 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.brimdrop.android.R
 import com.brimdrop.android.ui.RoutePolicyViewModel
+import com.brimdrop.android.ui.components.BrimCardDivider
+import com.brimdrop.android.ui.components.BrimCardGroup
+import com.brimdrop.android.ui.components.BrimIconWell
+import com.brimdrop.android.ui.components.BrimSectionHeader
+import com.brimdrop.android.ui.components.BrimStatusPill
 import com.brimdrop.android.ui.theme.LocalBrimdropColors
+import com.brimdrop.android.ui.theme.tabular
+import java.util.Locale
 import uniffi.brimdrop_ffi.FfiRouteKind
 import uniffi.brimdrop_ffi.FfiRouteStatus
 import uniffi.brimdrop_ffi.RouteRecord
 
 /**
- * Advanced › Connection screen: plain-language connection priority, per-route permissions,
- * optional Tailscale address, connection test, and support info export.
+ * Advanced › Connection screen: grouped route priority card with numbered rank pills, live RTT
+ * readouts, per-route permissions bottom sheet, Tailscale HTTPS entry, and diagnostics card.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -108,59 +121,119 @@ fun RoutesScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 28.dp),
         ) {
-            Text(
-                text = "Connection order",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
-            )
+            BrimSectionHeader(title = "Connection priority")
 
             Text(
-                text = "Brimdrop tries these in order and switches automatically if your network changes. Tap a connection to choose what it can sync.",
+                text = "Brimdrop tries routes top-to-bottom and switches automatically on network changes. Tap a route to edit permissions.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp),
             )
 
-            if (state.routes.isEmpty()) {
-                Text(
-                    text = "Connect a Mac to customize connection order.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-                )
-            } else {
-                state.routes.forEachIndexed { index, route ->
-                    val statusSuffix = when (route.status) {
-                        FfiRouteStatus.ACTIVE -> " · Active"
-                        FfiRouteStatus.SKIPPED, FfiRouteStatus.FAILED -> " · Unavailable"
-                        else -> ""
-                    }
-                    ListItem(
-                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                        leadingContent = {
-                            Icon(
-                                imageVector = routeIcon(route.kind),
-                                contentDescription = null,
-                                tint = if (route.status == FfiRouteStatus.ACTIVE) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
+            BrimCardGroup {
+                if (state.routes.isEmpty()) {
+                    Text(
+                        text = "Connect a Mac to customize connection order.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                } else {
+                    state.routes.forEachIndexed { index, route ->
+                        val isActive = route.status == FfiRouteStatus.ACTIVE
+                        val isUnavailable = route.status == FfiRouteStatus.SKIPPED || route.status == FfiRouteStatus.FAILED
+                        val wellTint = when {
+                            isActive -> semantics.success
+                            isUnavailable -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                            else -> Color(0xFF06B6D4)
+                        }
+                        val wellBg = when {
+                            isActive -> semantics.successSoft
+                            isUnavailable -> semantics.iconWell
+                            else -> Color(0x1E06B6D4)
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { permissionsRouteId = route.routeId }
+                                .padding(start = 12.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            // Numbered rank badge
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(semantics.iconWell),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "${index + 1}",
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            BrimIconWell(
+                                icon = routeIcon(route.kind),
+                                tint = wellTint,
+                                containerColor = wellBg,
+                                size = 36.dp,
+                                iconSize = 18.dp,
                             )
-                        },
-                        headlineContent = {
-                            Text(text = plainRouteName(route.kind) + statusSuffix)
-                        },
-                        supportingContent = {
-                            Text(
-                                text = permissionSummary(route),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        },
-                        trailingContent = {
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = plainRouteName(route.kind),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (isActive) {
+                                        BrimStatusPill(
+                                            text = "Active",
+                                            contentColor = semantics.success,
+                                            containerColor = semantics.successSoft,
+                                        )
+                                    } else if (isUnavailable) {
+                                        BrimStatusPill(
+                                            text = "Offline",
+                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            containerColor = semantics.iconWell,
+                                        )
+                                    }
+                                    route.ewmaRttMs?.takeIf { it > 0.0 && !isUnavailable }?.let { rtt ->
+                                        val rttText = if (rtt < 10.0) {
+                                            String.format(Locale.US, "%.1f ms", rtt)
+                                        } else {
+                                            "${rtt.toInt()} ms"
+                                        }
+                                        BrimStatusPill(
+                                            text = rttText,
+                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            containerColor = semantics.iconWell,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = permissionSummary(route),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
                                     onClick = {
@@ -168,10 +241,12 @@ fun RoutesScreen(
                                         routePolicyViewModel.moveRouteUp(route.routeId)
                                     },
                                     enabled = index > 0,
+                                    modifier = Modifier.size(36.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.KeyboardArrowUp,
                                         contentDescription = "Move up",
+                                        modifier = Modifier.size(20.dp),
                                     )
                                 }
                                 IconButton(
@@ -180,90 +255,104 @@ fun RoutesScreen(
                                         routePolicyViewModel.moveRouteDown(route.routeId)
                                     },
                                     enabled = index < state.routes.lastIndex,
+                                    modifier = Modifier.size(36.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.KeyboardArrowDown,
                                         contentDescription = "Move down",
+                                        modifier = Modifier.size(20.dp),
                                     )
                                 }
                             }
-                        },
-                        modifier = Modifier.clickable { permissionsRouteId = route.routeId },
-                    )
-                    HorizontalDivider(
-                        color = semantics.hairline,
-                        modifier = Modifier.padding(start = 56.dp),
-                    )
-                }
+                        }
 
-                ListItem(
-                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                    leadingContent = {
-                        Icon(
-                            imageVector = Icons.Outlined.Add,
-                            contentDescription = null,
+                        BrimCardDivider(startIndent = 74.dp)
+                    }
+
+                    // Add Tailscale footer row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = state.deviceId != null) {
+                                routePolicyViewModel.clearTailscaleError()
+                                showTailscaleDialog = true
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BrimIconWell(
+                            icon = Icons.Outlined.Add,
                             tint = MaterialTheme.colorScheme.primary,
+                            containerColor = semantics.accentSoft,
+                            size = 34.dp,
+                            iconSize = 18.dp,
                         )
-                    },
-                    headlineContent = {
+                        Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            text = "Add Tailscale address",
+                            text = "Add Tailscale HTTPS address",
+                            style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
-                    },
-                    modifier = Modifier.clickable(enabled = state.deviceId != null) {
-                        routePolicyViewModel.clearTailscaleError()
-                        showTailscaleDialog = true
-                    },
-                )
+                    }
+                }
             }
 
-            HorizontalDivider(color = semantics.hairline)
+            BrimSectionHeader(title = "Troubleshooting")
+            BrimCardGroup {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !isSelftestRunning, onClick = onRunSelftest)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BrimIconWell(
+                        icon = Icons.Outlined.NetworkCheck,
+                        tint = Color(0xFF06B6D4),
+                        containerColor = Color(0x1E06B6D4),
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isSelftestRunning) "Testing connection…" else "Test connection",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = "Runs a quick local QUIC + SHA-256 verification check.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
 
-            Text(
-                text = "Troubleshooting",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
-            )
+                BrimCardDivider()
 
-            ListItem(
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                leadingContent = {
-                    Icon(
-                        imageVector = Icons.Outlined.NetworkCheck,
-                        contentDescription = null,
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onShareDiagnostics(context) }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BrimIconWell(
+                        icon = Icons.Outlined.BugReport,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        containerColor = semantics.iconWell,
                     )
-                },
-                headlineContent = { Text(if (isSelftestRunning) "Testing connection…" else "Test connection") },
-                supportingContent = {
-                    Text(
-                        text = "Runs a quick local check of Brimdrop's sync engine.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                modifier = Modifier.clickable(enabled = !isSelftestRunning, onClick = onRunSelftest),
-            )
-
-            ListItem(
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                leadingContent = {
-                    Icon(
-                        imageVector = Icons.Outlined.BugReport,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                headlineContent = { Text("Send support info") },
-                supportingContent = {
-                    Text(
-                        text = "Shares connection diagnostics without personal messages or files.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                modifier = Modifier.clickable { onShareDiagnostics(context) },
-            )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Send support info",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = "Shares zero-PII connection diagnostics without messages or files.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
         }
     }
 

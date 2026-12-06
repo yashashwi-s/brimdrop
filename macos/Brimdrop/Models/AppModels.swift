@@ -74,6 +74,10 @@ public struct PendingFileOffer: Identifiable, Equatable, Hashable, Sendable {
     public let fileName: String
     public let fileSize: UInt64
     public let expiresAt: Date
+    public let createdAt: Date
+    public let expiresInSecs: UInt64
+    public let relativePath: String?
+    public let batchId: String?
     public var expiredMessage: String?
 
     public var id: String { transferId }
@@ -83,17 +87,54 @@ public struct PendingFileOffer: Identifiable, Equatable, Hashable, Sendable {
         fileName: String,
         fileSize: UInt64,
         expiresAt: Date,
+        createdAt: Date = Date(),
+        expiresInSecs: UInt64 = 60,
+        relativePath: String? = nil,
+        batchId: String? = nil,
         expiredMessage: String? = nil
     ) {
         self.transferId = transferId
         self.fileName = fileName
         self.fileSize = fileSize
         self.expiresAt = expiresAt
+        self.createdAt = createdAt
+        self.expiresInSecs = max(1, expiresInSecs)
+        self.relativePath = relativePath
+        self.batchId = batchId
         self.expiredMessage = expiredMessage
     }
 
     public var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: Int64(clamping: fileSize), countStyle: .file)
+    }
+
+    public func remainingSeconds(at now: Date) -> TimeInterval {
+        max(0, expiresAt.timeIntervalSince(now))
+    }
+
+    public func remainingFraction(at now: Date) -> Double {
+        let total = max(1.0, TimeInterval(expiresInSecs))
+        return min(1.0, max(0.0, remainingSeconds(at: now) / total))
+    }
+}
+
+public enum TransferPhase: String, Equatable, Hashable, Sendable {
+    case preparing
+    case waitingForAccept
+    case transferring
+    case verifying
+
+    public static func fromCorePhase(_ raw: String?) -> TransferPhase {
+        switch raw {
+        case "preparing":
+            return .preparing
+        case "waiting_for_accept":
+            return .waitingForAccept
+        case "verifying":
+            return .verifying
+        default:
+            return .transferring
+        }
     }
 }
 
@@ -153,13 +194,19 @@ public struct TransferFeedItem: Identifiable, Equatable, Hashable, Sendable {
     public let routeId: String
     public let direction: TransferDirection
     public var status: TransferItemStatus
-    public let savedFilePath: String?
+    public var savedFilePath: String?
     public let bytesTransferred: UInt64
     public let throughputMbps: Double
-    public let isPreparing: Bool
+    public let phase: TransferPhase
     public let deduplicated: Bool
+    public let relativePath: String?
+    public let batchId: String?
     public let timestamp: Date
     public let lastUpdatedAt: Date
+
+    public var isPreparing: Bool {
+        phase == .preparing
+    }
 
     public init(
         id: String = UUID().uuidString,
@@ -175,8 +222,11 @@ public struct TransferFeedItem: Identifiable, Equatable, Hashable, Sendable {
         savedFilePath: String? = nil,
         bytesTransferred: UInt64 = 0,
         throughputMbps: Double = 0,
+        phase: TransferPhase? = nil,
         isPreparing: Bool = false,
         deduplicated: Bool = false,
+        relativePath: String? = nil,
+        batchId: String? = nil,
         timestamp: Date = Date(),
         lastUpdatedAt: Date? = nil
     ) {
@@ -193,8 +243,10 @@ public struct TransferFeedItem: Identifiable, Equatable, Hashable, Sendable {
         self.savedFilePath = savedFilePath
         self.bytesTransferred = bytesTransferred
         self.throughputMbps = throughputMbps
-        self.isPreparing = isPreparing
+        self.phase = phase ?? (isPreparing ? .preparing : .transferring)
         self.deduplicated = deduplicated
+        self.relativePath = relativePath
+        self.batchId = batchId
         self.timestamp = timestamp
         self.lastUpdatedAt = lastUpdatedAt ?? timestamp
     }
@@ -209,6 +261,14 @@ public struct TransferFeedItem: Identifiable, Equatable, Hashable, Sendable {
 
     public var formattedTransferred: String {
         ByteCountFormatter.string(fromByteCount: Int64(clamping: bytesTransferred), countStyle: .file)
+    }
+
+    /// Returns the parent subfolder path if `relativePath` carries nested directories (e.g. `"TripAlbum/Day1"`).
+    public var displaySubfolder: String? {
+        guard let relativePath, !relativePath.isEmpty else { return nil }
+        let parts = relativePath.split(separator: "/").map(String.init)
+        guard parts.count >= 2 else { return nil }
+        return parts.dropLast().joined(separator: "/")
     }
 }
 

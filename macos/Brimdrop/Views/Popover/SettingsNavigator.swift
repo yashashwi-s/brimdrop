@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Lightweight cross-scene navigation router so the menu-bar popover can open Settings
-/// directly to a specific tab (Pro or Phone + Pairing) without fragile `.sheet` modals on `MenuBarExtra`.
+/// Cross-surface navigation router allowing the menu-bar popover, right-click menu,
+/// and keyboard shortcuts to open the dedicated Settings window to any pane cleanly.
 @MainActor
 @Observable
 final class SettingsNavigator {
@@ -18,10 +18,24 @@ final class SettingsNavigator {
     var selectedTab: Tab = .general
     var shouldPresentPairingSheet: Bool = false
 
+    @ObservationIgnored
+    var openHandler: (() -> Void)?
+
+    func open(tab: Tab, startPairing: Bool = false) {
+        selectedTab = tab
+        shouldPresentPairingSheet = startPairing
+        NSApp.activate(ignoringOtherApps: true)
+        openHandler?()
+    }
+
     func open(tab: Tab, startPairing: Bool = false, using openSettings: OpenSettingsAction) {
         selectedTab = tab
         shouldPresentPairingSheet = startPairing
         NSApp.activate(ignoringOtherApps: true)
-        openSettings()
+        if let openHandler {
+            openHandler()
+        } else {
+            openSettings()
+        }
     }
 }

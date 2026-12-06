@@ -29,18 +29,22 @@ pub use session::{
     SESSION_TOKEN_TTL_SECS,
 };
 pub use transfer::{
-    compute_total_chunks, hash_file_sha256, hash_slice_sha256, prepare_batch, sanitize_file_name,
-    BatchManifest, BatchTransferSummary, ChunkFrame, FileManifest, FileReceiver, FileSender,
-    TransferCheckpoint, DEFAULT_CHUNK_SIZE, LARGE_CHUNK_SIZE,
+    compute_total_chunks, hash_file_handle_and_chunks_sha256, hash_file_sha256, hash_slice_sha256,
+    prepare_batch, prepare_folder, sanitize_file_name, sanitize_relative_path, BatchManifest,
+    BatchTransferSummary, ChunkFrame, FileManifest, FileReceiver, FileSender, TransferCheckpoint,
+    DEFAULT_CHUNK_SIZE, LARGE_CHUNK_SIZE, MAX_FOLDER_FILES,
 };
 pub use transport::{
-    load_or_generate_secret_key, ping_connection, record_transport_telemetry,
-    recv_batch_over_connection, recv_file_on_stream, recv_file_on_stream_after_tag,
-    recv_file_on_stream_after_tag_with_progress, recv_file_over_connection,
-    recv_file_striped_over_connection, recv_file_striped_with_workers,
+    load_or_generate_secret_key, normalize_decline_reason, ping_connection,
+    record_transport_telemetry, recv_batch_over_connection, recv_file_on_stream,
+    recv_file_on_stream_after_tag, recv_file_on_stream_after_tag_with_progress,
+    recv_file_over_connection, recv_file_striped_over_connection, recv_file_striped_with_workers,
     recv_file_striped_with_workers_and_progress, send_batch_over_connection,
-    send_file_over_connection, send_file_striped_over_connection, IrohTransport,
+    send_batch_over_connection_with_controls, send_file_over_connection,
+    send_file_over_connection_with_hooks, send_file_striped_over_connection,
+    send_file_striped_over_connection_with_hooks, IrohTransport, SlidingThroughput,
     TransferProgressCallback, TransferRecvOutcome, TransferRecvProgressCallback,
-    TransferSendOutcome, TransportConfig, TransportRelayMode, BULK_STREAM_PRIORITY,
-    CONTROL_STREAM_PRIORITY, WIRE_TAG_OFFER, WIRE_TAG_STRIPED_OFFER, WIRE_TAG_STRIPED_WORKER,
+    TransferSendOutcome, TransferWaitingCallback, TransportConfig, TransportRelayMode,
+    BULK_STREAM_PRIORITY, CONTROL_STREAM_PRIORITY, WIRE_TAG_OFFER, WIRE_TAG_STRIPED_OFFER,
+    WIRE_TAG_STRIPED_WORKER,
 };

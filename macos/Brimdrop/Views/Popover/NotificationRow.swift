@@ -10,51 +10,76 @@ struct NotificationsSection: View {
     @State private var replyingToId: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Brim.sp8) {
-            HStack {
-                BrimSectionLabel(title: "Notifications")
-                Spacer()
+        VStack(alignment: .leading, spacing: 8) {
+            BrimSectionHeader("Notifications", count: notifications.count) {
                 if !notifications.isEmpty {
                     Button("Clear All") {
                         bridge.clearAllNotifications()
                     }
                     .buttonStyle(.plain)
-                    .font(.subheadline)
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, Brim.sp16)
+            .padding(.horizontal, 14)
 
             if notifications.isEmpty {
-                Text("You're all caught up")
-                    .font(.callout)
-                    .foregroundStyle(.tertiary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
+                emptyStateCard
+                    .padding(.horizontal, 12)
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(notifications) { item in
-                            NotificationRow(
-                                bridge: bridge,
-                                item: item,
-                                now: now,
-                                isReplying: replyingToId == item.id,
-                                onToggleReply: {
-                                    replyingToId = (replyingToId == item.id) ? nil : item.id
-                                },
-                                onShowFeedback: onShowFeedback
-                            )
+                BrimSettingsCard(cornerRadius: 11) {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(notifications.enumerated()), id: \.element.id) { idx, item in
+                                if idx > 0 {
+                                    BrimDivider(leadingInset: 40)
+                                }
+                                NotificationRow(
+                                    bridge: bridge,
+                                    item: item,
+                                    now: now,
+                                    isReplying: replyingToId == item.id,
+                                    onToggleReply: {
+                                        replyingToId = (replyingToId == item.id) ? nil : item.id
+                                    },
+                                    onShowFeedback: onShowFeedback
+                                )
+                            }
                         }
                     }
-                    .padding(.horizontal, Brim.sp8)
-                    .padding(.bottom, Brim.sp4)
+                    .frame(maxHeight: 204)
                 }
-                .frame(maxHeight: 260)
+                .padding(.horizontal, 12)
             }
         }
-        .padding(.top, Brim.sp12)
-        .padding(.bottom, Brim.sp8)
+        .padding(.vertical, 10)
+    }
+
+    private var emptyStateCard: some View {
+        BrimSettingsCard(cornerRadius: 11) {
+            VStack(spacing: 6) {
+                ZStack {
+                    Circle()
+                        .fill(Brim.emerald.opacity(0.12))
+                        .frame(width: 26, height: 26)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(Brim.emerald)
+                }
+
+                Text("All caught up")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                Text("Phone notifications appear here automatically")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+            .padding(.horizontal, 12)
+        }
     }
 }
 
@@ -75,32 +100,31 @@ private struct NotificationRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Brim.sp8) {
-            HStack(alignment: .top, spacing: Brim.sp8) {
-                ZStack {
-                    Circle()
-                        .fill(Brim.fillQuiet)
-                        .frame(width: 20, height: 20)
-                    if item.isOtpRedacted {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
-                    } else {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 9) {
+                if item.isOtpRedacted {
+                    BrimIconWell(systemName: "lock.shield.fill", tint: Brim.amber, size: 22, iconSize: 10.5)
+                        .padding(.top, 1)
+                } else {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Brim.surfaceWell)
                         Text(appInitial.isEmpty ? "A" : appInitial)
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .bold))
                             .foregroundStyle(.secondary)
                     }
+                    .frame(width: 22, height: 22)
+                    .padding(.top, 1)
                 }
-                .padding(.top, 1)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: Brim.sp4) {
+                    HStack(spacing: 4) {
                         Text("\(item.appName) · \(BrimTimeFormatter.compactRelative(from: item.timestamp, now: now))")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(item.isOtpRedacted ? Brim.amber : .secondary)
                             .lineLimit(1)
 
-                        Spacer(minLength: Brim.sp4)
+                        Spacer(minLength: 4)
 
                         if isHovered && !isReplying {
                             hoverActions
@@ -108,19 +132,19 @@ private struct NotificationRow: View {
                     }
 
                     if item.isOtpRedacted {
-                        Text("Code hidden for your security")
-                            .font(.callout)
+                        Text("Verification code shielded on phone")
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     } else {
                         if !item.title.isEmpty {
                             Text(item.title)
-                                .font(.body.weight(.semibold))
+                                .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                         }
                         if !item.body.isEmpty {
                             Text(item.body)
-                                .font(.callout)
+                                .font(.system(size: 12))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(2)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -138,10 +162,17 @@ private struct NotificationRow: View {
             }
 
             if isReplying && !item.isOtpRedacted {
-                HStack(spacing: Brim.sp8) {
+                HStack(spacing: 6) {
                     TextField("Reply…", text: $replyText)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.callout)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .padding(.horizontal, 9)
+                        .frame(height: 28)
+                        .background(Brim.surfaceWell, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(Brim.borderSubtle, lineWidth: 0.75)
+                        }
                         .focused($replyFocused)
                         .onSubmit {
                             sendReply()
@@ -154,18 +185,15 @@ private struct NotificationRow: View {
                     Button("Send") {
                         sendReply()
                     }
-                    .buttonStyle(BrimPrimaryButtonStyle())
+                    .buttonStyle(BrimPrimaryButtonStyle(height: 28))
                     .disabled(replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .padding(.leading, 28)
+                .padding(.leading, 31)
             }
         }
-        .padding(.horizontal, Brim.sp8)
-        .padding(.vertical, Brim.sp8)
-        .background {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isHovered || isReplying ? Brim.fillQuiet : Color.clear)
-        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .background(isHovered || isReplying ? Brim.fillQuiet : Color.clear)
         .onHover { hovering in
             isHovered = hovering
         }
@@ -179,10 +207,9 @@ private struct NotificationRow: View {
                     replyFocused = true
                 } label: {
                     Image(systemName: "arrowshape.turn.up.left")
-                        .font(.system(size: 11))
+                        .font(.system(size: 10.5, weight: .medium))
                 }
-                .buttonStyle(BrimIconButtonStyle())
-                .frame(width: 22, height: 22)
+                .buttonStyle(BrimIconButtonStyle(size: 20))
                 .help("Reply")
 
                 if let url = item.firstSafeURL {
@@ -190,10 +217,9 @@ private struct NotificationRow: View {
                         NSWorkspace.shared.open(url)
                     } label: {
                         Image(systemName: "safari")
-                            .font(.system(size: 11))
+                            .font(.system(size: 10.5, weight: .medium))
                     }
-                    .buttonStyle(BrimIconButtonStyle())
-                    .frame(width: 22, height: 22)
+                    .buttonStyle(BrimIconButtonStyle(size: 20))
                     .help("Open link")
                 }
             }
@@ -204,10 +230,9 @@ private struct NotificationRow: View {
                 }
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 9.5, weight: .bold))
             }
-            .buttonStyle(BrimIconButtonStyle())
-            .frame(width: 22, height: 22)
+            .buttonStyle(BrimIconButtonStyle(size: 20))
             .help("Dismiss")
         }
     }

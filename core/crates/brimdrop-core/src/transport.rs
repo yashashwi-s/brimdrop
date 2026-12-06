@@ -1,17 +1,75 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Live transfer progress callback receiving `(bytes_transferred, total_bytes, throughput_mbps)`.
 pub type TransferProgressCallback = Arc<dyn Fn(u64, u64, f64) + Send + Sync>;
 
+/// Callback invoked on the sender right after sending an offer (and periodically while waiting)
+/// so the UI can show `"Waiting for <device> to accept…"` instead of `0%`.
+pub type TransferWaitingCallback = Arc<dyn Fn() + Send + Sync>;
+
 /// Live incoming transfer progress callback receiving `(transfer_id, file_name, bytes_received, total_bytes, throughput_mbps)`.
 pub type TransferRecvProgressCallback = Arc<dyn Fn(&str, &str, u64, u64, f64) + Send + Sync>;
+
+/// Rolling sliding-window throughput estimator (decimal MB/s) covering the trailing 2 seconds.
+/// Avoids artificial speed decay caused by pre-accept waits, initial QUIC send-buffer bursts,
+/// or end-of-transfer SHA-256 finalization tails.
+#[derive(Debug)]
+pub struct SlidingThroughput {
+    window: Duration,
+    started: Instant,
+    samples: VecDeque<(Instant, u64)>,
+}
+
+impl SlidingThroughput {
+    pub const DEFAULT_WINDOW: Duration = Duration::from_secs(2);
+
+    pub fn new(started: Instant) -> Self {
+        Self::with_window(started, Self::DEFAULT_WINDOW)
+    }
+
+    pub fn with_window(started: Instant, window: Duration) -> Self {
+        let mut samples = VecDeque::with_capacity(32);
+        samples.push_back((started, 0));
+        Self {
+            window,
+            started,
+            samples,
+        }
+    }
+
+    /// Records `cumulative_bytes` observed at `now` and returns instantaneous decimal MB/s over
+    /// the trailing sliding window.
+    pub fn record(&mut self, now: Instant, cumulative_bytes: u64) -> f64 {
+        self.samples.push_back((now, cumulative_bytes));
+        let cutoff = now.checked_sub(self.window).unwrap_or(self.started);
+        while self.samples.len() > 2 && self.samples[1].0 <= cutoff {
+            self.samples.pop_front();
+        }
+        let (base_t, base_bytes) = self.samples.front().copied().unwrap_or((self.started, 0));
+        let dt = now.saturating_duration_since(base_t).as_secs_f64();
+        if dt < 0.001 {
+            return 0.0;
+        }
+        let delta_bytes = cumulative_bytes.saturating_sub(base_bytes);
+        (delta_bytes as f64 / 1_000_000.0) / dt
+    }
+
+    /// Overall average decimal MB/s since `started`.
+    pub fn overall_mbps(&self, now: Instant, total_bytes: u64) -> f64 {
+        let dt = now
+            .saturating_duration_since(self.started)
+            .as_secs_f64()
+            .max(0.001);
+        (total_bytes as f64 / 1_000_000.0) / dt
+    }
+}
 
 use iroh::address_lookup::memory::MemoryLookup;
 use iroh::endpoint::{
@@ -185,29 +243,33 @@ impl IrohTransport {
         #[cfg(not(target_os = "android"))]
         mtu_cfg.upper_bound(1472);
 
-        // Request peer to batch ACKs (1 ACK per 32 packets or 2ms max delay) instead of default
-        // 1 ACK per 2 packets — reduces UDP ACK datagrams by ~15x (~30-45% throughput boost on
-        // macOS without private sendmsg_x APIs, plus lower radio/CPU overhead on Wi-Fi & Android).
+        // Request peer to batch ACKs (1 ACK per 10 packets or 1ms max delay) instead of default
+        // 1 ACK per 2 packets — reduces UDP ACK datagrams by 5x on macOS (without private sendmsg_x)
+        // while keeping BBRv3 delivery-rate samples & loss feedback 3x fresher than threshold=32
+        // over real Wi-Fi (preventing cwnd/pacing decay when Android GSO sends to Mac single-packet RX).
         let mut ack_cfg = AckFrequencyConfig::default();
         ack_cfg
-            .ack_eliciting_threshold(32u32.into())
-            .max_ack_delay(Some(Duration::from_millis(2)));
+            .ack_eliciting_threshold(10u32.into())
+            .max_ack_delay(Some(Duration::from_millis(1)));
 
-        // BBRv3 with 1 MiB initial window avoids Cubic's bufferbloat (~80-210ms RTT + ~10% packet
-        // loss under bulk saturation), keeping loaded RTT ~1-2ms with near-zero packet loss so
-        // concurrent notifications/media controls stay ultra-responsive during 500 MB+ transfers.
+        // BBRv3 with 256 KiB initial window prevents Android's Linux UDP GSO from blasting an
+        // unpaced 1 MiB Startup cliff (2.9 GB/s nominal pacing rate) into Wi-Fi AP buffers on RTT #1
+        // — avoiding early Startup loss exit & repeated BETA=0.7 decay while still ramping to full
+        // LAN/Wi-Fi speed within ~2 RTTs (~6ms) and keeping loaded RTT ~1-2ms.
         let mut bbr_cfg = noq_proto::congestion::Bbr3Config::default();
-        bbr_cfg.initial_window(1024 * 1024);
+        bbr_cfg.initial_window(256 * 1024);
 
+        // Keep both connection-wide and per-path keepalives at 5s (matching iroh's HEARTBEAT_INTERVAL)
+        // with a 90s idle timeout so waiting up to 60s for Accept/Decline never drops the connection.
         let quic_cfg = QuicTransportConfig::builder()
-            .receive_window((32 * 1024 * 1024u32).into())
-            .stream_receive_window((16 * 1024 * 1024u32).into())
-            .send_window(32 * 1024 * 1024u64)
+            .receive_window((24 * 1024 * 1024u32).into())
+            .stream_receive_window((12 * 1024 * 1024u32).into())
+            .send_window(16 * 1024 * 1024u64)
             .max_concurrent_bidi_streams(128u32.into())
             .mtu_discovery_config(Some(mtu_cfg))
             .ack_frequency_config(Some(ack_cfg))
             .congestion_controller_factory(Arc::new(bbr_cfg))
-            .keep_alive_interval(Duration::from_secs(25))
+            .keep_alive_interval(Duration::from_secs(5))
             .max_idle_timeout(IdleTimeout::try_from(Duration::from_secs(90)).ok())
             .build();
 
@@ -465,31 +527,94 @@ pub type FileAcceptGate = Box<
         > + Send,
 >;
 
-/// Answers an incoming offer with `[WIRE_TAG_DECLINE] + framed utf8 reason` and finishes the stream.
+/// Normalizes wire decline/timeout tokens (including legacy v1.0.5 `"declined"` / `"timeout"`)
+/// into clear, user-facing reasons.
+pub fn normalize_decline_reason(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("declined") {
+        return "Declined by recipient".to_string();
+    }
+    if trimmed.eq_ignore_ascii_case("timeout") || trimmed.eq_ignore_ascii_case("timed out") {
+        return "No response (timed out)".to_string();
+    }
+    trimmed.to_string()
+}
+
+/// Answers an incoming offer with `[WIRE_TAG_DECLINE] + framed utf8 reason`, finishes the stream,
+/// and briefly awaits peer delivery before dropping so the sender reliably receives the clean
+/// decline reason rather than a stream reset.
 pub async fn write_decline(send: &mut iroh::endpoint::SendStream, reason: &str) -> Result<()> {
     send.write_all(&[WIRE_TAG_DECLINE])
         .await
         .map_err(|e| BrimdropError::Transport(format!("write decline tag: {e}")))?;
     write_framed(send, reason.as_bytes()).await?;
     let _ = send.finish();
+    let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
     Ok(())
 }
 
-/// Reads the receiver's answer to an offer: `Ok(())` for `RESUME`, `TransferDeclined` for `DECLINE`.
-async fn read_resume_or_decline(recv: &mut iroh::endpoint::RecvStream, label: &str) -> Result<()> {
+enum ResumeWaitOutcome {
+    Resume,
+    Cancelled,
+}
+
+/// Reads the receiver's answer to an offer while firing `waiting_cb` immediately (and every 10s
+/// during long manual accept waits so UI stall watchdogs stay alive) and honoring `cancel_flag`.
+async fn read_resume_or_decline_cancellable(
+    recv: &mut iroh::endpoint::RecvStream,
+    label: &str,
+    cancel_flag: Option<&Arc<AtomicBool>>,
+    waiting_cb: Option<&TransferWaitingCallback>,
+) -> Result<ResumeWaitOutcome> {
+    if let Some(cb) = waiting_cb {
+        cb();
+    }
     let mut tag = [0u8; 1];
-    recv.read_exact(&mut tag)
-        .await
-        .map_err(|e| BrimdropError::Transport(format!("read {label} resume tag: {e}")))?;
+    let read_res = {
+        let read_fut = recv.read_exact(&mut tag);
+        tokio::pin!(read_fut);
+
+        let mut tick = tokio::time::interval(Duration::from_millis(100));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut last_wait_ping = Instant::now();
+
+        loop {
+            tokio::select! {
+                res = &mut read_fut => break res,
+                _ = tick.tick() => {
+                    if cancel_flag.is_some_and(|f| f.load(Ordering::Relaxed)) {
+                        return Ok(ResumeWaitOutcome::Cancelled);
+                    }
+                    if let Some(cb) = waiting_cb {
+                        if last_wait_ping.elapsed() >= Duration::from_secs(10) {
+                            last_wait_ping = Instant::now();
+                            cb();
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    if let Err(e) = read_res {
+        if cancel_flag.is_some_and(|f| f.load(Ordering::Relaxed)) {
+            return Ok(ResumeWaitOutcome::Cancelled);
+        }
+        return Err(BrimdropError::Transport(format!(
+            "read {label} resume tag: {e}"
+        )));
+    }
     match tag[0] {
-        WIRE_TAG_RESUME => Ok(()),
+        WIRE_TAG_RESUME => Ok(ResumeWaitOutcome::Resume),
         WIRE_TAG_DECLINE => {
-            let reason = read_framed(recv)
+            let raw_reason = read_framed(recv)
                 .await
                 .ok()
                 .and_then(|b| String::from_utf8(b).ok())
-                .unwrap_or_else(|| "declined".into());
-            Err(BrimdropError::TransferDeclined(reason))
+                .unwrap_or_default();
+            Err(BrimdropError::TransferDeclined(normalize_decline_reason(
+                &raw_reason,
+            )))
         }
         other => Err(BrimdropError::Protocol(format!(
             "expected Resume tag (0x02), got {other:#x}"
@@ -555,7 +680,29 @@ pub async fn send_file_over_connection_with_controls(
     cancel_flag: Option<Arc<AtomicBool>>,
     progress_cb: Option<TransferProgressCallback>,
 ) -> Result<TransferSendOutcome> {
-    let started = Instant::now();
+    send_file_over_connection_with_hooks(
+        conn,
+        sender,
+        max_chunks_before_interrupt,
+        corrupt_first_chunk_once,
+        cancel_flag,
+        progress_cb,
+        None,
+    )
+    .await
+}
+
+/// Like [`send_file_over_connection_with_controls`], plus an `on_waiting_for_accept` callback
+/// invoked right after sending the offer (before blocking for receiver Accept/Decline).
+pub async fn send_file_over_connection_with_hooks(
+    conn: &Connection,
+    sender: &FileSender,
+    max_chunks_before_interrupt: Option<usize>,
+    corrupt_first_chunk_once: bool,
+    cancel_flag: Option<Arc<AtomicBool>>,
+    progress_cb: Option<TransferProgressCallback>,
+    waiting_cb: Option<TransferWaitingCallback>,
+) -> Result<TransferSendOutcome> {
     let (mut send, mut recv) = conn
         .open_bi()
         .await
@@ -570,10 +717,34 @@ pub async fn send_file_over_connection_with_controls(
         .map_err(|e| BrimdropError::Protocol(format!("encode offer: {e}")))?;
     write_framed(&mut send, &offer_bytes).await?;
 
-    read_resume_or_decline(&mut recv, "file").await?;
+    if matches!(
+        read_resume_or_decline_cancellable(
+            &mut recv,
+            "file",
+            cancel_flag.as_ref(),
+            waiting_cb.as_ref(),
+        )
+        .await?,
+        ResumeWaitOutcome::Cancelled
+    ) {
+        let _ = send.finish();
+        return Ok(TransferSendOutcome {
+            transfer_id: sender.manifest.transfer_id.clone(),
+            completed: false,
+            chunks_sent: 0,
+            bytes_sent: 0,
+            elapsed_ms: 0,
+            rejected_corrupt_chunks: 0,
+        });
+    }
     let resume_bytes = read_framed(&mut recv).await?;
     let missing: Vec<u32> = postcard::from_bytes(&resume_bytes)
         .map_err(|e| BrimdropError::Protocol(format!("decode resume: {e}")))?;
+
+    // Start the transfer throughput clock AFTER the receiver accepted & sent RESUME so waiting
+    // on a manual Accept prompt never tanks reported MB/s.
+    let started = Instant::now();
+    let mut throughput = SlidingThroughput::new(started);
 
     let total_file_bytes = sender.manifest.file_size;
     let already_received_chunks = sender.manifest.total_chunks.saturating_sub(missing.len() as u32);
@@ -595,6 +766,15 @@ pub async fn send_file_over_connection_with_controls(
     let sender_clone = sender.clone();
     let cancel_io = cancel_flag.clone();
     let producer_task = tokio::task::spawn_blocking(move || {
+        #[cfg(unix)]
+        let src_file = match sender_clone.open_shared_file() {
+            Ok(f) => f,
+            Err(e) => {
+                let _ = chunk_tx.blocking_send(Err(e));
+                return;
+            }
+        };
+        #[cfg(not(unix))]
         let mut src_file = match fs::File::open(&sender_clone.path) {
             Ok(f) => f,
             Err(e) => {
@@ -610,6 +790,9 @@ pub async fn send_file_over_connection_with_controls(
             {
                 break;
             }
+            #[cfg(unix)]
+            let res = sender_clone.read_chunk_at(&src_file, chunk_idx);
+            #[cfg(not(unix))]
             let res = sender_clone.read_chunk_from(&mut src_file, chunk_idx);
             if chunk_tx.blocking_send(res).is_err() {
                 break;
@@ -648,14 +831,14 @@ pub async fn send_file_over_connection_with_controls(
 
         if let Some(ref cb) = progress_cb {
             if last_report.elapsed() >= Duration::from_millis(250) {
-                let elapsed_s = started.elapsed().as_secs_f64().max(0.001);
-                let mbps = (bytes_sent as f64 / 1_000_000.0) / elapsed_s;
+                let now = Instant::now();
+                let mbps = throughput.record(now, bytes_sent);
                 cb(
                     already_received_bytes.saturating_add(bytes_sent).min(total_file_bytes),
                     total_file_bytes,
                     mbps,
                 );
-                last_report = Instant::now();
+                last_report = now;
             }
         }
     }
@@ -688,8 +871,8 @@ pub async fn send_file_over_connection_with_controls(
     }
 
     if let Some(ref cb) = progress_cb {
-        let elapsed_s = started.elapsed().as_secs_f64().max(0.001);
-        let mbps = (bytes_sent as f64 / 1_000_000.0) / elapsed_s;
+        let now = Instant::now();
+        let mbps = throughput.record(now, bytes_sent);
         cb(total_file_bytes, total_file_bytes, mbps);
     }
 
@@ -860,6 +1043,7 @@ pub async fn recv_file_on_stream_after_tag_with_gate(
     let writer_task = tokio::task::spawn_blocking(move || -> Result<(Option<PathBuf>, bool, TransferCheckpoint)> {
         let mut received_bytes = initial_done;
         let mut last_emit = Instant::now();
+        let mut throughput = SlidingThroughput::new(recv_started);
         while let Some(cmd) = writer_rx.blocking_recv() {
             match cmd {
                 WriterCmd::Chunk(chunk) => {
@@ -871,11 +1055,12 @@ pub async fn recv_file_on_stream_after_tag_with_gate(
                                 if last_emit.elapsed() >= Duration::from_millis(250)
                                     || received_bytes >= total_bytes
                                 {
-                                    last_emit = Instant::now();
-                                    let secs = recv_started.elapsed().as_secs_f64().max(0.001);
-                                    let mbps = received_bytes.saturating_sub(initial_done) as f64
-                                        / 1_000_000.0
-                                        / secs;
+                                    let now = Instant::now();
+                                    last_emit = now;
+                                    let mbps = throughput.record(
+                                        now,
+                                        received_bytes.saturating_sub(initial_done),
+                                    );
                                     cb(&manifest_id, &manifest_name, received_bytes, total_bytes, mbps);
                                 }
                             }
@@ -893,10 +1078,10 @@ pub async fn recv_file_on_stream_after_tag_with_gate(
                 WriterCmd::Done => {
                     let final_path = receiver.finalize()?;
                     if let Some(ref cb) = writer_cb {
-                        let secs = recv_started.elapsed().as_secs_f64().max(0.001);
-                        let mbps = total_bytes.saturating_sub(initial_done) as f64
-                            / 1_000_000.0
-                            / secs;
+                        let mbps = throughput.overall_mbps(
+                            Instant::now(),
+                            total_bytes.saturating_sub(initial_done),
+                        );
                         cb(&manifest_id, &manifest_name, total_bytes, total_bytes, mbps);
                     }
                     return Ok((Some(final_path), true, receiver.checkpoint().clone()));
@@ -1061,20 +1246,46 @@ pub async fn send_file_striped_over_connection_with_controls(
     cancel_flag: Option<Arc<AtomicBool>>,
     progress_cb: Option<TransferProgressCallback>,
 ) -> Result<TransferSendOutcome> {
+    send_file_striped_over_connection_with_hooks(
+        conn,
+        sender,
+        stripes,
+        max_chunks_before_interrupt,
+        corrupt_first_chunk_once,
+        cancel_flag,
+        progress_cb,
+        None,
+    )
+    .await
+}
+
+/// Striped parallel QUIC file sender with `on_waiting_for_accept` callback, stateless Unix `pread`
+/// across all stripes, and 2-second sliding-window throughput reporting.
+#[allow(clippy::too_many_arguments)]
+pub async fn send_file_striped_over_connection_with_hooks(
+    conn: &Connection,
+    sender: &FileSender,
+    stripes: usize,
+    max_chunks_before_interrupt: Option<usize>,
+    corrupt_first_chunk_once: bool,
+    cancel_flag: Option<Arc<AtomicBool>>,
+    progress_cb: Option<TransferProgressCallback>,
+    waiting_cb: Option<TransferWaitingCallback>,
+) -> Result<TransferSendOutcome> {
     let stripe_count = stripes.clamp(1, 8);
     if stripe_count == 1 || sender.manifest.total_chunks < 4 {
-        return send_file_over_connection_with_controls(
+        return send_file_over_connection_with_hooks(
             conn,
             sender,
             max_chunks_before_interrupt,
             corrupt_first_chunk_once,
             cancel_flag,
             progress_cb,
+            waiting_cb,
         )
         .await;
     }
 
-    let started = Instant::now();
     let (mut ctrl_send, mut ctrl_recv) = conn
         .open_bi()
         .await
@@ -1089,10 +1300,36 @@ pub async fn send_file_striped_over_connection_with_controls(
         .map_err(|e| BrimdropError::Protocol(format!("encode striped offer: {e}")))?;
     write_framed(&mut ctrl_send, &offer_bytes).await?;
 
-    read_resume_or_decline(&mut ctrl_recv, "striped").await?;
+    if matches!(
+        read_resume_or_decline_cancellable(
+            &mut ctrl_recv,
+            "striped",
+            cancel_flag.as_ref(),
+            waiting_cb.as_ref(),
+        )
+        .await?,
+        ResumeWaitOutcome::Cancelled
+    ) {
+        let _ = ctrl_send.finish();
+        return Ok(TransferSendOutcome {
+            transfer_id: sender.manifest.transfer_id.clone(),
+            completed: false,
+            chunks_sent: 0,
+            bytes_sent: 0,
+            elapsed_ms: 0,
+            rejected_corrupt_chunks: 0,
+        });
+    }
     let resume_bytes = read_framed(&mut ctrl_recv).await?;
     let missing: Vec<u32> = postcard::from_bytes(&resume_bytes)
         .map_err(|e| BrimdropError::Protocol(format!("decode striped resume: {e}")))?;
+
+    // Start the throughput timer AFTER acceptance so manual Accept wait time never depresses speed.
+    let started = Instant::now();
+    let throughput = Arc::new(Mutex::new((
+        SlidingThroughput::new(started),
+        started - Duration::from_secs(1),
+    )));
 
     let total_file_bytes = sender.manifest.file_size;
     let already_received_chunks = sender.manifest.total_chunks.saturating_sub(missing.len() as u32);
@@ -1113,6 +1350,11 @@ pub async fn send_file_striped_over_connection_with_controls(
     let mut total_bytes_sent = 0u64;
     let shared_bytes_sent = Arc::new(AtomicU64::new(0));
     if !to_send.is_empty() {
+        // Open ONE shared file handle on Unix and use stateless positional `pread` (`read_at`)
+        // across all stripe readers — zero `/proc/self/fd` re-opens, zero seek syscalls, zero races.
+        #[cfg(unix)]
+        let shared_src_file = sender.open_shared_file()?;
+
         // Partition chunks round-robin across `stripe_count` worker streams.
         let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); stripe_count];
         for (i, chunk_idx) in to_send.into_iter().enumerate() {
@@ -1127,6 +1369,9 @@ pub async fn send_file_striped_over_connection_with_controls(
             let cancel_w = cancel_flag.clone();
             let cb_w = progress_cb.clone();
             let shared_b = Arc::clone(&shared_bytes_sent);
+            let tp_w = Arc::clone(&throughput);
+            #[cfg(unix)]
+            let file_w = Arc::clone(&shared_src_file);
             worker_handles.push(tokio::spawn(async move {
                 let (mut w_send, _w_recv) = conn_clone
                     .open_bi()
@@ -1150,6 +1395,7 @@ pub async fn send_file_striped_over_connection_with_controls(
                 let s_for_io = sender_clone.clone();
                 let cancel_io = cancel_w.clone();
                 let io_task = tokio::task::spawn_blocking(move || {
+                    #[cfg(not(unix))]
                     let mut src_file = match fs::File::open(&s_for_io.path) {
                         Ok(f) => f,
                         Err(e) => {
@@ -1165,6 +1411,9 @@ pub async fn send_file_striped_over_connection_with_controls(
                         {
                             break;
                         }
+                        #[cfg(unix)]
+                        let res = s_for_io.read_chunk_at(&file_w, chunk_idx);
+                        #[cfg(not(unix))]
                         let res = s_for_io.read_chunk_from(&mut src_file, chunk_idx);
                         if chunk_tx.blocking_send(res).is_err() {
                             break;
@@ -1198,13 +1447,24 @@ pub async fn send_file_striped_over_connection_with_controls(
                     sent_chunks += 1;
                     let cumulative = shared_b.fetch_add(clen, Ordering::Relaxed) + clen;
                     if let Some(ref cb) = cb_w {
-                        let elapsed_s = started.elapsed().as_secs_f64().max(0.001);
-                        let mbps = (cumulative as f64 / 1_000_000.0) / elapsed_s;
-                        cb(
-                            already_received_bytes.saturating_add(cumulative).min(total_file_bytes),
-                            total_file_bytes,
-                            mbps,
-                        );
+                        let mbps_opt = tp_w.lock().ok().and_then(|mut guard| {
+                            let now = Instant::now();
+                            if guard.1.elapsed() >= Duration::from_millis(250) {
+                                guard.1 = now;
+                                Some(guard.0.record(now, cumulative))
+                            } else {
+                                None
+                            }
+                        });
+                        if let Some(mbps) = mbps_opt {
+                            cb(
+                                already_received_bytes
+                                    .saturating_add(cumulative)
+                                    .min(total_file_bytes),
+                                total_file_bytes,
+                                mbps,
+                            );
+                        }
                     }
                 }
                 drop(chunk_rx);
@@ -1240,8 +1500,11 @@ pub async fn send_file_striped_over_connection_with_controls(
 
     if !interrupted {
         if let Some(ref cb) = progress_cb {
-            let elapsed_s = started.elapsed().as_secs_f64().max(0.001);
-            let mbps = (total_bytes_sent as f64 / 1_000_000.0) / elapsed_s;
+            let mbps = throughput
+                .lock()
+                .ok()
+                .map(|mut g| g.0.record(Instant::now(), total_bytes_sent))
+                .unwrap_or(0.0);
             cb(total_file_bytes, total_file_bytes, mbps);
         }
     }
@@ -1412,6 +1675,7 @@ pub async fn recv_file_striped_with_workers_and_progress(
         let mut rec = receiver;
         let mut received_bytes = initial_done;
         let mut last_emit = Instant::now();
+        let mut throughput = SlidingThroughput::new(recv_started);
         while let Some(cmd) = writer_rx.blocking_recv() {
             match cmd {
                 StripedWriterCmd::Verified(chunk) => {
@@ -1422,11 +1686,12 @@ pub async fn recv_file_striped_with_workers_and_progress(
                         if last_emit.elapsed() >= Duration::from_millis(250)
                             || received_bytes >= total_bytes
                         {
-                            last_emit = Instant::now();
-                            let secs = recv_started.elapsed().as_secs_f64().max(0.001);
-                            let mbps = received_bytes.saturating_sub(initial_done) as f64
-                                / 1_000_000.0
-                                / secs;
+                            let now = Instant::now();
+                            last_emit = now;
+                            let mbps = throughput.record(
+                                now,
+                                received_bytes.saturating_sub(initial_done),
+                            );
                             cb(&writer_tid, &writer_name, received_bytes, total_bytes, mbps);
                         }
                     }
@@ -1663,20 +1928,91 @@ pub async fn send_batch_over_connection(
     senders: &[FileSender],
     concurrency: usize,
 ) -> Result<BatchTransferSummary> {
+    send_batch_over_connection_with_controls(conn, batch, senders, concurrency, None, None, None)
+        .await
+}
+
+/// Streams a multi-file batch (folders or photo batches) concurrently over multiplexed QUIC
+/// streams with aggregate live progress (2-second sliding window), cancellation, and accept-wait hooks.
+pub async fn send_batch_over_connection_with_controls(
+    conn: &Connection,
+    batch: &BatchManifest,
+    senders: &[FileSender],
+    concurrency: usize,
+    cancel_flag: Option<Arc<AtomicBool>>,
+    progress_cb: Option<TransferProgressCallback>,
+    waiting_cb: Option<TransferWaitingCallback>,
+) -> Result<BatchTransferSummary> {
     let started = Instant::now();
     let sem = Arc::new(Semaphore::new(concurrency.clamp(1, 16)));
     let mut handles = Vec::with_capacity(senders.len());
+    let total_batch_bytes = batch.total_bytes;
+    let aggregate_done = Arc::new(AtomicU64::new(0));
+    let throughput = Arc::new(Mutex::new((
+        SlidingThroughput::new(started),
+        started - Duration::from_secs(1),
+    )));
 
     for sender in senders {
+        if cancel_flag.as_ref().is_some_and(|f| f.load(Ordering::Relaxed)) {
+            break;
+        }
         let permit = Arc::clone(&sem)
             .acquire_owned()
             .await
             .map_err(|e| BrimdropError::Transport(format!("semaphore closed: {e}")))?;
         let conn = conn.clone();
         let sender = sender.clone();
+        let cancel_f = cancel_flag.clone();
+        let wait_f: Option<TransferWaitingCallback> = waiting_cb.as_ref().map(|cb| {
+            let cb = Arc::clone(cb);
+            let agg = Arc::clone(&aggregate_done);
+            Arc::new(move || {
+                if agg.load(Ordering::Relaxed) == 0 {
+                    cb();
+                }
+            }) as TransferWaitingCallback
+        });
+        let file_progress_cb: Option<TransferProgressCallback> = progress_cb.as_ref().map(|cb| {
+            let cb = Arc::clone(cb);
+            let agg = Arc::clone(&aggregate_done);
+            let tp = Arc::clone(&throughput);
+            let prev_file_done = Arc::new(AtomicU64::new(0));
+            Arc::new(move |file_done: u64, _file_total: u64, _file_mbps: f64| {
+                let prev = prev_file_done.fetch_max(file_done, Ordering::Relaxed);
+                let delta = file_done.saturating_sub(prev);
+                if delta == 0 {
+                    return;
+                }
+                let cumulative = agg.fetch_add(delta, Ordering::Relaxed) + delta;
+                let mbps_opt = tp.lock().ok().and_then(|mut guard| {
+                    let now = Instant::now();
+                    if guard.1.elapsed() >= Duration::from_millis(250)
+                        || cumulative >= total_batch_bytes
+                    {
+                        guard.1 = now;
+                        Some(guard.0.record(now, cumulative))
+                    } else {
+                        None
+                    }
+                });
+                if let Some(mbps) = mbps_opt {
+                    cb(cumulative.min(total_batch_bytes), total_batch_bytes, mbps);
+                }
+            }) as TransferProgressCallback
+        });
         handles.push(tokio::spawn(async move {
             let _permit = permit;
-            send_file_over_connection(&conn, &sender, None, false).await
+            send_file_over_connection_with_hooks(
+                &conn,
+                &sender,
+                None,
+                false,
+                cancel_f,
+                file_progress_cb,
+                wait_f,
+            )
+            .await
         }));
     }
 
@@ -1698,6 +2034,18 @@ pub async fn send_batch_over_connection(
             _ => {
                 corrupt_files += 1;
             }
+        }
+    }
+
+    if let Some(ref cb) = progress_cb {
+        if !cancel_flag.as_ref().is_some_and(|f| f.load(Ordering::Relaxed)) {
+            let done_final = aggregate_done.load(Ordering::Relaxed).min(total_batch_bytes);
+            let mbps = throughput
+                .lock()
+                .ok()
+                .map(|g| g.0.overall_mbps(Instant::now(), total_bytes))
+                .unwrap_or(0.0);
+            cb(done_final, total_batch_bytes, mbps);
         }
     }
 
@@ -1837,5 +2185,50 @@ mod tests {
 
         tx.close().await;
         rx.close().await;
+    }
+
+    #[test]
+    fn sliding_throughput_tracks_recent_window_without_wait_decay() {
+        let t0 = Instant::now();
+        let mut tp = SlidingThroughput::with_window(t0, Duration::from_secs(2));
+
+        // Phase 1: slow 10 MB/s ramp for 2 seconds (20 MB total)
+        let mut bytes = 0u64;
+        for step in 1..=8u64 {
+            bytes += 2_500_000;
+            let _ = tp.record(t0 + Duration::from_millis(step * 250), bytes);
+        }
+
+        // Phase 2: steady 35 MB/s for 2.5 seconds (8.75 MB per 250ms)
+        let mut last_mbps = 0.0;
+        for step in 9..=18u64 {
+            bytes += 8_750_000;
+            last_mbps = tp.record(t0 + Duration::from_millis(step * 250), bytes);
+        }
+        assert!(
+            (last_mbps - 35.0).abs() < 0.5,
+            "expected ~35.0 MB/s in 2s sliding window, got {last_mbps:.2}"
+        );
+
+        // Phase 3: shifts to 20 MB/s for 2.5 seconds (5.0 MB per 250ms)
+        for step in 19..=28u64 {
+            bytes += 5_000_000;
+            last_mbps = tp.record(t0 + Duration::from_millis(step * 250), bytes);
+        }
+        assert!(
+            (last_mbps - 20.0).abs() < 0.5,
+            "expected ~20.0 MB/s after rate change, got {last_mbps:.2}"
+        );
+    }
+
+    #[test]
+    fn normalize_decline_reason_maps_legacy_and_explicit_reasons() {
+        assert_eq!(normalize_decline_reason("declined"), "Declined by recipient");
+        assert_eq!(normalize_decline_reason(""), "Declined by recipient");
+        assert_eq!(normalize_decline_reason("timeout"), "No response (timed out)");
+        assert_eq!(
+            normalize_decline_reason("File transfers disabled on this route"),
+            "File transfers disabled on this route"
+        );
     }
 }

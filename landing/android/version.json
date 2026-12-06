@@ -1,8 +1,8 @@
 {
-  "versionCode": 6,
-  "versionName": "1.0.5",
-  "apkUrl": "https://brimdrop.vercel.app/downloads/brimdrop-android.apk?v=1.0.5",
-  "sha256": "bcbe78b1d9f9008076c74d1e7d2187c3d5ddf67684986ae5b57c01d7f6076e5e",
-  "sizeBytes": 28572888,
-  "notes": "Custom receive folders, clearer duplicate transfer status, and in-app update checks."
+  "versionCode": 7,
+  "versionName": "1.0.6",
+  "apkUrl": "https://brimdrop.vercel.app/downloads/brimdrop-android.apk?v=1.0.6",
+  "sha256": "de1bb228ef1337cb3ad61cbaa712916d99b2bb4f433018418a3a23e506bf3d58",
+  "sizeBytes": 28769496,
+  "notes": "Steady Android-to-Mac pread/QUIC speed, Share Sheet sending from any app, bidirectional folder transfers, heads-up offer prompts, 1-tap clipboard Quick Settings tile, and refreshed UI."
 }
