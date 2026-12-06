@@ -74,7 +74,7 @@ struct PairingQRView: View {
                     Button("Try Again") {
                         Task { await refreshOfferIfNeeded(force: true) }
                     }
-                    .buttonStyle(BrimPillButtonStyle(tone: .accent, compact: true))
+                    .buttonStyle(BrimPillButtonStyle(compact: true))
                 }
             }
 
@@ -91,7 +91,7 @@ struct PairingQRView: View {
                     }
                     .buttonStyle(.plain)
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Brim.accentText)
+                    .foregroundStyle(.primary)
                 }
 
                 if offer != nil {
@@ -145,7 +145,7 @@ struct PairingQRView: View {
                 } label: {
                     Text(copiedFeedback ?? "Copy link")
                         .font(.callout.weight(.medium))
-                        .foregroundStyle(Brim.accentText)
+                        .foregroundStyle(.primary)
                 }
                 .buttonStyle(.plain)
             }
@@ -162,8 +162,8 @@ struct PairingQRView: View {
                     .frame(width: qrDimension + 24, height: qrDimension + 24)
                 VStack(spacing: Brim.sp8) {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 40, weight: .medium))
-                        .foregroundStyle(Brim.accent)
+                        .font(.system(size: 38, weight: .medium))
+                        .foregroundStyle(.primary)
                     Text("Connected")
                         .font(.headline)
                         .foregroundStyle(.primary)

@@ -7,11 +7,11 @@ struct UnpairedView: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 14) {
-                BrimBrandMark(size: 42)
+                BrimBrandMark(size: 40)
 
                 VStack(spacing: 4) {
                     Text("Pair your Android phone")
-                        .font(.system(size: 15.5, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .tracking(-0.2)
                         .foregroundStyle(.primary)
 
@@ -30,14 +30,9 @@ struct UnpairedView: View {
             BrimDivider()
 
             HStack {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(Brim.accent)
-                        .frame(width: 6, height: 6)
-                    Text("Brimdrop")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
+                Text("Brimdrop")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.tertiary)
 
                 Spacer()
 
@@ -53,13 +48,15 @@ struct UnpairedView: View {
                 Button("Quit") {
                     NSApp.terminate(nil)
                 }
-                .buttonStyle(BrimPillButtonStyle(compact: true))
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.secondary)
                 .help("Quit Brimdrop (⌘Q)")
             }
-            .padding(.horizontal, 12)
-            .frame(height: 38)
+            .padding(.horizontal, 14)
+            .frame(height: 36)
         }
         .frame(width: Brim.popoverWidth)
-        .background(.ultraThinMaterial)
+        .background(.regularMaterial)
     }
 }

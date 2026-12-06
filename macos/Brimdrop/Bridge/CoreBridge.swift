@@ -755,15 +755,18 @@ public final class CoreBridge {
     }
 
     public func sendClipboardImage(pngData: Data, deviceId: String? = nil) throws {
-        guard !pngData.isEmpty, pngData.count <= ClipboardWatcher.maxImageBytes else {
+        try sendClipboardImage(data: pngData, mimeType: "image/png", deviceId: deviceId)
+    }
+
+    public func sendClipboardImage(data: Data, mimeType: String, deviceId: String? = nil) throws {
+        guard !data.isEmpty, data.count <= ClipboardWatcher.maxImageBytes else {
             throw FfiError.InvalidInput(message: "Clipboard image must be 1 byte to 4 MiB.")
         }
-        let kb = max(1, pngData.count / 1024)
         #if DEBUG
         if demoMode.isActive {
-            _ = try demoMode.simulateClipboardSync(text: "[Image · \(kb) KB]", direction: .outbound)
-            clipboardWatcher.markExplicitlySentImage(pngData)
-            lastBannerMessage = "Sent image from clipboard"
+            _ = try demoMode.simulateClipboardSync(text: "Photo", direction: .outbound)
+            clipboardWatcher.markExplicitlySentImage(data)
+            lastBannerMessage = "Photo sent to clipboard"
             lastErrorMessage = nil
             return
         }
@@ -781,22 +784,22 @@ public final class CoreBridge {
         }
         try engine.sendClipboardItem(
             deviceId: targetId,
-            mimeType: "image/png",
+            mimeType: mimeType,
             text: nil,
-            payloadB64: pngData.base64EncodedString()
+            payloadB64: data.base64EncodedString()
         )
-        clipboardWatcher.markExplicitlySentImage(pngData)
+        clipboardWatcher.markExplicitlySentImage(data)
         let routeName = activeRoute?.kind.plainName ?? "Connection"
         clipboardHistory.insert(
             ClipboardActivityRecord(
-                preview: "Image (\(kb) KB)",
+                preview: "Photo",
                 direction: .outbound,
                 routeLabel: routeName
             ),
             at: 0
         )
         drainEngineEvents()
-        lastBannerMessage = "Sent image from clipboard"
+        lastBannerMessage = "Photo sent to clipboard"
         lastErrorMessage = nil
     }
 
@@ -804,6 +807,13 @@ public final class CoreBridge {
         if clipboardWatcher.isCurrentPasteboardSensitive() {
             lastBannerMessage = "Protected password-manager item not sent"
             lastErrorMessage = nil
+            return
+        }
+        // Image-first when pasteboard holds a photo (Photos, Chrome/Safari, Screenshots, Finder Cmd+C)
+        if clipboardWatcher.shouldPreferImageOnCurrentPasteboard(),
+           let imagePayload = clipboardWatcher.currentPasteboardImagePayload()
+        {
+            dispatchImageClipboardSync(payload: imagePayload, explicit: true)
             return
         }
         if let text = clipboardWatcher.currentPasteboardText() {
@@ -829,31 +839,34 @@ public final class CoreBridge {
             }
             return
         }
-        if let pngData = clipboardWatcher.currentPasteboardImagePNG() {
-            #if DEBUG
-            if demoMode.isActive {
-                do {
-                    try sendClipboardImage(pngData: pngData)
-                } catch {
-                    lastErrorMessage = Self.describe(error)
-                }
-                return
-            }
-            #endif
-            let kb = max(1, pngData.count / 1024)
-            Task { @MainActor [weak self] in
-                _ = await self?.syncLocalClipboardToEngine(
-                    mimeType: "image/png",
-                    text: nil,
-                    payloadB64: pngData.base64EncodedString(),
-                    rawImageData: pngData,
-                    preview: "Image (\(kb) KB)",
-                    explicit: true
-                )
-            }
+        if let imagePayload = clipboardWatcher.currentPasteboardImagePayload() {
+            dispatchImageClipboardSync(payload: imagePayload, explicit: true)
             return
         }
         lastErrorMessage = "Your Mac clipboard is empty."
+    }
+
+    private func dispatchImageClipboardSync(payload: ClipboardImagePayload, explicit: Bool) {
+        #if DEBUG
+        if demoMode.isActive {
+            do {
+                try sendClipboardImage(data: payload.data, mimeType: payload.mimeType)
+            } catch {
+                lastErrorMessage = Self.describe(error)
+            }
+            return
+        }
+        #endif
+        Task { @MainActor [weak self] in
+            _ = await self?.syncLocalClipboardToEngine(
+                mimeType: payload.mimeType,
+                text: nil,
+                payloadB64: payload.data.base64EncodedString(),
+                rawImageData: payload.data,
+                preview: "Photo",
+                explicit: explicit
+            )
+        }
     }
 
     @discardableResult
@@ -965,7 +978,11 @@ public final class CoreBridge {
     internal func seedCurrentPasteboardIfNeeded() {
         guard autoSyncClipboard, !isDemoMode, activeDevice != nil else { return }
         guard !clipboardWatcher.isCurrentPasteboardSensitive() else { return }
-        if let text = clipboardWatcher.currentPasteboardText() {
+        if clipboardWatcher.shouldPreferImageOnCurrentPasteboard(),
+           let imagePayload = clipboardWatcher.currentPasteboardImagePayload()
+        {
+            dispatchImageClipboardSync(payload: imagePayload, explicit: false)
+        } else if let text = clipboardWatcher.currentPasteboardText() {
             Task { @MainActor [weak self] in
                 _ = await self?.syncLocalClipboardToEngine(
                     mimeType: "text/plain",
@@ -976,18 +993,8 @@ public final class CoreBridge {
                     explicit: false
                 )
             }
-        } else if let pngData = clipboardWatcher.currentPasteboardImagePNG() {
-            let kb = max(1, pngData.count / 1024)
-            Task { @MainActor [weak self] in
-                _ = await self?.syncLocalClipboardToEngine(
-                    mimeType: "image/png",
-                    text: nil,
-                    payloadB64: pngData.base64EncodedString(),
-                    rawImageData: pngData,
-                    preview: "Image (\(kb) KB)",
-                    explicit: false
-                )
-            }
+        } else if let imagePayload = clipboardWatcher.currentPasteboardImagePayload() {
+            dispatchImageClipboardSync(payload: imagePayload, explicit: false)
         }
     }
 
@@ -1319,28 +1326,46 @@ public final class CoreBridge {
                 break
             }
             let clipMeta = Self.parseClipboardEventMetadata(from: event.payloadJson)
-            if clipMeta?.hasBinary == true,
+            let isBinary = clipMeta?.hasBinary == true || (clipMeta?.mimeType?.lowercased().hasPrefix("image/") == true)
+            if isBinary,
                let engine,
-               let devId = event.deviceId,
-               let latest = engine.clipboardHistory(deviceId: devId).first(where: { $0.payloadB64 != nil }),
-               let b64 = latest.payloadB64,
-               let imageData = Data(base64Encoded: b64)
+               let devId = event.deviceId ?? activeDevice?.deviceId
             {
-                if clipboardWatcher.applyRemoteClipboardImage(imageData) {
-                    let kb = max(1, imageData.count / 1024)
-                    clipboardHistory.insert(
-                        ClipboardActivityRecord(
-                            id: "evt-\(event.eventId)",
-                            preview: "Image from Android (\(kb) KB)",
-                            direction: .inbound,
-                            routeLabel: activeRoute?.kind.displayName ?? "QUIC"
-                        ),
-                        at: 0
-                    )
-                    clipboardStatusText = "Clipboard synced · just now"
-                    lastBannerMessage = "Image copied to Mac clipboard (\(kb) KB)."
+                let history = engine.clipboardHistory(deviceId: devId)
+                let matched: ClipboardHistoryRecord? = {
+                    if let sha = clipMeta?.sha256Hex, !sha.isEmpty,
+                       let exact = history.first(where: { $0.sha256Hex == sha && $0.payloadB64 != nil })
+                    {
+                        return exact
+                    }
+                    if let id = clipMeta?.id, !id.isEmpty,
+                       let byId = history.first(where: { $0.id == id && $0.payloadB64 != nil })
+                    {
+                        return byId
+                    }
+                    return history.first(where: { $0.payloadB64 != nil })
+                }()
+                if let matched,
+                   let b64 = matched.payloadB64,
+                   let imageData = Data(base64Encoded: b64, options: .ignoreUnknownCharacters),
+                   !imageData.isEmpty
+                {
+                    let mimeType = clipMeta?.mimeType ?? matched.mimeType
+                    if clipboardWatcher.applyRemoteClipboardImage(imageData, mimeType: mimeType) {
+                        clipboardHistory.insert(
+                            ClipboardActivityRecord(
+                                id: "evt-\(event.eventId)",
+                                preview: "Photo",
+                                direction: .inbound,
+                                routeLabel: activeRoute?.kind.displayName ?? "QUIC"
+                            ),
+                            at: 0
+                        )
+                        clipboardStatusText = "Photo synced · just now"
+                        lastBannerMessage = "Photo copied to Mac clipboard"
+                    }
                 }
-            } else if let text = event.body, !text.isEmpty {
+            } else if !isBinary, let text = event.body, !text.isEmpty {
                 if clipboardWatcher.applyRemoteClipboard(text) {
                     clipboardHistory.insert(
                         ClipboardActivityRecord(
@@ -2028,11 +2053,13 @@ public final class CoreBridge {
     private struct ReceivedClipboardEventPayload: Decodable {
         let id: String?
         let mimeType: String?
+        let sha256Hex: String?
         let hasBinary: Bool?
 
         enum CodingKeys: String, CodingKey {
             case id
             case mimeType = "mime_type"
+            case sha256Hex = "sha256_hex"
             case hasBinary = "has_binary"
         }
     }
@@ -2573,13 +2600,13 @@ public final class CoreBridge {
                 )
             }
         }
-        clipboardWatcher.onLocalClipboardImageChanged = { [weak self] pngData in
+        clipboardWatcher.onLocalClipboardImagePayloadChanged = { [weak self] payload in
             guard let self else { return }
             guard self.autoSyncClipboard else { return }
             #if DEBUG
             if self.demoMode.isActive {
                 do {
-                    try self.sendClipboardImage(pngData: pngData)
+                    try self.sendClipboardImage(data: payload.data, mimeType: payload.mimeType)
                 } catch {
                     self.lastErrorMessage = Self.describe(error)
                 }
@@ -2587,17 +2614,16 @@ public final class CoreBridge {
             }
             #endif
             guard self.activeDevice != nil else {
-                self.clipboardWatcher.clearLastSentDigest(ifMatchesImage: pngData)
+                self.clipboardWatcher.clearLastSentDigest(ifMatchesImage: payload.data)
                 return
             }
-            let kb = max(1, pngData.count / 1024)
             Task { @MainActor [weak self] in
                 _ = await self?.syncLocalClipboardToEngine(
-                    mimeType: "image/png",
+                    mimeType: payload.mimeType,
                     text: nil,
-                    payloadB64: pngData.base64EncodedString(),
-                    rawImageData: pngData,
-                    preview: "Image (\(kb) KB)",
+                    payloadB64: payload.data.base64EncodedString(),
+                    rawImageData: payload.data,
+                    preview: "Photo",
                     explicit: false
                 )
             }

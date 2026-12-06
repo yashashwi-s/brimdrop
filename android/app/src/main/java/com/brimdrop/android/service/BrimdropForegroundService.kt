@@ -85,7 +85,6 @@ class BrimdropForegroundService : Service() {
         private const val SCREEN_OFF_IDLE_DELAY_MS = 2 * 60_000L
         private const val NOTIFICATION_TRANSFER_THROTTLE_MS = 1_000L
         private const val CLIPBOARD_NOTIF_HIGHLIGHT_MS = 15_000L
-        private const val BRIMDROP_ACCENT_ARGB = 0xFFFF4D1A.toInt()
         private val RECONNECT_BACKOFF_MS = longArrayOf(2_000L, 5_000L, 10_000L, 30_000L, 60_000L)
 
         private const val PREFS_NAME = "brimdrop_service_prefs"
@@ -265,7 +264,6 @@ class BrimdropForegroundService : Service() {
             val remainingMs = (offer.expiresAtMs - System.currentTimeMillis()).coerceIn(5_000L, 300_000L)
             val notification = NotificationCompat.Builder(context, CHANNEL_OFFERS)
                 .setSmallIcon(R.drawable.ic_stat_brimdrop)
-                .setColor(BRIMDROP_ACCENT_ARGB)
                 .setContentTitle("${offer.senderName} wants to send a file")
                 .setContentText("${offer.fileName} ($sizeText)")
                 .setStyle(
@@ -324,7 +322,6 @@ class BrimdropForegroundService : Service() {
             val saveDest = if (subdirs.isEmpty()) baseLabel else "$baseLabel/${subdirs.joinToString("/")}"
             val notification = NotificationCompat.Builder(context, CHANNEL_RECEIVED)
                 .setSmallIcon(R.drawable.ic_stat_brimdrop)
-                .setColor(BRIMDROP_ACCENT_ARGB)
                 .setContentTitle("Received $fileName")
                 .setContentText("Saved to $saveDest · Tap to open")
                 .setAutoCancel(true)
@@ -885,7 +882,13 @@ class BrimdropForegroundService : Service() {
             val clip = state?.clipboardState
             val syncedAt = clip?.lastSyncedAtMs
             if (clip != null && syncedAt != null && (System.currentTimeMillis() - syncedAt) in 0L..CLIPBOARD_NOTIF_HIGHLIGHT_MS) {
-                if (!clip.originIsLocal) "Clipboard synced from $deviceName" else "Clipboard synced"
+                val isImage = ClipboardSyncHelper.isImageMime(clip.mimeType)
+                when {
+                    isImage && !clip.originIsLocal -> "Photo copied from $deviceName"
+                    isImage -> "Photo synced"
+                    !clip.originIsLocal -> "Clipboard synced from $deviceName"
+                    else -> "Clipboard synced"
+                }
             } else {
                 null
             }
@@ -945,7 +948,6 @@ class BrimdropForegroundService : Service() {
         val channelId = if (transfer != null || activeTransfer != null) CHANNEL_TRANSFER else CHANNEL_SYNC
         val builder = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_stat_brimdrop)
-            .setColor(BRIMDROP_ACCENT_ARGB)
             .setContentTitle(title)
             .setContentText(content)
             .setOngoing(true)

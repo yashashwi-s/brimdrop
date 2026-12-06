@@ -28,18 +28,13 @@ struct PaywallView: View {
             if store.isProUnlocked {
                 BrimSettingsCard {
                     BrimSettingsRow(
-                        icon: "checkmark.seal.fill",
-                        tint: Brim.emerald,
+                        icon: "checkmark.seal",
                         title: "\(store.entitlementState.badgeTitle) Active",
-                        subtitle: "Thank you for supporting independent macOS software."
+                        subtitle: "Unlocked on this Mac."
                     ) {
-                        Text("UNLOCKED")
-                            .font(.system(size: 10, weight: .bold))
-                            .tracking(0.5)
-                            .foregroundStyle(Brim.emerald)
-                            .padding(.horizontal, 8)
-                            .frame(height: 22)
-                            .background(Brim.emerald.opacity(0.14), in: Capsule())
+                        Text("Active")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
                     }
                 }
             } else {
@@ -54,7 +49,7 @@ struct PaywallView: View {
             }
             if let error = store.errorMessage, !store.products.isEmpty {
                 Text(error)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 12))
                     .foregroundStyle(Brim.danger)
             }
 
@@ -101,35 +96,32 @@ struct PaywallView: View {
     private var benefitsCard: some View {
         BrimSettingsCard {
             benefitRow(
-                icon: "folder.fill",
-                tint: Brim.accent,
+                icon: "folder",
                 title: "Unlimited Files & Nested Folders",
                 subtitle: "Full-speed striped transfers and lossless photo batches with SHA-256 verification."
             )
-            BrimDivider(leadingInset: 54)
+            BrimDivider(leadingInset: 52)
             benefitRow(
                 icon: "network",
-                tint: Brim.emerald,
                 title: "Custom Route Priority & Tailscale",
-                subtitle: "Pin LAN Wi-Fi, Tailscale HTTPS, and direct peer-to-peer failover in your exact order."
+                subtitle: "Pin LAN Wi-Fi, Tailscale HTTPS, and direct peer-to-peer failover in your order."
             )
-            BrimDivider(leadingInset: 54)
+            BrimDivider(leadingInset: 52)
             benefitRow(
-                icon: "lock.shield.fill",
-                tint: Brim.cyan,
+                icon: "lock.shield",
                 title: "Private, Local-First Architecture",
                 subtitle: "Zero accounts, zero cloud staging, end-to-end encrypted directly between your devices."
             )
         }
     }
 
-    private func benefitRow(icon: String, tint: Color, title: String, subtitle: String) -> some View {
+    private func benefitRow(icon: String, title: String, subtitle: String) -> some View {
         HStack(spacing: 12) {
-            BrimIconWell(systemName: icon, tint: tint)
+            BrimIconWell(systemName: icon)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(.primary)
                 Text(subtitle)
                     .font(.system(size: 11.5))
@@ -205,13 +197,13 @@ struct PaywallView: View {
                 } label: {
                     HStack(spacing: 8) {
                         if store.isPurchasing {
-                            ProgressView().controlSize(.small).colorScheme(.dark)
+                            ProgressView().controlSize(.small)
                         }
                         Text(primaryButtonTitle)
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(BrimPrimaryButtonStyle(height: 36))
+                .buttonStyle(BrimPrimaryButtonStyle(height: 34))
                 .disabled(store.isPurchasing || (selectedProduct ?? store.annualProduct ?? store.lifetimeProduct) == nil)
             }
         }
@@ -241,28 +233,25 @@ struct PaywallView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(badge)
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(isSelected ? Brim.accentText : .secondary)
-                        .padding(.horizontal, 7)
-                        .frame(height: 19)
-                        .background(
-                            isSelected ? Brim.accent.opacity(0.14) : Brim.surfaceWell,
-                            in: Capsule()
-                        )
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .frame(height: 18)
+                        .background(Brim.surfaceWell, in: Capsule())
 
                     Spacer()
 
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 15))
-                        .foregroundStyle(isSelected ? Brim.accent : Color.secondary.opacity(0.6))
+                        .font(.system(size: 14))
+                        .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.5))
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.primary)
                     Text(price)
-                        .font(.system(size: 18, weight: .bold).monospacedDigit())
+                        .font(.system(size: 17, weight: .semibold).monospacedDigit())
                         .foregroundStyle(.primary)
                     Text(subtitle)
                         .font(.system(size: 11))
@@ -273,14 +262,14 @@ struct PaywallView: View {
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isSelected ? Brim.accent.opacity(0.08) : Brim.surfaceCard)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isSelected ? Brim.surfaceCardElevated : Brim.surfaceCard)
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(
-                        isSelected ? Brim.accent : Brim.borderSubtle,
-                        lineWidth: isSelected ? 1.5 : 0.75
+                        isSelected ? Color.primary.opacity(0.45) : Brim.borderSubtle,
+                        lineWidth: isSelected ? 1.25 : 0.5
                     )
             }
         }

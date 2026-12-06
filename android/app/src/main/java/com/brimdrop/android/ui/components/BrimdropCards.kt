@@ -15,13 +15,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -44,8 +42,8 @@ import com.brimdrop.android.ui.theme.LocalBrimdropColors
 import com.brimdrop.android.ui.theme.tabular
 
 /**
- * Shared Material 3 Expressive surface primitives used across Home, Settings, Routes, Setup, and
- * the floating Share Sheet so every Android screen shares one crisp industrial visual grammar.
+ * Restrained monochrome surface primitives shared across Home, Settings, Routes, Setup, and the
+ * floating Share Sheet.
  */
 @Composable
 fun BrimSectionHeader(
@@ -56,7 +54,7 @@ fun BrimSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -79,7 +77,7 @@ fun BrimCardGroup(
     containerColor: Color = LocalBrimdropColors.current.surfaceCard,
     borderColor: Color = LocalBrimdropColors.current.cardBorder,
     borderWidth: Dp = 1.dp,
-    cornerRadius: Dp = 18.dp,
+    cornerRadius: Dp = 16.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
@@ -97,13 +95,17 @@ fun BrimCardGroup(
     }
 }
 
+/**
+ * Neutral monochrome icon container (`surfaceCardElevated` fill + `onSurface`/`onSurfaceVariant`
+ * glyph). Never uses rainbow-tinted fills.
+ */
 @Composable
 fun BrimIconWell(
     icon: ImageVector,
-    tint: Color,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
     containerColor: Color = LocalBrimdropColors.current.iconWell,
     size: Dp = 36.dp,
-    iconSize: Dp = 20.dp,
+    iconSize: Dp = 19.dp,
     cornerRadius: Dp = 10.dp,
     contentDescription: String? = null,
     modifier: Modifier = Modifier,
@@ -135,117 +137,60 @@ fun BrimCardDivider(
     )
 }
 
+/**
+ * Quiet monochrome pill strictly for compact metadata badges (version tag, RTT ms, countdown s).
+ */
 @Composable
-fun BrimStatusPill(
+fun BrimMetaTag(
     text: String,
-    contentColor: Color,
-    containerColor: Color,
     modifier: Modifier = Modifier,
-    leadingDot: Boolean = false,
-    pulsingDot: Boolean = false,
-    icon: ImageVector? = null,
+    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    containerColor: Color = LocalBrimdropColors.current.iconWell,
 ) {
     Surface(
         color = containerColor,
-        shape = CircleShape,
+        shape = RoundedCornerShape(6.dp),
         modifier = modifier,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (leadingDot) {
-                BrimPulseDot(color = contentColor, pulsing = pulsingDot, size = 7.dp)
-            } else if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(13.dp),
-                )
-            }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelSmall.tabular(),
-                color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-fun BrimPulseDot(
-    color: Color,
-    pulsing: Boolean,
-    size: Dp = 8.dp,
-    modifier: Modifier = Modifier,
-) {
-    if (!pulsing) {
-        Box(
-            modifier = modifier
-                .size(size)
-                .clip(CircleShape)
-                .background(color),
-        )
-        return
-    }
-    val transition = rememberInfiniteTransition(label = "pulse_dot")
-    val haloScale by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.9f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "halo_scale",
-    )
-    val haloAlpha by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "halo_alpha",
-    )
-    Box(
-        modifier = modifier.size(size),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(size)
-                .graphicsLayer {
-                    scaleX = haloScale
-                    scaleY = haloScale
-                    alpha = haloAlpha
-                }
-                .clip(CircleShape)
-                .background(color),
-        )
-        Box(
-            modifier = Modifier
-                .size(size)
-                .clip(CircleShape)
-                .background(color),
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.tabular(),
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
         )
     }
 }
 
 /**
- * Custom rounded-capsule progress track for active file transfers and live offer countdowns.
- * Pass `progress = null` for an animated indeterminate pulse bar (e.g. `waiting_for_accept`).
+ * Minimal quiet `7.dp` status indicator dot (no glowing halo rings).
+ */
+@Composable
+fun BrimStatusDot(
+    color: Color,
+    size: Dp = 7.dp,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(color),
+    )
+}
+
+/**
+ * Sleek `3.dp` monochrome progress track (`onSurface` fill on subtle neutral track).
+ * Pass `progress = null` for a calm indeterminate shimmer when waiting or preparing.
  */
 @Composable
 fun BrimProgressBar(
     progress: Float?,
-    color: Color,
     modifier: Modifier = Modifier,
-    trackColor: Color = LocalBrimdropColors.current.iconWell,
-    height: Dp = 6.dp,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    trackColor: Color = LocalBrimdropColors.current.hairline,
+    height: Dp = 3.dp,
 ) {
     val shape = CircleShape
     Box(
@@ -258,7 +203,7 @@ fun BrimProgressBar(
         if (progress != null) {
             val animated by animateFloatAsState(
                 targetValue = progress.coerceIn(0f, 1f),
-                animationSpec = spring(dampingRatio = 0.85f, stiffness = 350f),
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
                 label = "progress_fill",
             )
             Box(
@@ -271,10 +216,10 @@ fun BrimProgressBar(
         } else {
             val transition = rememberInfiniteTransition(label = "indeterminate_bar")
             val pulseAlpha by transition.animateFloat(
-                initialValue = 0.35f,
-                targetValue = 0.95f,
+                initialValue = 0.25f,
+                targetValue = 0.85f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 850, easing = LinearEasing),
+                    animation = tween(durationMillis = 900, easing = LinearEasing),
                     repeatMode = RepeatMode.Reverse,
                 ),
                 label = "indeterminate_alpha",
@@ -289,9 +234,4 @@ fun BrimProgressBar(
             )
         }
     }
-}
-
-@Composable
-fun BrimRowSpacer(width: Dp = 12.dp) {
-    Spacer(modifier = Modifier.width(width))
 }

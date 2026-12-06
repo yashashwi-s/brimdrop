@@ -9,6 +9,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import uniffi.brimdrop_ffi.BatchTransferReceipt
+import uniffi.brimdrop_ffi.ClipboardHistoryRecord
 import uniffi.brimdrop_ffi.ConnectionStatus
 import uniffi.brimdrop_ffi.CoreEvent
 import uniffi.brimdrop_ffi.DeviceTelemetryRecord
@@ -90,6 +91,7 @@ interface BrimdropEngineClient {
         updatedAtMs: Long,
     ): FfiClipboardSyncOutcome
     fun clipboardState(deviceId: String): FfiClipboardState?
+    fun clipboardHistory(deviceId: String): List<ClipboardHistoryRecord>
     fun reportRingState(deviceId: String, ringing: Boolean, reason: String)
     fun respondToFileOffer(transferId: String, accept: Boolean): Boolean
     fun sendFile(deviceId: String, filePath: String): TransferReceipt
@@ -257,6 +259,9 @@ class NativeBrimdropEngineClient(
     override fun clipboardState(deviceId: String): FfiClipboardState? =
         requireEngine().clipboardState(deviceId)
 
+    override fun clipboardHistory(deviceId: String): List<ClipboardHistoryRecord> =
+        requireEngine().clipboardHistory(deviceId)
+
     override fun reportRingState(deviceId: String, ringing: Boolean, reason: String) {
         requireEngine().reportRingState(deviceId, ringing, reason)
     }
@@ -379,6 +384,7 @@ class DemoBrimdropEngineClient(
     private val recentMediaByDevice = LinkedHashMap<String, List<RecentMediaRecord>>()
     private val trustedAutoAcceptByDevice = LinkedHashMap<String, Boolean>()
     private val clipboardStateByDevice = LinkedHashMap<String, FfiClipboardState>()
+    private val clipboardHistoryByDevice = LinkedHashMap<String, MutableList<ClipboardHistoryRecord>>()
     private val consumedTokens = HashSet<String>()
     private val events = ArrayDeque<CoreEvent>()
     private var idleMode: Boolean = false
@@ -902,6 +908,18 @@ class DemoBrimdropEngineClient(
                 return FfiClipboardSyncOutcome.UNCHANGED
             }
             val preview = text?.take(120) ?: "[$mimeType]"
+            val historyList = clipboardHistoryByDevice.getOrPut(deviceId) { mutableListOf() }
+            if (historyList.size >= 10) historyList.removeAt(0)
+            historyList.add(
+                ClipboardHistoryRecord(
+                    id = "clip-${UUID.randomUUID().toString().take(8)}",
+                    mimeType = mimeType,
+                    text = text,
+                    payloadB64 = payloadB64,
+                    sha256Hex = sha,
+                    timestampUnix = (updatedAtMs.coerceAtLeast(0L) / 1000L).toULong(),
+                ),
+            )
             if (state != FfiConnectionState.CONNECTED) {
                 clipboardStateByDevice[deviceId] = FfiClipboardState(
                     mimeType = mimeType,
@@ -929,7 +947,7 @@ class DemoBrimdropEngineClient(
                 deviceId,
                 route.routeId,
                 "Clipboard synced",
-                text,
+                text ?: "[$mimeType]",
             )
             return FfiClipboardSyncOutcome.SENT
         }
@@ -937,6 +955,31 @@ class DemoBrimdropEngineClient(
 
     override fun clipboardState(deviceId: String): FfiClipboardState? = synchronized(lock) {
         clipboardStateByDevice[deviceId]?.copy()
+    }
+
+    override fun clipboardHistory(deviceId: String): List<ClipboardHistoryRecord> = synchronized(lock) {
+        clipboardHistoryByDevice[deviceId]?.asReversed()?.map { it.copy() } ?: emptyList()
+    }
+
+    internal fun seedRemoteClipboardHistoryForTest(
+        deviceId: String = DEMO_MAC_DEVICE_ID,
+        record: ClipboardHistoryRecord,
+    ) {
+        synchronized(lock) {
+            val historyList = clipboardHistoryByDevice.getOrPut(deviceId) { mutableListOf() }
+            if (historyList.size >= 10) historyList.removeAt(0)
+            historyList.add(record)
+            val nowMs = (record.timestampUnix.toLong() * 1000L).coerceAtLeast(1_000L)
+            clipboardStateByDevice[deviceId] = FfiClipboardState(
+                mimeType = record.mimeType,
+                preview = record.text?.take(120) ?: "[${record.mimeType}]",
+                sha256Hex = record.sha256Hex,
+                updatedAtMs = nowMs,
+                originIsLocal = false,
+                peerInSync = true,
+                lastSyncedAtMs = nowMs,
+            )
+        }
     }
 
     override fun reportRingState(deviceId: String, ringing: Boolean, reason: String) {

@@ -32,6 +32,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import uniffi.brimdrop_ffi.BatchTransferReceipt
+import uniffi.brimdrop_ffi.ClipboardHistoryRecord
 import uniffi.brimdrop_ffi.ConnectionStatus
 import uniffi.brimdrop_ffi.CoreEvent
 import uniffi.brimdrop_ffi.DeviceTelemetryRecord
@@ -164,6 +165,8 @@ class CoreRepository(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     initialDemoMode: Boolean = false,
     private val appContext: Context? = null,
+    private val remoteTextClipboardApplier: (Context, String?, String?) -> Boolean = ClipboardSyncHelper::applyRemoteClipboard,
+    private val remoteImageClipboardApplier: (Context, ByteArray, String, String?) -> Boolean = ClipboardSyncHelper::applyRemoteClipboardImage,
 ) {
     companion object {
         private const val USER_PREFS_NAME = "brimdrop_user_prefs"
@@ -720,6 +723,46 @@ class CoreRepository(
         }
     }
 
+    suspend fun setLocalClipboardImage(
+        deviceId: String,
+        mimeType: String,
+        payloadB64: String,
+        updatedAtMs: Long = System.currentTimeMillis(),
+    ): Result<FfiClipboardSyncOutcome> = withContext(ioDispatcher) {
+        engineMutex.withLock {
+            runCatching {
+                val client = activeClientLocked()
+                ensureStartedLocked(client)
+                val outcome = client.setLocalClipboard(
+                    deviceId = deviceId,
+                    mimeType = mimeType,
+                    text = null,
+                    payloadB64 = payloadB64,
+                    updatedAtMs = updatedAtMs,
+                )
+                val clipState = runCatching { client.clipboardState(deviceId) }.getOrNull()
+                _uiState.update { current ->
+                    current.copy(
+                        lastClipboardText = if (outcome != FfiClipboardSyncOutcome.UNCHANGED) "Photo" else current.lastClipboardText,
+                        clipboardState = clipState ?: current.clipboardState,
+                        lastError = null,
+                    )
+                }
+                outcome
+            }.onFailure { err ->
+                if (err !is FfiException.NotConnected) {
+                    _uiState.update { it.copy(lastError = err.message) }
+                }
+            }
+        }
+    }
+
+    suspend fun clipboardHistory(deviceId: String): List<ClipboardHistoryRecord> = withContext(ioDispatcher) {
+        engineMutex.withLock {
+            runCatching { activeClientLocked().clipboardHistory(deviceId) }.getOrDefault(emptyList())
+        }
+    }
+
     /**
      * Forwards a non-OTP notification to the target paired Mac.
      * Enforces defense-in-depth OTP filtering BEFORE invoking FFI AND passes `isSensitiveOtp`
@@ -1162,18 +1205,41 @@ class CoreRepository(
                     val json = PayloadJson.parse(event.payloadJson)
                     val sha = json?.string("sha256_hex")
                     val hasBinary = json?.boolean("has_binary", false) == true
+                    val mimeType = json?.string("mime_type") ?: "image/png"
                     val textBody = event.body
-                    if (!hasBinary && !textBody.isNullOrEmpty()) {
-                        ClipboardSyncHelper.applyRemoteClipboard(
-                            context = context,
-                            text = textBody,
-                            sha256Hex = sha,
-                        )
-                    } else if (hasBinary) {
-                        // Binary-only clip (e.g. screenshot): state already refreshed via CLIPBOARD_REFRESH_KINDS.
-                        _uiState.update { current ->
-                            current.copy(lastClipboardText = current.clipboardState?.preview ?: current.lastClipboardText)
+                    if (hasBinary) {
+                        val targetDevice = event.deviceId
+                            ?: _uiState.value.selectedDeviceId
+                            ?: _uiState.value.connectionStatus.activeDeviceId
+                        var appliedOrDecoded = false
+                        if (targetDevice != null) {
+                            // Rust `clipboard_history` returns entries newest-first.
+                            val history = clipboardHistory(targetDevice)
+                            val match = (if (sha != null) {
+                                history.firstOrNull {
+                                    it.sha256Hex.equals(sha, ignoreCase = true) && !it.payloadB64.isNullOrBlank()
+                                }
+                            } else {
+                                null
+                            }) ?: history.firstOrNull { !it.payloadB64.isNullOrBlank() }
+                            val decoded = ClipboardSyncHelper.decodeBase64Payload(match?.payloadB64)
+                            if (decoded != null) {
+                                val effectiveMime = match?.mimeType?.takeIf { it.isNotBlank() } ?: mimeType
+                                appliedOrDecoded = remoteImageClipboardApplier(
+                                    context,
+                                    decoded,
+                                    effectiveMime,
+                                    match?.sha256Hex ?: sha,
+                                )
+                            }
                         }
+                        if (appliedOrDecoded) {
+                            _uiState.update { current ->
+                                current.copy(lastClipboardText = "Photo")
+                            }
+                        }
+                    } else if (!textBody.isNullOrEmpty()) {
+                        remoteTextClipboardApplier(context, textBody, sha)
                     }
                 }
                 FfiEventKind.INCOMING_FILE_OFFER -> {

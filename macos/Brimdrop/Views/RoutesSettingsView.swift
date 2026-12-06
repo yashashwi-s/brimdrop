@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Numbered connection priority list with live RTT/throughput pills and direct interactive
-/// per-route permission chips (`Notifications`, `Clipboard`, `Files`), embedded in Settings › Connection.
+/// Monochrome numbered connection priority list with live RTT/throughput readouts and
+/// interactive per-route permission toggles (`Notifications`, `Clipboard`, `Files`).
 struct RoutesSettingsView: View {
     @Bindable var bridge: CoreBridge
 
@@ -29,7 +29,7 @@ struct RoutesSettingsView: View {
 
                         ForEach(Array(routes.enumerated()), id: \.element.routeId) { index, route in
                             if index > 0 {
-                                BrimDivider(leadingInset: 54)
+                                BrimDivider(leadingInset: 52)
                             }
                             routeCardRow(
                                 route: route,
@@ -41,19 +41,18 @@ struct RoutesSettingsView: View {
 
                         BrimDivider()
 
-                        // Inline Add Tailscale HTTPS Route
                         HStack(spacing: 8) {
-                            BrimIconWell(systemName: "lock.shield", tint: Brim.cyan, size: 26, iconSize: 11.5)
+                            BrimIconWell(systemName: "lock.shield", size: 26, iconSize: 12)
 
                             TextField("https://your-phone.tailnet.ts.net", text: $tailscaleUrlInput)
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 12))
                                 .padding(.horizontal, 9)
-                                .frame(height: 28)
-                                .background(Brim.surfaceWell, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .frame(height: 27)
+                                .background(Brim.surfaceWell, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 .overlay {
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .strokeBorder(Brim.borderSubtle, lineWidth: 0.75)
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(Brim.borderSubtle, lineWidth: 0.5)
                                 }
                                 .onSubmit {
                                     if !tailscaleUrlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -64,7 +63,7 @@ struct RoutesSettingsView: View {
                             Button("Add") {
                                 addTailscaleRoute(deviceId: device.deviceId)
                             }
-                            .buttonStyle(BrimPillButtonStyle(tone: .accent))
+                            .buttonStyle(BrimPillButtonStyle())
                             .disabled(tailscaleUrlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                         .padding(.horizontal, 14)
@@ -74,19 +73,19 @@ struct RoutesSettingsView: View {
 
                 if let formError {
                     Text(formError)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(Brim.danger)
                         .padding(.leading, 4)
                 } else if let formSuccess {
                     Text(formSuccess)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Brim.emerald)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
                         .padding(.leading, 4)
                 }
             } else {
                 BrimSettingsCard {
                     HStack(spacing: 10) {
-                        BrimIconWell(systemName: "network", tint: .secondary)
+                        BrimIconWell(systemName: "network")
                         Text("Pair an Android phone to customize connection priority and per-route permissions.")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
@@ -104,53 +103,44 @@ struct RoutesSettingsView: View {
         totalCount: Int,
         deviceId: String
     ) -> some View {
-        let iconTint: Color = {
-            switch route.status {
-            case .active: return Brim.emerald
-            case .reachable: return Brim.cobalt
-            case .degraded: return Brim.amber
-            case .skipped, .failed, .unknown: return .secondary
-            }
+        let metadataParts: [String] = {
+            var parts: [String] = [route.status.displayLabel]
+            if let rtt = route.formattedLatency { parts.append(rtt) }
+            if let throughput = route.formattedThroughput { parts.append(throughput) }
+            return parts
         }()
 
         return HStack(alignment: .top, spacing: 10) {
-            // Priority Rank Badge
             Text("\(index + 1)")
-                .font(.system(size: 11, weight: .bold).monospacedDigit())
-                .foregroundStyle(route.status == .active ? Brim.emerald : .secondary)
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundStyle(route.status == .active ? .primary : .secondary)
                 .frame(width: 20, height: 20)
-                .background(
-                    route.status == .active ? Brim.emerald.opacity(0.13) : Brim.surfaceWell,
-                    in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-                )
-                .padding(.top, 4)
+                .background(Brim.surfaceWell, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .padding(.top, 3)
 
-            // Route Icon Well
-            BrimIconWell(systemName: route.kind.systemImage, tint: iconTint, size: 28, iconSize: 13)
+            BrimIconWell(systemName: route.kind.systemImage, emphasized: route.status == .active)
 
-            // Route Details + Direct Permission Chips
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Text(route.kind.plainName)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.primary)
 
-                    statusBadge(for: route.status)
-
-                    if let latency = route.formattedLatency {
-                        metricBadge(latency)
+                    if route.status == .active {
+                        Circle()
+                            .fill(Brim.statusOnline)
+                            .frame(width: 5.5, height: 5.5)
                     }
 
-                    if let throughput = route.formattedThroughput {
-                        metricBadge(throughput)
-                    }
+                    Text(metadataParts.joined(separator: " · "))
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
 
-                // Direct Interactive Permission Chips
                 HStack(spacing: 5) {
                     permissionChip(
                         label: "Notifications",
-                        icon: "bell.fill",
                         enabled: route.permissions.notifications
                     ) {
                         updatePermissions(
@@ -164,7 +154,6 @@ struct RoutesSettingsView: View {
 
                     permissionChip(
                         label: "Clipboard",
-                        icon: "doc.on.clipboard.fill",
                         enabled: route.permissions.clipboard
                     ) {
                         updatePermissions(
@@ -178,7 +167,6 @@ struct RoutesSettingsView: View {
 
                     permissionChip(
                         label: "Files",
-                        icon: "doc.fill",
                         enabled: route.permissions.files
                     ) {
                         updatePermissions(
@@ -194,29 +182,28 @@ struct RoutesSettingsView: View {
 
             Spacer(minLength: 6)
 
-            // Reorder Buttons
             HStack(spacing: 2) {
                 Button {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
                     bridge.moveRoute(deviceId: deviceId, fromIndex: index, toIndex: index - 1)
                 } label: {
                     Image(systemName: "chevron.up")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
                 }
                 .buttonStyle(BrimIconButtonStyle(size: 24))
                 .disabled(index == 0)
-                .help("Move up in priority")
+                .help("Move up")
 
                 Button {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
                     bridge.moveRoute(deviceId: deviceId, fromIndex: index, toIndex: index + 1)
                 } label: {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
                 }
                 .buttonStyle(BrimIconButtonStyle(size: 24))
                 .disabled(index >= totalCount - 1)
-                .help("Move down in priority")
+                .help("Move down")
             }
             .padding(.top, 2)
         }
@@ -224,37 +211,8 @@ struct RoutesSettingsView: View {
         .padding(.vertical, 11)
     }
 
-    private func statusBadge(for status: FfiRouteStatus) -> some View {
-        let tint: Color = {
-            switch status {
-            case .active: return Brim.emerald
-            case .reachable: return Brim.cobalt
-            case .degraded: return Brim.amber
-            case .skipped, .failed: return .secondary
-            case .unknown: return .secondary
-            }
-        }()
-
-        return Text(status.displayLabel)
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 6)
-            .frame(height: 18)
-            .background(tint.opacity(0.13), in: Capsule())
-    }
-
-    private func metricBadge(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 10, weight: .medium).monospacedDigit())
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 6)
-            .frame(height: 18)
-            .background(Brim.surfaceWell, in: Capsule())
-    }
-
     private func permissionChip(
         label: String,
-        icon: String,
         enabled: Bool,
         action: @escaping () -> Void
     ) -> some View {
@@ -262,24 +220,24 @@ struct RoutesSettingsView: View {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
             action()
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: enabled ? icon : "nosign")
-                    .font(.system(size: 8.5, weight: .semibold))
+            HStack(spacing: 3.5) {
+                Image(systemName: enabled ? "checkmark" : "xmark")
+                    .font(.system(size: 8, weight: .semibold))
                 Text(label)
                     .font(.system(size: 10.5, weight: .medium))
             }
             .foregroundStyle(enabled ? .primary : .tertiary)
             .padding(.horizontal, 7)
-            .frame(height: 21)
+            .frame(height: 20)
             .background(
-                enabled ? Brim.surfaceCardElevated : Color.clear,
-                in: Capsule()
+                enabled ? Color.primary.opacity(0.08) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
             )
             .overlay {
-                Capsule()
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .strokeBorder(
                         enabled ? Brim.borderSubtle : Brim.hairline,
-                        lineWidth: 0.75
+                        lineWidth: 0.5
                     )
             }
         }

@@ -46,7 +46,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -78,7 +77,6 @@ fun SetupScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val semantics = LocalBrimdropColors.current
     val guidance = remember { OemBatteryAdvisor.guidanceFor() }
 
     var postNotifGranted by remember { mutableStateOf(checkPostNotifications(context)) }
@@ -86,7 +84,6 @@ fun SetupScreen(
     var batteryExempt by remember { mutableStateOf(OemBatteryAdvisor.isIgnoringBatteryOptimizations(context)) }
     var qsTileAdded by remember { mutableStateOf(ClipboardQuickSettingsTile.isTileAdded(context)) }
 
-    // Automatically re-check permission state whenever user returns from Android Settings.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -150,8 +147,6 @@ fun SetupScreen(
             BrimCardGroup {
                 SetupPermissionItem(
                     icon = Icons.Outlined.Sync,
-                    iconTint = Color(0xFF06B6D4),
-                    iconBg = Color(0x1E06B6D4),
                     title = "Background connection",
                     subtitle = "Lets Brimdrop stay connected to your Mac.",
                     granted = postNotifGranted,
@@ -167,8 +162,6 @@ fun SetupScreen(
 
                 SetupPermissionItem(
                     icon = Icons.Outlined.Notifications,
-                    iconTint = semantics.warning,
-                    iconBg = semantics.warningSoft,
                     title = "Show notifications on Mac",
                     subtitle = "Verification codes are automatically hidden and never leave your phone.",
                     granted = nlsEnabled,
@@ -186,8 +179,6 @@ fun SetupScreen(
 
                 SetupPermissionItem(
                     icon = Icons.Outlined.BatteryChargingFull,
-                    iconTint = semantics.success,
-                    iconBg = semantics.successSoft,
                     title = "Unrestricted battery",
                     subtitle = "Prevents Android from pausing Brimdrop overnight.",
                     granted = batteryExempt,
@@ -206,8 +197,6 @@ fun SetupScreen(
 
                     SetupPermissionItem(
                         icon = Icons.Outlined.Bolt,
-                        iconTint = semantics.accentDisplay,
-                        iconBg = semantics.accentSoft,
                         title = "Quick clipboard tile",
                         subtitle = "Swipe down from any app to send your clipboard to Mac in 1 tap.",
                         granted = qsTileAdded,
@@ -224,10 +213,7 @@ fun SetupScreen(
 
             if (guidance.steps.isNotEmpty()) {
                 BrimSectionHeader(title = "${guidance.oemDisplayName} battery guide")
-                BrimCardGroup(
-                    containerColor = semantics.warningSoft,
-                    borderColor = semantics.warning.copy(alpha = 0.32f),
-                ) {
+                BrimCardGroup {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -238,13 +224,13 @@ fun SetupScreen(
                             Text(
                                 text = "${idx + 1}. $step",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         FilledTonalButton(
                             onClick = { OemBatteryAdvisor.launchBestOemSettings(context, guidance.family) },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(10.dp),
                         ) {
                             Text(guidance.primaryActionLabel)
                         }
@@ -256,11 +242,11 @@ fun SetupScreen(
                 Spacer(modifier = Modifier.height(20.dp))
                 Button(
                     onClick = onDone,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .height(52.dp),
+                        .height(50.dp),
                 ) {
                     Text(if (allReady) "Done" else "Continue")
                 }
@@ -272,8 +258,6 @@ fun SetupScreen(
 @Composable
 private fun SetupPermissionItem(
     icon: ImageVector,
-    iconTint: Color,
-    iconBg: Color,
     title: String,
     subtitle: String,
     granted: Boolean,
@@ -289,8 +273,7 @@ private fun SetupPermissionItem(
     ) {
         BrimIconWell(
             icon = icon,
-            tint = if (granted) semantics.success else iconTint,
-            containerColor = if (granted) semantics.successSoft else iconBg,
+            tint = if (granted) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -306,8 +289,8 @@ private fun SetupPermissionItem(
             Icon(
                 imageVector = Icons.Default.CheckCircle,
                 contentDescription = "Enabled",
-                tint = semantics.success,
-                modifier = Modifier.size(24.dp),
+                tint = semantics.statusOnline,
+                modifier = Modifier.size(22.dp),
             )
         } else {
             FilledTonalButton(

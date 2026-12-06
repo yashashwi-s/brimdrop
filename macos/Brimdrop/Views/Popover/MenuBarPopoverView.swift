@@ -63,42 +63,34 @@ struct MenuBarPopoverView: View {
     private func pairedContent(for device: PairedDeviceRecord) -> some View {
         ZStack {
             VStack(spacing: 0) {
-                // 1. Device Hero Strip
+                // 1. Fixed-height monochrome Device Header (0pt shift on ring / offline!)
                 PopoverHeader(
                     bridge: bridge,
                     device: device,
                     isConnected: isConnected
                 )
 
-                // 2. Transient feedback bar (conditional)
-                if let feedback = transientFeedback, !feedback.isEmpty {
-                    BrimDivider()
-                    transientBannerView(message: feedback, isError: transientFeedbackIsError)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-
                 BrimDivider()
 
-                // 3. Unmistakable Top-Priority Incoming File Offer Cards (conditional)
+                // 2. Top-Priority Incoming File Offer Cards (conditional)
                 if !bridge.displayedPendingFileOffers.isEmpty {
                     IncomingOfferStack(
                         bridge: bridge,
                         pendingOffers: bridge.displayedPendingFileOffers
                     )
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(.opacity)
                 }
 
-                // 4. Interactive Drop & Send Zone + Quick Utility Strip
+                // 3. Clean 2-Row Actions (Files / Folder + Clipboard / Link)
                 ActionRow(
                     bridge: bridge,
                     isConnected: isConnected,
-                    isDropTargeted: isDropTargeted,
                     now: clockNow,
                     onSendFiles: sendDroppedOrPickedFiles,
                     onShowFeedback: { showTransientFeedback($0, isError: false) }
                 )
 
-                // 5. Live & Recent Transfers (conditional)
+                // 4. Live & Recent Transfers (conditional)
                 if !activeOrRecentTransfers.isEmpty {
                     BrimDivider()
                     TransferSection(
@@ -107,7 +99,7 @@ struct MenuBarPopoverView: View {
                     )
                 }
 
-                // 6. Recent Photos Strip (conditional)
+                // 5. Recent Photos Strip (conditional)
                 if !bridge.displayedRecentMedia.isEmpty {
                     BrimDivider()
                     RecentPhotosStrip(
@@ -119,7 +111,7 @@ struct MenuBarPopoverView: View {
 
                 BrimDivider()
 
-                // 7. Notifications Card + Crafted Empty State
+                // 6. Notifications Section
                 NotificationsSection(
                     bridge: bridge,
                     notifications: bridge.displayedNotifications,
@@ -129,7 +121,7 @@ struct MenuBarPopoverView: View {
 
                 BrimDivider()
 
-                // 8. Restrained Utility Footer
+                // 7. Restrained Utility Footer
                 PopoverFooter(
                     bridge: bridge,
                     store: store,
@@ -138,11 +130,20 @@ struct MenuBarPopoverView: View {
             }
             .frame(width: Brim.popoverWidth)
             .frame(maxHeight: Brim.popoverMaxHeight)
-            .background(.ultraThinMaterial)
+            .background(.regularMaterial)
 
             if isDropTargeted {
                 DropOverlay(deviceName: device.deviceName)
                     .transition(.opacity)
+            }
+        }
+        // Floating bottom toast overlay — NEVER pushes popover layout down!
+        .overlay(alignment: .bottom) {
+            if let feedback = transientFeedback, !feedback.isEmpty {
+                floatingToastCapsule(message: feedback, isError: transientFeedbackIsError)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 44)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
@@ -158,14 +159,14 @@ struct MenuBarPopoverView: View {
         .animation(Brim.snap(reduceMotion: reduceMotion), value: bridge.displayedPendingFileOffers.count)
     }
 
-    private func transientBannerView(message: String, isError: Bool) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(isError ? Brim.danger : Brim.emerald)
+    private func floatingToastCapsule(message: String, isError: Bool) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: isError ? "exclamationmark.circle" : "checkmark")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(isError ? Brim.danger : .secondary)
 
             Text(message)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(isError ? Brim.danger : .primary)
                 .lineLimit(2)
 
@@ -176,15 +177,20 @@ struct MenuBarPopoverView: View {
                 transientFeedback = nil
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
             }
             .buttonStyle(.plain)
             .help("Dismiss")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(isError ? Brim.danger.opacity(0.10) : Brim.emerald.opacity(0.08))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(.regularMaterial, in: Capsule())
+        .overlay {
+            Capsule()
+                .strokeBorder(Brim.borderSubtle, lineWidth: 0.75)
+        }
+        .shadow(color: Color.black.opacity(0.16), radius: 8, y: 2)
     }
 
     private func handleFileDrop(providers: [NSItemProvider]) -> Bool {
@@ -236,7 +242,7 @@ struct MenuBarPopoverView: View {
         transientFeedbackIsError = isError
         transientFeedback = message
         feedbackTask = Task {
-            try? await Task.sleep(for: .seconds(isError ? 4.0 : 3.0))
+            try? await Task.sleep(for: .seconds(isError ? 3.5 : 2.5))
             guard !Task.isCancelled else { return }
             transientFeedback = nil
         }

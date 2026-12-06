@@ -4,7 +4,6 @@ import SwiftUI
 struct ActionRow: View {
     @Bindable var bridge: CoreBridge
     let isConnected: Bool
-    let isDropTargeted: Bool
     let now: Date
     let onSendFiles: ([URL]) -> Void
     let onShowFeedback: (String) -> Void
@@ -19,13 +18,16 @@ struct ActionRow: View {
         bridge.activePhoneName
     }
 
-    private var clipboardPrimaryLine: String {
+    private var clipboardTitleText: String {
         if !bridge.autoSyncClipboard {
-            return "Clipboard auto-sync off"
+            return "Clipboard sync off"
         }
         if let state = bridge.displayedClipboardState {
             if !state.peerInSync {
                 return "Waiting for \(phoneName)…"
+            }
+            if Self.isImagePreview(mimeType: state.mimeType, preview: state.preview) {
+                return "Synced · Photo"
             }
             let trimmed = state.preview
                 .replacingOccurrences(of: "\n", with: " ")
@@ -40,6 +42,9 @@ struct ActionRow: View {
             let trimmed = latest.preview
                 .replacingOccurrences(of: "\n", with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
+            if Self.isImagePreview(mimeType: nil, preview: trimmed) {
+                return "Synced · Photo"
+            }
             if !trimmed.isEmpty {
                 let shortPreview = trimmed.count > 24 ? "\(trimmed.prefix(24))…" : trimmed
                 return "Synced · \"\(shortPreview)\""
@@ -48,71 +53,32 @@ struct ActionRow: View {
         return "Sync clipboard"
     }
 
-    private var clipboardSecondaryLine: String {
-        if let state = bridge.displayedClipboardState {
-            if !state.peerInSync {
-                return "Click to push now"
-            }
-            let tsMs = state.lastSyncedAtMs ?? state.updatedAtMs
-            let date = Date(timeIntervalSince1970: TimeInterval(tsMs) / 1000.0)
-            let rel = BrimTimeFormatter.compactRelative(from: date, now: now)
-            return rel == "now" ? "just now · click to resync" : "\(rel) ago · click to resync"
+    private var clipboardTimeHint: String? {
+        guard bridge.autoSyncClipboard, let state = bridge.displayedClipboardState, state.peerInSync else {
+            return nil
         }
-        if let status = bridge.clipboardStatusText, !status.isEmpty {
-            return status
+        let tsMs = state.lastSyncedAtMs ?? state.updatedAtMs
+        let date = Date(timeIntervalSince1970: TimeInterval(tsMs) / 1000.0)
+        return BrimTimeFormatter.compactRelative(from: date, now: now)
+    }
+
+    private static func isImagePreview(mimeType: String?, preview: String) -> Bool {
+        if let mime = mimeType?.lowercased(), mime.hasPrefix("image/") {
+            return true
         }
-        return isConnected ? "Click to send Mac clipboard" : "Will sync when reconnected"
+        let lower = preview.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower == "[image/png]"
+            || lower == "[image/jpeg]"
+            || lower == "[image/jpg]"
+            || lower == "[image/webp]"
+            || lower == "photo"
+            || lower.hasPrefix("image (")
+            || lower.hasPrefix("image from ")
     }
 
     var body: some View {
         VStack(spacing: 8) {
-            dropAndSendZone
-            quickUtilityStrip
-
-            if showingLinkField {
-                inlineLinkDrawer
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-    }
-
-    // MARK: - Interactive Drop & Send Zone
-
-    private var dropAndSendZone: some View {
-        VStack(spacing: 9) {
-            HStack(spacing: 6) {
-                Image(systemName: isDropTargeted ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(isDropTargeted || isConnected ? Brim.accent : .secondary)
-
-                Text(isDropTargeted ? "Release to send to \(phoneName)" : "Drop files or folders to send")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(isDropTargeted ? Brim.accentText : .primary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                if bridge.isPopoverPinned {
-                    HStack(spacing: 3) {
-                        Image(systemName: "pin.fill")
-                            .font(.system(size: 8.5, weight: .bold))
-                        Text("Pinned")
-                            .font(.system(size: 10, weight: .semibold))
-                    }
-                    .foregroundStyle(Brim.accentText)
-                    .padding(.horizontal, 6)
-                    .frame(height: 17)
-                    .background(Brim.accent.opacity(0.14), in: Capsule())
-                } else {
-                    Text("or menu bar icon")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                }
-            }
-
+            // Row 1: Clean 2-column native Files & Folder buttons (zero nested boxes)
             HStack(spacing: 8) {
                 Button {
                     presentFilesPicker()
@@ -120,12 +86,12 @@ struct ActionRow: View {
                     HStack(spacing: 6) {
                         Image(systemName: "doc.badge.plus")
                             .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(isConnected ? Brim.accentText : .secondary)
+                            .foregroundStyle(.secondary)
                         Text("Send Files…")
                             .lineLimit(1)
                     }
                 }
-                .buttonStyle(BrimTileButtonStyle(height: 32))
+                .buttonStyle(BrimTileButtonStyle(height: 34))
                 .disabled(!isConnected)
 
                 Button {
@@ -134,143 +100,112 @@ struct ActionRow: View {
                     HStack(spacing: 6) {
                         Image(systemName: "folder.badge.plus")
                             .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(isConnected ? Brim.accentText : .secondary)
+                            .foregroundStyle(.secondary)
                         Text("Send Folder…")
                             .lineLimit(1)
                     }
                 }
-                .buttonStyle(BrimTileButtonStyle(height: 32))
+                .buttonStyle(BrimTileButtonStyle(height: 34))
                 .disabled(!isConnected)
             }
-        }
-        .padding(10)
-        .background {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isDropTargeted ? Brim.accent.opacity(0.11) : Brim.surfaceWell)
-        }
-        .overlay {
-            if isDropTargeted {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Brim.accent, lineWidth: 1.5)
-            } else {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(
-                        Brim.borderSubtle,
-                        style: StrokeStyle(lineWidth: 1, dash: [5, 4])
-                    )
-            }
-        }
-        .animation(Brim.fade(reduceMotion: reduceMotion), value: isDropTargeted)
-    }
 
-    // MARK: - Quick Utility Strip (Clipboard Preview Pill + Open Link Pill)
+            // Row 2: Clean single-row Clipboard + Link utility bar
+            HStack(spacing: 8) {
+                Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                    bridge.sendCurrentPasteboard()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.secondary)
 
-    private var quickUtilityStrip: some View {
-        HStack(spacing: 8) {
-            Button {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-                bridge.sendCurrentPasteboard()
-            } label: {
-                HStack(spacing: 9) {
-                    BrimIconWell(systemName: "doc.on.clipboard", tint: Brim.cyan, size: 26, iconSize: 11.5)
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(clipboardPrimaryLine)
-                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(clipboardTitleText)
+                            .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .truncationMode(.tail)
 
-                        Text(clipboardSecondaryLine)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        Spacer(minLength: 4)
+
+                        if let timeHint = clipboardTimeHint {
+                            Text(timeHint)
+                                .font(.system(size: 10.5).monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                        }
+
+                        Image(systemName: "arrow.up.forward")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(isClipboardHovered ? .primary : .tertiary)
                     }
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 34)
+                    .background {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isClipboardHovered ? Brim.fillHover : Brim.fillQuiet)
+                    }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Brim.borderSubtle, lineWidth: 0.5)
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(bridge.activeDevice == nil)
+                .opacity(bridge.activeDevice == nil ? 0.40 : 1.0)
+                .onHover { hovering in
+                    isClipboardHovered = hovering
+                }
+                .help("Sync your Mac clipboard (text or photo) to \(phoneName)")
 
-                    Spacer(minLength: 4)
+                Button {
+                    toggleLinkField()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "link")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(showingLinkField ? .primary : .secondary)
+                        Text("Link")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                }
+                .buttonStyle(BrimTileButtonStyle(isActive: showingLinkField, height: 34))
+                .frame(width: 72)
+                .disabled(!isConnected)
+                .help("Open a URL on \(phoneName)")
+            }
 
-                    Image(systemName: "arrow.up.forward.circle")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(isClipboardHovered ? Brim.cyan : .secondary)
-                }
-                .padding(.horizontal, 9)
-                .frame(maxWidth: .infinity)
-                .frame(height: 40)
-                .background {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(isClipboardHovered ? Brim.surfaceCardElevated : Brim.surfaceCard)
-                }
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [Brim.specularTop, Brim.borderSubtle],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.75
-                        )
-                }
-            }
-            .buttonStyle(.plain)
-            .disabled(bridge.activeDevice == nil)
-            .opacity(bridge.activeDevice == nil ? 0.45 : 1.0)
-            .onHover { hovering in
-                isClipboardHovered = hovering
-            }
-            .help("Sync your Mac clipboard to \(phoneName)")
+            if showingLinkField {
+                HStack(spacing: 6) {
+                    TextField("https://example.com…", text: $linkText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .padding(.horizontal, 9)
+                        .frame(height: 30)
+                        .background(Brim.surfaceWell, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(Brim.borderSubtle, lineWidth: 0.5)
+                        }
+                        .focused($linkFieldFocused)
+                        .onSubmit {
+                            submitLink()
+                        }
+                        .onExitCommand {
+                            closeLinkField()
+                        }
 
-            Button {
-                toggleLinkField()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "link")
-                        .font(.system(size: 12, weight: .semibold))
-                    Text("Link")
-                        .font(.system(size: 12, weight: .medium))
+                    Button("Open") {
+                        submitLink()
+                    }
+                    .buttonStyle(BrimPrimaryButtonStyle(height: 30))
+                    .disabled(linkText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
-            .buttonStyle(BrimTileButtonStyle(isActive: showingLinkField, height: 40))
-            .frame(width: 78)
-            .disabled(!isConnected)
-            .help("Open a URL on \(phoneName)")
         }
-    }
-
-    // MARK: - Expandable Inline Link Drawer
-
-    private var inlineLinkDrawer: some View {
-        HStack(spacing: 8) {
-            TextField("https://example.com…", text: $linkText)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
-                .padding(.horizontal, 10)
-                .frame(height: 32)
-                .background(Brim.surfaceWell, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Brim.borderSubtle, lineWidth: 0.75)
-                }
-                .focused($linkFieldFocused)
-                .onSubmit {
-                    submitLink()
-                }
-                .onExitCommand {
-                    closeLinkField()
-                }
-
-            Button("Open") {
-                submitLink()
-            }
-            .buttonStyle(BrimPrimaryButtonStyle(height: 32))
-            .disabled(linkText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-        .padding(8)
-        .background(Brim.surfaceCard, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Brim.borderSubtle, lineWidth: 0.75)
-        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
     }
 
     // MARK: - Actions

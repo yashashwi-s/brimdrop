@@ -87,7 +87,8 @@ class ClipboardSyncActivity : Activity() {
 
             val macName = state.pairedDevices.firstOrNull { it.deviceId == deviceId }?.deviceName ?: "Mac"
 
-            if (captured is LocalClipboardCapture.Ready &&
+            val hasPayload = captured is LocalClipboardCapture.Ready || captured is LocalClipboardCapture.ReadyImage
+            if (hasPayload &&
                 app.repository.uiState.value.connectionStatus.state != FfiConnectionState.CONNECTED
             ) {
                 withTimeoutOrNull(AUTO_CONNECT_TIMEOUT_MS) {
@@ -100,9 +101,11 @@ class ClipboardSyncActivity : Activity() {
                 deviceId = deviceId,
                 captured = captured,
             )
+            val isPhoto = captured is LocalClipboardCapture.ReadyImage
             val toastMsg = when (result) {
-                ClipboardSyncResult.Sent -> "Clipboard sent to $macName"
-                ClipboardSyncResult.PendingOffline -> "Will sync clipboard when $macName reconnects"
+                ClipboardSyncResult.Sent -> if (isPhoto) "Photo sent to $macName" else "Clipboard sent to $macName"
+                ClipboardSyncResult.PendingOffline ->
+                    if (isPhoto) "Will sync photo when $macName reconnects" else "Will sync clipboard when $macName reconnects"
                 ClipboardSyncResult.Unchanged -> "Clipboard already synced"
                 ClipboardSyncResult.Empty -> "Clipboard is empty"
                 ClipboardSyncResult.NoDevice -> "Pair a Mac in Brimdrop first"

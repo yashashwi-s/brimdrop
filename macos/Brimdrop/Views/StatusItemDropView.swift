@@ -1,7 +1,7 @@
 import AppKit
 
 /// Full-bounds overlay installed on `NSStatusItem.button` to accept Finder file & folder drags
-/// directly onto the macOS menu bar icon, show an International Orange `#FF4D1A` highlight pill,
+/// directly onto the macOS menu bar icon, show a monochrome highlight pill,
 /// auto-open the popover after a 0.65s drag hover, and distinguish left-click vs right-click menu.
 @MainActor
 final class StatusItemDropView: NSView {
@@ -52,13 +52,13 @@ final class StatusItemDropView: NSView {
         if isDragTargeted {
             let pillRect = bounds.insetBy(dx: 1.0, dy: 2.0)
             let pillPath = NSBezierPath(roundedRect: pillRect, xRadius: 5.0, yRadius: 5.0)
-            NSColor(srgbRed: 1.0, green: 0.302, blue: 0.102, alpha: 0.28).setFill()
+            NSColor.labelColor.withAlphaComponent(0.18).setFill()
             pillPath.fill()
-            NSColor(srgbRed: 1.0, green: 0.302, blue: 0.102, alpha: 0.95).setStroke()
-            pillPath.lineWidth = 1.5
+            NSColor.labelColor.withAlphaComponent(0.55).setStroke()
+            pillPath.lineWidth = 1.25
             pillPath.stroke()
         } else if hasPendingOffer {
-            let dotSize: CGFloat = 6.5
+            let dotSize: CGFloat = 6.0
             let dotRect = NSRect(
                 x: bounds.maxX - dotSize - 2.0,
                 y: bounds.maxY - dotSize - 2.5,
@@ -69,7 +69,7 @@ final class StatusItemDropView: NSView {
             NSColor.windowBackgroundColor.withAlphaComponent(0.85).setFill()
             NSBezierPath(ovalIn: haloRect).fill()
 
-            NSColor(srgbRed: 1.0, green: 0.302, blue: 0.102, alpha: 1.0).setFill()
+            NSColor.labelColor.withAlphaComponent(0.92).setFill()
             NSBezierPath(ovalIn: dotRect).fill()
         }
     }

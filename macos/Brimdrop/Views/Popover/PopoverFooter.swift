@@ -12,31 +12,19 @@ struct PopoverFooter: View {
                 Button {
                     SettingsNavigator.shared.open(tab: .pro)
                 } label: {
-                    HStack(spacing: 4) {
-                        Text("Brimdrop Pro")
-                            .font(.system(size: 11.5, weight: .semibold))
+                    HStack(spacing: 3) {
+                        Text("Upgrade to Pro")
+                            .font(.system(size: 11.5, weight: .medium))
                         Image(systemName: "arrow.up.right")
-                            .font(.system(size: 9.5, weight: .bold))
+                            .font(.system(size: 9.5, weight: .medium))
                     }
-                    .foregroundStyle(Brim.accentText)
-                    .padding(.horizontal, 8)
-                    .frame(height: 24)
-                    .background(Brim.accent.opacity(0.11), in: Capsule())
-                    .overlay {
-                        Capsule()
-                            .strokeBorder(Brim.accent.opacity(0.24), lineWidth: 0.5)
-                    }
+                    .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
             } else {
-                HStack(spacing: 5) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Brim.emerald)
-                    Text("Brimdrop Pro")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
+                Text("Brimdrop Pro")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
             }
 
             Spacer()
@@ -87,26 +75,24 @@ struct PopoverFooter: View {
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .frame(width: 26, height: 24)
+                    .frame(width: 24, height: 24)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
-            .frame(width: 26, height: 24)
+            .frame(width: 24, height: 24)
             .help("Media controls & options")
 
-            Button {
+            Button("Quit") {
                 NSApp.terminate(nil)
-            } label: {
-                Text("Quit")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(BrimPillButtonStyle(compact: true))
+            .buttonStyle(.plain)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(.secondary)
             .help("Quit Brimdrop (⌘Q)")
         }
-        .padding(.horizontal, 12)
-        .frame(height: 38)
+        .padding(.horizontal, 14)
+        .frame(height: 36)
     }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import XCTest
 @testable import Brimdrop
@@ -977,5 +978,66 @@ final class CoreBridgeIntegrationTests: XCTestCase {
         XCTAssertEqual(receivedOffer.relativePath, "TripAlbum/Day1/IMG_01.jpg")
         XCTAssertEqual(receivedOffer.batchId, "batch-in-1")
         XCTAssertGreaterThan(receivedOffer.remainingFraction(at: Date()), 0.5)
+    }
+
+    func testLiveTwoEngineIncomingBinaryImageClipboardAppliesToMacPasteboard() async throws {
+        let macDir = tempDir.appendingPathComponent("mac-img-clip", isDirectory: true)
+        let phoneDir = tempDir.appendingPathComponent("phone-img-clip", isDirectory: true)
+        try FileManager.default.createDirectory(at: macDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: phoneDir, withIntermediateDirectories: true)
+
+        let isolatedPB = NSPasteboard(name: NSPasteboard.Name("com.brimdrop.tests.clipimg.\(UUID().uuidString)"))
+        defer { isolatedPB.releaseGlobally() }
+        let pbClient = SystemPasteboardClient(pasteboard: isolatedPB)
+
+        let macBridge = CoreBridge(
+            dataDir: macDir.path,
+            deviceName: "ClipImg Mac",
+            pasteboard: pbClient,
+            enableSystemObservers: false
+        )
+        await macBridge.start(localOnly: true)
+        defer { Task { await macBridge.stop() } }
+
+        let phoneEngine = try BrimdropEngine(
+            dataDir: phoneDir.path,
+            deviceName: "ClipImg Pixel",
+            role: .androidCompanion
+        )
+        try phoneEngine.startWithOptions(relayUrls: [], localOnly: true)
+        defer { try? phoneEngine.stop() }
+
+        let macSockets = macBridge.connectionStatus.boundSockets
+        let offer = try macBridge.createPairingQR(ttlSecs: 300, tailscaleUrl: nil, lanAddrs: macSockets)
+        let phonePaired = try phoneEngine.redeemPairingUri(uri: offer.uri, deviceName: "ClipImg Mac")
+
+        for _ in 0..<40 {
+            _ = macBridge.drainEngineEvents()
+            if !macBridge.devices.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(macBridge.devices.count, 1)
+
+        // Generate real small JPEG payload and send from Android -> Mac
+        let jpegB64 = BrimdropThumbnailDecoder.makeDemoThumbnailBase64(seed: 2, width: 64, height: 48)
+        let jpegBytes = try XCTUnwrap(Data(base64Encoded: jpegB64))
+        try phoneEngine.sendClipboardItem(
+            deviceId: phonePaired.deviceId,
+            mimeType: "image/jpeg",
+            text: nil,
+            payloadB64: jpegB64
+        )
+
+        for _ in 0..<40 {
+            _ = macBridge.drainEngineEvents()
+            if pbClient.readImagePayload() != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        let applied = try XCTUnwrap(pbClient.readImagePayload())
+        XCTAssertEqual(applied.mimeType, "image/jpeg")
+        XCTAssertEqual(applied.data, jpegBytes)
+        XCTAssertNil(pbClient.readString(), "Incoming binary image must never write '[image/jpeg]' text onto NSPasteboard")
+        XCTAssertEqual(macBridge.clipboardHistory.first?.preview, "Photo")
     }
 }

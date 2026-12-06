@@ -31,7 +31,7 @@ struct RecentPhotosStrip: View {
                     Spacer(minLength: 0)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 14)
         }
         .padding(.vertical, 10)
         .onChange(of: bridge.displayedTransfers.count) { _, _ in
@@ -82,20 +82,20 @@ private struct PhotoThumbTile: View {
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFill()
-                        .scaleEffect(isHovered && !reduceMotion ? 1.06 : 1.0)
+                        .scaleEffect(isHovered && !reduceMotion ? 1.05 : 1.0)
                         .animation(Brim.fade(reduceMotion: reduceMotion), value: isHovered)
                 } else {
                     Rectangle()
                         .fill(Brim.surfaceWell)
                     Image(systemName: isVideo ? "video" : "photo")
-                        .font(.system(size: 16))
+                        .font(.system(size: 15))
                         .foregroundStyle(.secondary)
                 }
 
                 if isHovered && !isDownloading {
                     Color.black.opacity(0.32)
                     Image(systemName: downloadedPath != nil ? "folder" : "arrow.down")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(.white)
                 }
 
@@ -125,19 +125,19 @@ private struct PhotoThumbTile: View {
                         HStack {
                             Spacer()
                             Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 13))
-                                .foregroundStyle(.white, Brim.emerald)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.white, Color.black.opacity(0.75))
                                 .padding(4)
                         }
                         Spacer()
                     }
                 }
             }
-            .frame(width: 65, height: 65)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .frame(width: 63, height: 63)
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(isHovered ? Brim.accent.opacity(0.6) : Brim.borderSubtle, lineWidth: isHovered ? 1.0 : 0.6)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(isHovered ? Color.primary.opacity(0.35) : Brim.borderSubtle, lineWidth: 0.5)
             }
         }
         .buttonStyle(.plain)

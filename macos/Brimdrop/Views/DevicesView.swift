@@ -14,10 +14,9 @@ struct DevicesView: View {
         VStack(alignment: .leading, spacing: 20) {
             BrimSettingsPaneHeader(
                 title: "Phone",
-                subtitle: "Manage your paired Android phone, live telemetry, and pairing keys."
+                subtitle: "Manage your paired Android phone, live status, and encryption keys."
             )
 
-            // Paired Phone Hero Card(s)
             VStack(alignment: .leading, spacing: 8) {
                 BrimSettingsSectionHeader(title: "Paired Phone")
 
@@ -42,32 +41,26 @@ struct DevicesView: View {
                 }
 
                 if let errorMessage {
-                    HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 11))
-                        Text(errorMessage)
-                            .font(.system(size: 11.5, weight: .medium))
-                    }
-                    .foregroundStyle(Brim.danger)
-                    .padding(.leading, 4)
+                    Text(errorMessage)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Brim.danger)
+                        .padding(.leading, 4)
                 }
             }
 
-            // Pair Another Phone Card
             VStack(alignment: .leading, spacing: 8) {
                 BrimSettingsSectionHeader(title: "Add Device")
 
                 BrimSettingsCard {
                     BrimSettingsRow(
                         icon: "qrcode",
-                        tint: Brim.accent,
                         title: "Pair Another Android Phone",
-                        subtitle: "Show a fresh single-use QR code to link an additional phone."
+                        subtitle: "Show a single-use QR code to link an additional phone."
                     ) {
                         Button("Show QR Code…") {
                             showingPairingSheet = true
                         }
-                        .buttonStyle(BrimPillButtonStyle(tone: .accent))
+                        .buttonStyle(BrimPillButtonStyle())
                     }
                 }
             }
@@ -88,7 +81,7 @@ struct DevicesView: View {
             VStack(spacing: 16) {
                 VStack(spacing: 4) {
                     Text("Pair Android Phone")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 15.5, weight: .semibold))
                     Text("Open Brimdrop on your phone and scan this code.")
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
@@ -140,13 +133,13 @@ struct DevicesView: View {
     private var emptyPhoneCard: some View {
         BrimSettingsCard {
             VStack(spacing: 12) {
-                BrimIconWell(systemName: "iphone.radiowaves.left.and.right", tint: Brim.accent, size: 44, iconSize: 20)
+                BrimIconWell(systemName: "iphone", size: 40, iconSize: 18)
 
                 VStack(spacing: 4) {
                     Text("No Android phone paired yet")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(.primary)
-                    Text("Pair your phone once to share files, folders, photos, notifications, and clipboard directly over encrypted QUIC.")
+                    Text("Pair your phone once to share files, folders, photos, notifications, and clipboard over encrypted QUIC.")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -156,7 +149,7 @@ struct DevicesView: View {
                 Button("Pair Android Phone…") {
                     showingPairingSheet = true
                 }
-                .buttonStyle(BrimPrimaryButtonStyle(height: 32))
+                .buttonStyle(BrimPrimaryButtonStyle(height: 31))
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 22)
@@ -195,97 +188,61 @@ private struct PairedPhoneHeroCard: View {
     let onRingToggle: () -> Void
     let onForget: () -> Void
 
+    private var connectionLine: String {
+        if isConnected {
+            if let route = activeRoute, let rtt = route.formattedLatency {
+                return "\(route.kind.plainName) · \(rtt)"
+            }
+            return activeRoute?.kind.plainName ?? "Connected"
+        }
+        return "Last seen \(device.lastSeenDate.formatted(date: .abbreviated, time: .shortened))"
+    }
+
     var body: some View {
         BrimSettingsCard {
             VStack(alignment: .leading, spacing: 14) {
-                // Hero Identity Row
-                HStack(spacing: 13) {
-                    ZStack(alignment: .bottomTrailing) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(isConnected ? Brim.emerald.opacity(0.11) : Brim.surfaceWell)
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(isConnected ? Brim.emerald.opacity(0.32) : Brim.borderSubtle, lineWidth: 1)
-                            Image(systemName: "iphone")
-                                .font(.system(size: 20, weight: .medium))
-                                .foregroundStyle(isConnected ? Brim.emerald : .secondary)
-                        }
-                        .frame(width: 48, height: 48)
+                HStack(spacing: 12) {
+                    BrimIconWell(systemName: "iphone", size: 42, iconSize: 19, emphasized: isConnected)
 
-                        BrimPulsingDot(
-                            color: isConnected ? Brim.emerald : Color.secondary.opacity(0.55),
-                            size: 8,
-                            isPulsing: isConnected
-                        )
-                        .background(Circle().fill(Brim.canvasBackground).frame(width: 12, height: 12))
-                        .offset(x: 4, y: 4)
-                    }
-
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(device.deviceName)
-                            .font(.system(size: 16, weight: .semibold))
-                            .tracking(-0.2)
+                            .font(.system(size: 15, weight: .semibold))
+                            .tracking(-0.15)
                             .foregroundStyle(.primary)
 
                         HStack(spacing: 6) {
-                            if isConnected {
-                                HStack(spacing: 4) {
-                                    Image(systemName: activeRoute?.kind.systemImage ?? "wifi")
-                                        .font(.system(size: 9.5, weight: .semibold))
-                                    if let rtt = activeRoute?.formattedLatency {
-                                        Text("\(activeRoute?.kind.plainName ?? "Connected") · \(rtt)")
-                                    } else {
-                                        Text(activeRoute?.kind.plainName ?? "Connected")
-                                    }
-                                }
-                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(Brim.emerald)
-                                .padding(.horizontal, 7)
-                                .frame(height: 20)
-                                .background(Brim.emerald.opacity(0.13), in: Capsule())
-                            } else {
-                                Text("Last seen \(device.lastSeenDate.formatted(date: .abbreviated, time: .shortened))")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(.secondary)
-                            }
+                            Circle()
+                                .fill(isConnected ? Brim.statusOnline : Color.primary.opacity(0.24))
+                                .frame(width: 6, height: 6)
 
-                            HStack(spacing: 4) {
-                                Image(systemName: "key.fill")
-                                    .font(.system(size: 9))
-                                Text(device.shortNodeFingerprint)
-                                    .font(.system(size: 10.5).monospaced())
-                            }
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 7)
-                            .frame(height: 20)
-                            .background(Brim.surfaceWell, in: Capsule())
-                            .help("Ed25519 Node Fingerprint: \(device.nodeId)")
+                            Text(connectionLine)
+                                .font(.system(size: 11.5).monospacedDigit())
+                                .foregroundStyle(.secondary)
+
+                            Text("·")
+                                .foregroundStyle(.tertiary)
+
+                            Text(device.shortNodeFingerprint)
+                                .font(.system(size: 11).monospaced())
+                                .foregroundStyle(.tertiary)
+                                .help("Ed25519 Node Fingerprint: \(device.nodeId)")
                         }
                     }
 
                     Spacer(minLength: 0)
                 }
 
-                // 3-Metric Inline Telemetry Strip
                 if let telemetry {
                     HStack(spacing: 8) {
                         telemetryMetricTile(
-                            icon: telemetry.isCharging ? "battery.100.bolt" : "battery.75",
-                            tint: telemetry.isCharging ? Brim.emerald : (telemetry.batteryPercent <= 15 ? Brim.danger : .secondary),
                             label: "Battery",
-                            value: "\(telemetry.batteryPercent)%\(telemetry.isCharging ? " ⚡" : "")"
+                            value: "\(telemetry.batteryPercent)%\(telemetry.isCharging ? " ⚡︎" : "")"
                         )
-
                         telemetryMetricTile(
-                            icon: "wifi",
-                            tint: Brim.cyan,
                             label: "Network",
                             value: telemetry.networkType.isEmpty ? "Connected" : telemetry.networkType
                         )
-
                         telemetryMetricTile(
-                            icon: "internaldrive",
-                            tint: Brim.accentText,
                             label: "Free Storage",
                             value: formatStorage(mb: telemetry.freeStorageMb)
                         )
@@ -294,19 +251,12 @@ private struct PairedPhoneHeroCard: View {
 
                 BrimDivider()
 
-                // Action Bar
                 HStack(spacing: 8) {
                     if isConnected || bridge.displayedIsRinging {
-                        Button {
+                        Button(bridge.displayedIsRinging ? "Stop Ringing" : "Ring Phone") {
                             onRingToggle()
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: bridge.displayedIsRinging ? "bell.slash.fill" : "bell.fill")
-                                    .font(.system(size: 11))
-                                Text(bridge.displayedIsRinging ? "Stop Ringing" : "Ring Phone")
-                            }
                         }
-                        .buttonStyle(BrimPillButtonStyle(tone: bridge.displayedIsRinging ? .danger : .neutral))
+                        .buttonStyle(BrimPillButtonStyle(tone: bridge.displayedIsRinging ? .destructive : .neutral))
                     }
 
                     if !isConnected {
@@ -316,14 +266,11 @@ private struct PairedPhoneHeroCard: View {
                             HStack(spacing: 5) {
                                 if isConnecting {
                                     ProgressView().controlSize(.mini)
-                                } else {
-                                    Image(systemName: "arrow.triangle.2.circlepath")
-                                        .font(.system(size: 11, weight: .semibold))
                                 }
                                 Text(isConnecting ? "Connecting…" : "Reconnect")
                             }
                         }
-                        .buttonStyle(BrimPillButtonStyle(tone: .accent))
+                        .buttonStyle(BrimPillButtonStyle(tone: .prominent))
                         .disabled(isConnecting)
                     }
 
@@ -332,32 +279,29 @@ private struct PairedPhoneHeroCard: View {
                     Button("Forget Phone…") {
                         onForget()
                     }
-                    .buttonStyle(BrimPillButtonStyle(tone: .danger))
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Brim.danger)
                 }
             }
             .padding(14)
         }
     }
 
-    private func telemetryMetricTile(icon: String, tint: Color, label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(tint)
-                Text(label)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
+    private func telemetryMetricTile(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
             Text(value)
-                .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                .font(.system(size: 12.5, weight: .medium).monospacedDigit())
                 .foregroundStyle(.primary)
                 .lineLimit(1)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Brim.surfaceWell, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(Brim.surfaceWell, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 
     private func formatStorage(mb: UInt64) -> String {

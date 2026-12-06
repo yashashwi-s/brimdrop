@@ -49,7 +49,7 @@ import com.brimdrop.android.service.BrimdropForegroundService
 import com.brimdrop.android.transfer.FileTransferManager
 import com.brimdrop.android.ui.components.BrimIconWell
 import com.brimdrop.android.ui.components.BrimProgressBar
-import com.brimdrop.android.ui.components.BrimStatusPill
+import com.brimdrop.android.ui.components.BrimStatusDot
 import com.brimdrop.android.ui.components.BrimdropMark
 import com.brimdrop.android.ui.screens.plainRouteDescription
 import com.brimdrop.android.ui.theme.BrimdropTheme
@@ -73,9 +73,9 @@ sealed interface SharePayload<out T : Any> {
  *
  * - `text/plain` without a stream URI pushes directly to the Mac clipboard on `appScope`, displays
  *   a crisp Toast, and calls `finish()` immediately.
- * - Single or multiple files/photos open a sleek compact bottom sheet, auto-connect if needed,
- *   acquire `ParcelFileDescriptor`s (or stage non-seekable URIs) BEFORE calling `finish()` so
- *   Android never revokes `FLAG_GRANT_READ_URI_PERMISSION`, hand off the transfer to
+ * - Single or multiple files/photos open a sleek monochrome compact bottom sheet, auto-connect if
+ *   needed, acquire `ParcelFileDescriptor`s (or stage non-seekable URIs) BEFORE calling `finish()`
+ *   so Android never revokes `FLAG_GRANT_READ_URI_PERMISSION`, hand off the transfer to
  *   [BrimdropApplication.appScope] + live FGS progress notification, and close cleanly.
  */
 class ShareReceiveActivity : ComponentActivity() {
@@ -251,7 +251,6 @@ class ShareReceiveActivity : ComponentActivity() {
         val macName = selectedDevice?.deviceName ?: "your Mac"
         val isConnected = coreState.connectionStatus.state == FfiConnectionState.CONNECTED
 
-        // Inspect URI metadata off main thread for the summary pill.
         LaunchedEffect(payload) {
             val (title, subtitle) = withContext(Dispatchers.IO) {
                 when (payload) {
@@ -276,7 +275,6 @@ class ShareReceiveActivity : ComponentActivity() {
             summarySubtitle = subtitle
         }
 
-        // Auto-initialize, connect, acquire safe handles BEFORE finishing, then hand off to appScope.
         LaunchedEffect(payload, retryTick) {
             phase = SheetPhase.Connecting
             app.repository.initialize()
@@ -361,8 +359,8 @@ class ShareReceiveActivity : ComponentActivity() {
             contentAlignment = Alignment.BottomCenter,
         ) {
             Surface(
-                color = semantics.surfaceCardElevated,
-                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                color = semantics.surfaceCard,
+                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
                 border = BorderStroke(1.dp, semantics.cardBorder),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -379,7 +377,7 @@ class ShareReceiveActivity : ComponentActivity() {
                         .padding(horizontal = 20.dp, vertical = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    // Header row: BrimdropMark + "Send to <Mac>" + live connection pill
+                    // Header row: BrimdropMark + "Send to <Mac>" + quiet status dot + route text
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -389,7 +387,7 @@ class ShareReceiveActivity : ComponentActivity() {
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f),
                         ) {
-                            BrimdropMark(size = 28.dp)
+                            BrimdropMark(size = 26.dp)
                             Spacer(modifier = Modifier.width(12.dp))
                             Text(
                                 text = if (selectedDevice != null) "Send to $macName" else "Brimdrop",
@@ -398,39 +396,33 @@ class ShareReceiveActivity : ComponentActivity() {
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        val (pillText, pillFg, pillBg, pulse) = when {
-                            isConnected -> Quadruple(
-                                plainRouteDescription(coreState.connectionStatus.activeRouteKind),
-                                semantics.success,
-                                semantics.successSoft,
-                                true,
-                            )
-                            phase is SheetPhase.Connecting -> Quadruple(
-                                "Connecting…",
-                                semantics.warning,
-                                semantics.warningSoft,
-                                true,
-                            )
-                            else -> Quadruple(
-                                "Offline",
-                                MaterialTheme.colorScheme.onSurfaceVariant,
-                                semantics.iconWell,
-                                false,
+                        Spacer(modifier = Modifier.width(10.dp))
+                        val statusDotColor = when {
+                            isConnected -> semantics.statusOnline
+                            phase is SheetPhase.Connecting -> semantics.statusWaiting
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        }
+                        val statusText = when {
+                            isConnected -> plainRouteDescription(coreState.connectionStatus.activeRouteKind)
+                            phase is SheetPhase.Connecting -> "Connecting…"
+                            else -> "Offline"
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            BrimStatusDot(color = statusDotColor, size = 7.dp)
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        BrimStatusPill(
-                            text = pillText,
-                            contentColor = pillFg,
-                            containerColor = pillBg,
-                            leadingDot = true,
-                            pulsingDot = pulse,
-                        )
                     }
 
                     // Payload summary card
                     Surface(
-                        color = semantics.surfaceCard,
+                        color = semantics.surfaceCardElevated,
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, semantics.cardBorder),
                         modifier = Modifier.fillMaxWidth(),
@@ -447,8 +439,8 @@ class ShareReceiveActivity : ComponentActivity() {
                                 } else {
                                     Icons.Outlined.Description
                                 },
-                                tint = semantics.accentDisplay,
-                                containerColor = semantics.accentSoft,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                containerColor = semantics.surfaceCard,
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -471,7 +463,7 @@ class ShareReceiveActivity : ComponentActivity() {
                         }
                     }
 
-                    // Live phase state / action buttons
+                    // Phase status / buttons
                     when (val current = phase) {
                         SheetPhase.Connecting -> {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -480,10 +472,7 @@ class ShareReceiveActivity : ComponentActivity() {
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                BrimProgressBar(
-                                    progress = null,
-                                    color = semantics.accentDisplay,
-                                )
+                                BrimProgressBar(progress = null)
                             }
                         }
                         is SheetPhase.Preparing -> {
@@ -493,10 +482,7 @@ class ShareReceiveActivity : ComponentActivity() {
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                BrimProgressBar(
-                                    progress = null,
-                                    color = semantics.accentDisplay,
-                                )
+                                BrimProgressBar(progress = null)
                             }
                         }
                         SheetPhase.NoPairedMac -> {
@@ -511,17 +497,19 @@ class ShareReceiveActivity : ComponentActivity() {
                             ) {
                                 OutlinedButton(
                                     onClick = onDoneAndClose,
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(46.dp),
+                                        .height(44.dp),
                                 ) {
                                     Text("Close")
                                 }
                                 Button(
                                     onClick = onOpenBrimdrop,
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(46.dp),
+                                        .height(44.dp),
                                 ) {
                                     Text("Open Brimdrop")
                                 }
@@ -535,7 +523,6 @@ class ShareReceiveActivity : ComponentActivity() {
                                 BrimIconWell(
                                     icon = Icons.Outlined.ErrorOutline,
                                     tint = semantics.danger,
-                                    containerColor = semantics.dangerContainer,
                                     size = 32.dp,
                                     iconSize = 18.dp,
                                 )
@@ -552,17 +539,19 @@ class ShareReceiveActivity : ComponentActivity() {
                             ) {
                                 OutlinedButton(
                                     onClick = onDoneAndClose,
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(46.dp),
+                                        .height(44.dp),
                                 ) {
                                     Text("Close")
                                 }
                                 Button(
                                     onClick = { retryTick++ },
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(46.dp),
+                                        .height(44.dp),
                                 ) {
                                     Text("Retry")
                                 }
@@ -573,6 +562,4 @@ class ShareReceiveActivity : ComponentActivity() {
             }
         }
     }
-
-    private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 }

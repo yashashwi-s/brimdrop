@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - Top-of-Popover Incoming File Offer Stack (M3)
+// MARK: - Top-of-Popover Incoming File Offer Stack
 
 struct IncomingOfferStack: View {
     @Bindable var bridge: CoreBridge
@@ -14,17 +14,15 @@ struct IncomingOfferStack: View {
                 IncomingOfferCard(bridge: bridge, offer: offer)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .padding(.top, 10)
-        .padding(.bottom, 4)
+        .padding(.bottom, 2)
     }
 }
 
 private struct IncomingOfferCard: View {
     @Bindable var bridge: CoreBridge
     let offer: PendingFileOffer
-
-    @Environment(\.colorScheme) private var colorScheme
 
     private var saveFolderName: String {
         URL(fileURLWithPath: bridge.effectiveSaveFolderPath).lastPathComponent
@@ -43,45 +41,32 @@ private struct IncomingOfferCard: View {
             let fraction = offer.remainingFraction(at: context.date)
 
             VStack(alignment: .leading, spacing: 10) {
-                // Header micro-row
                 HStack(spacing: 6) {
-                    BrimPulsingDot(color: Brim.accent, size: 6, isPulsing: offer.expiredMessage == nil)
+                    Circle()
+                        .fill(offer.expiredMessage == nil ? Color.primary.opacity(0.75) : Brim.danger)
+                        .frame(width: 6, height: 6)
 
-                    Text("INCOMING FILE FROM \(bridge.activePhoneName.uppercased())")
-                        .font(.system(size: 10, weight: .bold))
-                        .tracking(0.6)
-                        .foregroundStyle(Brim.accentText)
+                    Text("INCOMING FROM \(bridge.activePhoneName.uppercased())")
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(0.55)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
 
                     Spacer(minLength: 4)
 
                     if offer.expiredMessage == nil {
                         Text("\(remaining)s")
-                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(remaining <= 10 ? Brim.danger : Brim.accentText)
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .foregroundStyle(remaining <= 10 ? Brim.danger : .secondary)
                             .contentTransition(.numericText())
-                            .padding(.horizontal, 7)
-                            .frame(height: 19)
-                            .background(
-                                (remaining <= 10 ? Brim.danger : Brim.accent).opacity(0.14),
-                                in: Capsule()
-                            )
                     }
                 }
 
-                // Body row
                 HStack(spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Brim.surfaceCardElevated)
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Brim.borderSubtle, lineWidth: 0.5)
-                        Image(nsImage: fileIcon(for: offer.fileName))
-                            .resizable()
-                            .interpolation(.high)
-                            .frame(width: 24, height: 24)
-                    }
-                    .frame(width: 36, height: 36)
+                    Image(nsImage: fileIcon(for: offer.fileName))
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 28, height: 28)
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(offer.fileName)
@@ -92,7 +77,7 @@ private struct IncomingOfferCard: View {
 
                         if let expired = offer.expiredMessage {
                             Text(expired)
-                                .font(.system(size: 11.5, weight: .medium))
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(Brim.danger)
                         } else if let folderHint {
                             Text("\(offer.formattedSize) · \(saveFolderName)/\(folderHint)")
@@ -112,54 +97,35 @@ private struct IncomingOfferCard: View {
                     Spacer(minLength: 0)
                 }
 
-                // Live countdown progress bar
                 if offer.expiredMessage == nil {
-                    BrimProgressTrack(
-                        progress: fraction,
-                        tint: remaining <= 10 ? Brim.danger : Brim.accent,
-                        height: 3.5
-                    )
+                    BrimProgressTrack(progress: fraction, height: 3)
 
-                    // Equal-width Decline / Accept CTAs
                     HStack(spacing: 8) {
-                        Button {
+                        Button("Decline") {
                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
                             bridge.respondToFileOffer(transferId: offer.transferId, accept: false)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 11, weight: .bold))
-                                Text("Decline")
-                            }
-                            .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(BrimSecondaryButtonStyle(height: 32))
+                        .frame(maxWidth: .infinity)
+                        .buttonStyle(BrimSecondaryButtonStyle(height: 30))
 
-                        Button {
+                        Button("Accept") {
                             NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
                             bridge.respondToFileOffer(transferId: offer.transferId, accept: true)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 11, weight: .bold))
-                                Text("Accept")
-                            }
-                            .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(BrimPrimaryButtonStyle(height: 32))
+                        .frame(maxWidth: .infinity)
+                        .buttonStyle(BrimPrimaryButtonStyle(height: 30))
                     }
                 }
             }
             .padding(12)
             .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Brim.accent.opacity(colorScheme == .dark ? 0.13 : 0.08))
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Brim.surfaceCardElevated)
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Brim.accent.opacity(0.68), lineWidth: 1.25)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.20), lineWidth: 0.75)
             }
-            .shadow(color: Brim.accent.opacity(0.14), radius: 8, y: 2)
         }
     }
 
@@ -172,7 +138,7 @@ private struct IncomingOfferCard: View {
     }
 }
 
-// MARK: - Live & Recent Transfers Section (M4 & M5)
+// MARK: - Live & Recent Transfers Section
 
 struct TransferSection: View {
     @Bindable var bridge: CoreBridge
@@ -183,12 +149,17 @@ struct TransferSection: View {
             BrimSectionHeader("Transfers", count: transfers.count)
                 .padding(.horizontal, 14)
 
-            VStack(spacing: 6) {
-                ForEach(transfers.prefix(4)) { item in
-                    TransferRow(bridge: bridge, item: item)
+            BrimSettingsCard(cornerRadius: 9) {
+                VStack(spacing: 0) {
+                    ForEach(Array(transfers.prefix(4).enumerated()), id: \.element.id) { idx, item in
+                        if idx > 0 {
+                            BrimDivider(leadingInset: 44)
+                        }
+                        TransferRow(bridge: bridge, item: item)
+                    }
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 14)
         }
         .padding(.vertical, 10)
     }
@@ -205,22 +176,17 @@ private struct TransferRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Brim.surfaceWell)
-                    Image(nsImage: fileIcon(for: item))
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: 20, height: 20)
-                }
-                .frame(width: 30, height: 30)
+                Image(nsImage: fileIcon(for: item))
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 24, height: 24)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(item.fileName)
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -236,23 +202,12 @@ private struct TransferRow: View {
 
             if case .inProgress(let progress) = item.status {
                 progressBar(progress: progress)
+                    .padding(.leading, 34)
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 9)
-        .background {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isHovered ? Brim.surfaceCardElevated : Brim.surfaceCard)
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(
-                    item.status.isInProgress && item.phase == .waitingForAccept
-                        ? Brim.amber.opacity(0.38)
-                        : Brim.borderSubtle,
-                    lineWidth: 0.75
-                )
-        }
+        .padding(.vertical, 8)
+        .background(isHovered ? Brim.fillQuiet : Color.clear)
         .onHover { hovering in
             isHovered = hovering
         }
@@ -266,11 +221,9 @@ private struct TransferRow: View {
                 if item.phase == .transferring {
                     let pct = Int((min(max(progress, 0), 1) * 100).rounded())
                     Text("\(pct)%")
-                        .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
                         .contentTransition(.numericText())
-                } else if item.phase == .waitingForAccept {
-                    BrimPulsingDot(color: Brim.amber, size: 6, isPulsing: true)
                 }
 
                 if item.direction == .outbound && item.phase != .preparing {
@@ -278,45 +231,39 @@ private struct TransferRow: View {
                         _ = bridge.cancelTransfer(transferId: item.id)
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: 9.5, weight: .semibold))
                     }
-                    .buttonStyle(BrimIconButtonStyle(size: 22))
+                    .buttonStyle(BrimIconButtonStyle(size: 20))
                     .help("Cancel transfer")
                 }
             }
 
         case .verified:
             if item.direction == .inbound, let savedPath = item.savedFilePath {
-                Button {
+                Button("Reveal") {
                     bridge.revealInFinder(path: savedPath)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "folder")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text("Reveal")
-                    }
                 }
                 .buttonStyle(BrimPillButtonStyle(compact: true))
                 .help("Show saved file in Finder")
             } else {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Brim.emerald)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
             }
 
         case .queued:
             Image(systemName: "clock")
-                .font(.system(size: 12))
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
 
         case .interrupted:
             Image(systemName: "minus.circle")
-                .font(.system(size: 12))
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
 
         case .blocked, .failed:
-            Image(systemName: "exclamationmark.circle.fill")
-                .font(.system(size: 13))
+            Image(systemName: "exclamationmark.circle")
+                .font(.system(size: 12))
                 .foregroundStyle(Brim.danger)
         }
     }
@@ -334,14 +281,14 @@ private struct TransferRow: View {
 
             case .waitingForAccept:
                 Text("Waiting for \(phoneName) to accept…")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Brim.amber)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
 
             case .verifying:
-                Text("Verifying SHA-256…")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Brim.emerald)
+                Text("Verifying…")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
 
             case .transferring:
@@ -354,20 +301,14 @@ private struct TransferRow: View {
 
         case .verified:
             if item.deduplicated {
-                HStack(spacing: 4) {
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: 9))
-                    Text(
-                        item.direction == .inbound
-                            ? "Already saved · 0 B sent"
-                            : "Already on \(phoneName) · 0 B sent"
-                    )
-                    .font(.system(size: 10.5, weight: .semibold))
-                }
-                .foregroundStyle(Brim.emerald)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Brim.emerald.opacity(0.12), in: Capsule())
+                Text(
+                    item.direction == .inbound
+                        ? "Already saved · 0 B sent"
+                        : "Already on \(phoneName) · 0 B sent"
+                )
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
             } else if let subfolder = item.displaySubfolder {
                 Text("\(item.direction == .inbound ? "Saved" : "Sent") · \(item.formattedSize) · \(subfolder)")
                     .font(.system(size: 11))
@@ -398,7 +339,7 @@ private struct TransferRow: View {
 
         case .blocked(let reason), .failed(let reason):
             Text(reason)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 11))
                 .foregroundStyle(Brim.danger)
                 .lineLimit(1)
         }
@@ -407,14 +348,12 @@ private struct TransferRow: View {
     @ViewBuilder
     private func progressBar(progress: Double) -> some View {
         switch item.phase {
-        case .waitingForAccept:
-            BrimProgressTrack(progress: nil, tint: Brim.amber, height: 5)
-        case .preparing:
-            BrimProgressTrack(progress: nil, tint: Brim.accent, height: 5)
+        case .waitingForAccept, .preparing:
+            BrimProgressTrack(progress: nil, height: 3)
         case .verifying:
-            BrimProgressTrack(progress: 1.0, tint: Brim.emerald, height: 5)
+            BrimProgressTrack(progress: 1.0, height: 3)
         case .transferring:
-            BrimProgressTrack(progress: progress, tint: Brim.accent, height: 5)
+            BrimProgressTrack(progress: progress, height: 3)
         }
     }
 

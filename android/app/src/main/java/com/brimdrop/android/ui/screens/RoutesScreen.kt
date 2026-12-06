@@ -50,7 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -63,8 +62,9 @@ import com.brimdrop.android.ui.RoutePolicyViewModel
 import com.brimdrop.android.ui.components.BrimCardDivider
 import com.brimdrop.android.ui.components.BrimCardGroup
 import com.brimdrop.android.ui.components.BrimIconWell
+import com.brimdrop.android.ui.components.BrimMetaTag
 import com.brimdrop.android.ui.components.BrimSectionHeader
-import com.brimdrop.android.ui.components.BrimStatusPill
+import com.brimdrop.android.ui.components.BrimStatusDot
 import com.brimdrop.android.ui.theme.LocalBrimdropColors
 import com.brimdrop.android.ui.theme.tabular
 import java.util.Locale
@@ -73,8 +73,8 @@ import uniffi.brimdrop_ffi.FfiRouteStatus
 import uniffi.brimdrop_ffi.RouteRecord
 
 /**
- * Advanced › Connection screen: grouped route priority card with numbered rank pills, live RTT
- * readouts, per-route permissions bottom sheet, Tailscale HTTPS entry, and diagnostics card.
+ * Advanced › Connection screen: monochrome grouped route priority card with numbered rank tags,
+ * live RTT readouts, per-route permissions bottom sheet, Tailscale HTTPS entry, and diagnostics.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -145,16 +145,6 @@ fun RoutesScreen(
                     state.routes.forEachIndexed { index, route ->
                         val isActive = route.status == FfiRouteStatus.ACTIVE
                         val isUnavailable = route.status == FfiRouteStatus.SKIPPED || route.status == FfiRouteStatus.FAILED
-                        val wellTint = when {
-                            isActive -> semantics.success
-                            isUnavailable -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                            else -> Color(0xFF06B6D4)
-                        }
-                        val wellBg = when {
-                            isActive -> semantics.successSoft
-                            isUnavailable -> semantics.iconWell
-                            else -> Color(0x1E06B6D4)
-                        }
 
                         Row(
                             modifier = Modifier
@@ -163,7 +153,6 @@ fun RoutesScreen(
                                 .padding(start = 12.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            // Numbered rank badge
                             Box(
                                 modifier = Modifier
                                     .size(22.dp)
@@ -180,19 +169,22 @@ fun RoutesScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             BrimIconWell(
                                 icon = routeIcon(route.kind),
-                                tint = wellTint,
-                                containerColor = wellBg,
-                                size = 36.dp,
+                                tint = if (isActive) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                size = 34.dp,
                                 iconSize = 18.dp,
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 ) {
                                     Text(
                                         text = plainRouteName(route.kind),
@@ -201,17 +193,9 @@ fun RoutesScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     if (isActive) {
-                                        BrimStatusPill(
-                                            text = "Active",
-                                            contentColor = semantics.success,
-                                            containerColor = semantics.successSoft,
-                                        )
+                                        BrimStatusDot(color = semantics.statusOnline, size = 7.dp)
                                     } else if (isUnavailable) {
-                                        BrimStatusPill(
-                                            text = "Offline",
-                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            containerColor = semantics.iconWell,
-                                        )
+                                        BrimMetaTag(text = "Offline")
                                     }
                                     route.ewmaRttMs?.takeIf { it > 0.0 && !isUnavailable }?.let { rtt ->
                                         val rttText = if (rtt < 10.0) {
@@ -219,11 +203,7 @@ fun RoutesScreen(
                                         } else {
                                             "${rtt.toInt()} ms"
                                         }
-                                        BrimStatusPill(
-                                            text = rttText,
-                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            containerColor = semantics.iconWell,
-                                        )
+                                        BrimMetaTag(text = rttText)
                                     }
                                 }
                                 Text(
@@ -266,10 +246,9 @@ fun RoutesScreen(
                             }
                         }
 
-                        BrimCardDivider(startIndent = 74.dp)
+                        BrimCardDivider(startIndent = 72.dp)
                     }
 
-                    // Add Tailscale footer row
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -282,8 +261,7 @@ fun RoutesScreen(
                     ) {
                         BrimIconWell(
                             icon = Icons.Outlined.Add,
-                            tint = MaterialTheme.colorScheme.primary,
-                            containerColor = semantics.accentSoft,
+                            tint = MaterialTheme.colorScheme.onSurface,
                             size = 34.dp,
                             iconSize = 18.dp,
                         )
@@ -291,7 +269,6 @@ fun RoutesScreen(
                         Text(
                             text = "Add Tailscale HTTPS address",
                             style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
@@ -308,8 +285,7 @@ fun RoutesScreen(
                 ) {
                     BrimIconWell(
                         icon = Icons.Outlined.NetworkCheck,
-                        tint = Color(0xFF06B6D4),
-                        containerColor = Color(0x1E06B6D4),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -337,7 +313,6 @@ fun RoutesScreen(
                     BrimIconWell(
                         icon = Icons.Outlined.BugReport,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        containerColor = semantics.iconWell,
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {

@@ -23,20 +23,19 @@ struct SettingsView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Clears macOS traffic-light window controls cleanly
             Spacer()
                 .frame(height: 36)
 
             // Brand Lockup
             HStack(spacing: 10) {
-                BrimBrandMark(size: 28)
+                BrimBrandMark(size: 26)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Brimdrop")
-                        .font(.system(size: 14, weight: .semibold))
-                        .tracking(-0.2)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .tracking(-0.15)
                         .foregroundStyle(.primary)
-                    Text("macOS Companion")
+                    Text("macOS")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -45,11 +44,11 @@ struct SettingsView: View {
             .padding(.bottom, 16)
 
             // Navigation Items
-            VStack(spacing: 3) {
+            VStack(spacing: 2) {
                 sidebarNavItem(
                     tab: .general,
                     title: "General",
-                    icon: "gearshape.fill"
+                    icon: "gearshape"
                 )
 
                 sidebarNavItem(
@@ -59,7 +58,7 @@ struct SettingsView: View {
                 ) {
                     Circle()
                         .fill(phoneStatusDotColor)
-                        .frame(width: 7, height: 7)
+                        .frame(width: 6, height: 6)
                 }
 
                 sidebarNavItem(
@@ -71,20 +70,12 @@ struct SettingsView: View {
                 sidebarNavItem(
                     tab: .pro,
                     title: "Brimdrop Pro",
-                    icon: "checkmark.seal.fill"
+                    icon: "checkmark.seal"
                 ) {
                     if store.isProUnlocked {
-                        Text("PRO")
-                            .font(.system(size: 9, weight: .bold))
-                            .tracking(0.5)
-                            .foregroundStyle(Brim.emerald)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Brim.emerald.opacity(0.14), in: Capsule())
-                    } else {
-                        Circle()
-                            .fill(Brim.accent)
-                            .frame(width: 6, height: 6)
+                        Text("Pro")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -92,8 +83,7 @@ struct SettingsView: View {
 
             Spacer(minLength: 12)
 
-            // Bottom Pinned Live Status Mini-Card
-            liveStatusMiniCard
+            liveStatusFooter
                 .padding(12)
         }
         .frame(width: 192)
@@ -103,9 +93,9 @@ struct SettingsView: View {
 
     private var phoneStatusDotColor: Color {
         switch bridge.displayedConnectionStatus.state {
-        case .connected: return Brim.emerald
-        case .connecting, .reconnecting: return Brim.amber
-        case .idle, .stopped: return Color.secondary.opacity(0.45)
+        case .connected: return Brim.statusOnline
+        case .connecting, .reconnecting: return Brim.statusWarning
+        case .idle, .stopped: return Color.primary.opacity(0.24)
         }
     }
 
@@ -122,11 +112,11 @@ struct SettingsView: View {
             HStack(spacing: 9) {
                 Image(systemName: icon)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(isSelected ? Brim.accentText : .secondary)
+                    .foregroundStyle(isSelected ? .primary : .secondary)
                     .frame(width: 18)
 
                 Text(title)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? .primary : .secondary)
                     .lineLimit(1)
 
@@ -135,26 +125,20 @@ struct SettingsView: View {
                 accessory()
             }
             .padding(.horizontal, 10)
-            .frame(height: 34)
+            .frame(height: 32)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 if isSelected {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Brim.accent.opacity(0.14))
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.primary.opacity(0.09))
                 }
             }
-            .overlay {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Brim.accent.opacity(0.28), lineWidth: 0.75)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
     }
 
-    private var liveStatusMiniCard: some View {
+    private var liveStatusFooter: some View {
         let isConnected = bridge.displayedConnectionStatus.state == .connected
         let statusLabel: String
         if isConnected {
@@ -166,32 +150,30 @@ struct SettingsView: View {
         }
 
         return HStack(spacing: 8) {
-            BrimPulsingDot(
-                color: phoneStatusDotColor,
-                size: 6.5,
-                isPulsing: isConnected
-            )
+            Circle()
+                .fill(phoneStatusDotColor)
+                .frame(width: 6, height: 6)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(bridge.activeDevice?.deviceName ?? "No phone paired")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
 
                 Text(statusLabel)
                     .font(.system(size: 10.5))
-                    .foregroundStyle(isConnected ? Brim.emerald : .secondary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
 
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 9)
-        .background(Brim.surfaceCard, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.vertical, 8)
+        .background(Brim.surfaceWell, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Brim.borderSubtle, lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Brim.hairline, lineWidth: 0.5)
         }
     }
 
@@ -240,21 +222,18 @@ private struct GeneralSettingsPane: View {
                 BrimSettingsCard {
                     BrimSettingsRow(
                         icon: "doc.on.clipboard",
-                        tint: Brim.cyan,
                         title: "Automatic Clipboard Sync",
-                        subtitle: "Sync copied text and screenshots between your Mac and phone."
+                        subtitle: "Sync copied text, screenshots, and photos between your Mac and phone."
                     ) {
                         Toggle("", isOn: $bridge.autoSyncClipboard)
                             .labelsHidden()
                             .toggleStyle(.switch)
-                            .tint(Brim.accent)
                     }
 
-                    BrimDivider(leadingInset: 54)
+                    BrimDivider(leadingInset: 52)
 
                     BrimSettingsRow(
-                        icon: "arrow.down.circle.fill",
-                        tint: Brim.emerald,
+                        icon: "arrow.down.circle",
                         title: "Accept Files Automatically",
                         subtitle: "Save incoming files from your paired phone without prompting each time."
                     ) {
@@ -267,7 +246,6 @@ private struct GeneralSettingsPane: View {
                         )
                         .labelsHidden()
                         .toggleStyle(.switch)
-                        .tint(Brim.accent)
                     }
                 }
             }
@@ -277,29 +255,24 @@ private struct GeneralSettingsPane: View {
                 BrimSettingsSectionHeader(title: "Downloads & Folders")
 
                 BrimSettingsCard {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 11) {
                         HStack(alignment: .top, spacing: 12) {
-                            BrimIconWell(systemName: "folder.fill", tint: Brim.accent)
+                            BrimIconWell(systemName: "folder")
 
                             VStack(alignment: .leading, spacing: 5) {
                                 Text("Save Received Files To")
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(.system(size: 13, weight: .medium))
                                     .foregroundStyle(.primary)
 
-                                HStack(spacing: 6) {
-                                    Image(systemName: "folder")
-                                        .font(.system(size: 10.5, weight: .medium))
-                                        .foregroundStyle(.secondary)
-                                    Text(bridge.formattedSaveFolderPath)
-                                        .font(.system(size: 11.5).monospaced())
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Brim.surfaceWell, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                .help(bridge.effectiveSaveFolderPath)
+                                Text(bridge.formattedSaveFolderPath)
+                                    .font(.system(size: 11.5).monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Brim.surfaceWell, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    .help(bridge.effectiveSaveFolderPath)
                             }
 
                             Spacer(minLength: 8)
@@ -309,7 +282,7 @@ private struct GeneralSettingsPane: View {
                             Button("Choose…") {
                                 bridge.chooseDefaultSaveFolder()
                             }
-                            .buttonStyle(BrimPillButtonStyle(tone: .accent))
+                            .buttonStyle(BrimPillButtonStyle())
 
                             Button("Show in Finder") {
                                 bridge.revealInFinder(path: bridge.effectiveSaveFolderPath)
@@ -325,12 +298,12 @@ private struct GeneralSettingsPane: View {
 
                             Spacer()
                         }
-                        .padding(.leading, 40)
+                        .padding(.leading, 38)
 
-                        Text("Folders sent from your phone automatically recreate their nested subfolders here.")
+                        Text("Folders sent from your phone recreate their nested subfolders automatically.")
                             .font(.system(size: 11))
                             .foregroundStyle(.tertiary)
-                            .padding(.leading, 40)
+                            .padding(.leading, 38)
                     }
                     .padding(14)
                 }
@@ -338,30 +311,27 @@ private struct GeneralSettingsPane: View {
 
             // Section 3: Quick Send Shortcuts
             VStack(alignment: .leading, spacing: 8) {
-                BrimSettingsSectionHeader(title: "Quick Send Shortcuts")
+                BrimSettingsSectionHeader(title: "Quick Send")
 
                 BrimSettingsCard {
                     shortcutRow(
                         icon: "menubar.arrow.up.rectangle",
-                        tint: Brim.accent,
                         title: "Menu Bar Icon Drop",
-                        detail: "Drag any file or folder directly onto the Brimdrop menu bar icon — hold 0.65s to open."
+                        detail: "Drag any file or folder onto the menu bar icon — hold briefly to open."
                     )
 
-                    BrimDivider(leadingInset: 54)
+                    BrimDivider(leadingInset: 52)
 
                     shortcutRow(
-                        icon: "pin.fill",
-                        tint: Brim.amber,
+                        icon: "pin",
                         title: "Pin Window Open",
-                        detail: "Click the pin icon in the popover header so dragging from Finder never collapses it."
+                        detail: "Click the pin icon in the popover header to keep Brimdrop open while browsing Finder."
                     )
 
-                    BrimDivider(leadingInset: 54)
+                    BrimDivider(leadingInset: 52)
 
                     shortcutRow(
                         icon: "cursorarrow.click.2",
-                        tint: Brim.cyan,
                         title: "Finder Right-Click Service",
                         detail: "Right-click files or folders in Finder → Services → Send to Phone via Brimdrop."
                     )
@@ -370,13 +340,13 @@ private struct GeneralSettingsPane: View {
         }
     }
 
-    private func shortcutRow(icon: String, tint: Color, title: String, detail: String) -> some View {
+    private func shortcutRow(icon: String, title: String, detail: String) -> some View {
         HStack(spacing: 12) {
-            BrimIconWell(systemName: icon, tint: tint)
+            BrimIconWell(systemName: icon)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(.primary)
                 Text(detail)
                     .font(.system(size: 11.5))

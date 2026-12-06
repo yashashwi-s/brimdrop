@@ -5,10 +5,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -28,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
@@ -46,7 +44,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,7 +59,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -81,10 +77,10 @@ import com.brimdrop.android.transfer.ReceivedFileExporter
 import com.brimdrop.android.ui.components.BrimCardDivider
 import com.brimdrop.android.ui.components.BrimCardGroup
 import com.brimdrop.android.ui.components.BrimIconWell
+import com.brimdrop.android.ui.components.BrimMetaTag
 import com.brimdrop.android.ui.components.BrimProgressBar
-import com.brimdrop.android.ui.components.BrimPulseDot
 import com.brimdrop.android.ui.components.BrimSectionHeader
-import com.brimdrop.android.ui.components.BrimStatusPill
+import com.brimdrop.android.ui.components.BrimStatusDot
 import com.brimdrop.android.ui.screens.onboarding.isSetupIncomplete
 import com.brimdrop.android.ui.theme.LocalBrimdropColors
 import com.brimdrop.android.ui.theme.tabular
@@ -193,35 +189,17 @@ fun SettingsScreen(
                             .padding(horizontal = 16.dp, vertical = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(modifier = Modifier.size(46.dp)) {
-                            BrimIconWell(
-                                icon = Icons.Outlined.LaptopMac,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                containerColor = semantics.iconWell,
-                                size = 44.dp,
-                                iconSize = 22.dp,
-                                cornerRadius = 12.dp,
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(14.dp)
-                                    .clip(CircleShape)
-                                    .background(semantics.surfaceCard)
-                                    .padding(2.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                BrimPulseDot(
-                                    color = if (isConnected) semantics.success else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                                    pulsing = isConnected,
-                                    size = 8.dp,
-                                )
-                            }
-                        }
+                        BrimIconWell(
+                            icon = Icons.Outlined.LaptopMac,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            size = 42.dp,
+                            iconSize = 21.dp,
+                            cornerRadius = 12.dp,
+                        )
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Text(
                                 text = selectedDevice.deviceName,
@@ -234,13 +212,20 @@ fun SettingsScreen(
                             } else {
                                 "Not connected"
                             }
-                            BrimStatusPill(
-                                text = routeText,
-                                contentColor = if (isConnected) semantics.success else MaterialTheme.colorScheme.onSurfaceVariant,
-                                containerColor = if (isConnected) semantics.successSoft else semantics.iconWell,
-                                leadingDot = true,
-                                pulsingDot = isConnected,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                BrimStatusDot(
+                                    color = if (isConnected) semantics.statusOnline else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                    size = 7.dp,
+                                )
+                                Text(
+                                    text = routeText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
 
@@ -254,7 +239,7 @@ fun SettingsScreen(
                     ) {
                         FilledTonalButton(
                             onClick = onPairDifferentMac,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f),
                         ) {
@@ -269,7 +254,7 @@ fun SettingsScreen(
                         TextButton(
                             onClick = { showForgetConfirm = true },
                             colors = ButtonDefaults.textButtonColors(contentColor = semantics.danger),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(10.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.DeleteOutline,
@@ -283,8 +268,6 @@ fun SettingsScreen(
                 } else {
                     SettingsActionRow(
                         icon = Icons.Outlined.QrCodeScanner,
-                        iconTint = semantics.accentDisplay,
-                        iconBg = semantics.accentSoft,
                         title = "Pair a Mac",
                         subtitle = "Scan the QR code from Brimdrop on your Mac",
                         onClick = onPairDifferentMac,
@@ -297,8 +280,6 @@ fun SettingsScreen(
             BrimCardGroup {
                 SettingsSwitchRow(
                     icon = Icons.Outlined.Notifications,
-                    iconTint = semantics.warning,
-                    iconBg = semantics.warningSoft,
                     title = "Show notifications on Mac",
                     subtitle = "Verification codes are hidden automatically on-device.",
                     checked = coreState.notificationMirroringEnabled,
@@ -311,10 +292,8 @@ fun SettingsScreen(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SettingsSwitchRow(
                         icon = Icons.Outlined.ContentPaste,
-                        iconTint = Color(0xFF06B6D4),
-                        iconBg = Color(0x1E06B6D4),
                         title = "Auto-sync clipboard",
-                        subtitle = "Mac → phone is automatic. Phone → Mac syncs on open, via Quick Settings, or Share → Brimdrop.",
+                        subtitle = "Mac → phone syncs text and photos automatically. Phone → Mac syncs on open, Quick Settings, or Share → Brimdrop.",
                         checked = coreState.autoSyncClipboard,
                         onCheckedChange = onToggleAutoSyncClipboard,
                     )
@@ -324,15 +303,24 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .padding(start = 64.dp, end = 16.dp, bottom = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             if (qsTileAdded) {
-                                BrimStatusPill(
-                                    text = "Quick Settings tile added",
-                                    contentColor = semantics.success,
-                                    containerColor = semantics.successSoft,
-                                    icon = Icons.Outlined.Bolt,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = null,
+                                        tint = semantics.statusOnline,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = "Quick Settings tile added",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             } else {
                                 FilledTonalButton(
                                     onClick = {
@@ -362,8 +350,6 @@ fun SettingsScreen(
 
                 SettingsSwitchRow(
                     icon = Icons.Outlined.Download,
-                    iconTint = semantics.success,
-                    iconBg = semantics.successSoft,
                     title = "Accept files automatically",
                     subtitle = "Save files from this Mac straight to $saveFolderLabel without asking each time.",
                     checked = coreState.isTrustedAutoAccept,
@@ -372,7 +358,7 @@ fun SettingsScreen(
 
                 BrimCardDivider()
 
-                // Custom Save Folder Picker (preserved & elevated)
+                // Custom Save Folder Picker
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -382,8 +368,7 @@ fun SettingsScreen(
                 ) {
                     BrimIconWell(
                         icon = Icons.Outlined.FolderOpen,
-                        tint = semantics.accentDisplay,
-                        containerColor = semantics.accentSoft,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(
@@ -394,19 +379,7 @@ fun SettingsScreen(
                             text = "Save received files to",
                             style = MaterialTheme.typography.titleSmall,
                         )
-                        Surface(
-                            color = semantics.iconWell,
-                            shape = RoundedCornerShape(8.dp),
-                        ) {
-                            Text(
-                                text = saveFolderLabel,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
+                        BrimMetaTag(text = saveFolderLabel)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (hasCustomSaveFolder) {
@@ -434,8 +407,6 @@ fun SettingsScreen(
 
                 SettingsActionRow(
                     icon = Icons.Outlined.PhotoLibrary,
-                    iconTint = Color(0xFF06B6D4),
-                    iconBg = Color(0x1E06B6D4),
                     title = "Sync recent photos",
                     subtitle = "Show your latest photos in the Mac menu bar.",
                     showChevron = false,
@@ -459,11 +430,9 @@ fun SettingsScreen(
             BrimCardGroup {
                 SettingsActionRow(
                     icon = Icons.Outlined.BatteryChargingFull,
-                    iconTint = if (setupIncomplete) semantics.warning else semantics.success,
-                    iconBg = if (setupIncomplete) semantics.warningSoft else semantics.successSoft,
                     title = "Keep Brimdrop running",
                     subtitle = if (setupIncomplete) "Action needed · Permissions & battery settings" else "Permissions and battery settings",
-                    trailingBadgeDotColor = if (setupIncomplete) semantics.warning else null,
+                    trailingDotColor = if (setupIncomplete) semantics.statusWaiting else null,
                     onClick = onOpenSetup,
                 )
 
@@ -471,15 +440,13 @@ fun SettingsScreen(
 
                 SettingsActionRow(
                     icon = Icons.Outlined.Tune,
-                    iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    iconBg = semantics.iconWell,
                     title = "Advanced connection",
                     subtitle = "Route priority, Tailscale, and diagnostics",
                     onClick = onOpenAdvanced,
                 )
             }
 
-            // 4. About & In-App Updates Card Group (preserved cleanly)
+            // 4. About & In-App Updates Card Group
             BrimSectionHeader(title = "About & updates")
             BrimCardGroup {
                 Row(
@@ -490,8 +457,7 @@ fun SettingsScreen(
                 ) {
                     BrimIconWell(
                         icon = Icons.Outlined.SystemUpdate,
-                        tint = if (availableUpdate != null) semantics.accentDisplay else MaterialTheme.colorScheme.onSurfaceVariant,
-                        containerColor = if (availableUpdate != null) semantics.accentSoft else semantics.iconWell,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(
@@ -506,11 +472,7 @@ fun SettingsScreen(
                                 text = availableUpdate?.let { "Update to v${it.versionName}" } ?: "App updates",
                                 style = MaterialTheme.typography.titleSmall,
                             )
-                            BrimStatusPill(
-                                text = "v${BuildConfig.VERSION_NAME}",
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                containerColor = semantics.iconWell,
-                            )
+                            BrimMetaTag(text = "v${BuildConfig.VERSION_NAME}")
                         }
                         val sub = when {
                             isDownloadingUpdate -> "Downloading & verifying SHA-256 · ${(updateDownloadProgress * 100).toInt()}%"
@@ -528,8 +490,7 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.height(4.dp))
                             BrimProgressBar(
                                 progress = updateDownloadProgress,
-                                color = semantics.accentDisplay,
-                                height = 5.dp,
+                                height = 3.dp,
                             )
                         }
                     }
@@ -563,6 +524,7 @@ fun SettingsScreen(
                                     }
                                 }
                             },
+                            shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         ) {
                             Text("Update")
@@ -628,8 +590,6 @@ fun SettingsScreen(
 @Composable
 private fun SettingsSwitchRow(
     icon: ImageVector,
-    iconTint: Color,
-    iconBg: Color,
     title: String,
     subtitle: String,
     checked: Boolean,
@@ -642,7 +602,10 @@ private fun SettingsSwitchRow(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BrimIconWell(icon = icon, tint = iconTint, containerColor = iconBg)
+        BrimIconWell(
+            icon = icon,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, style = MaterialTheme.typography.titleSmall)
@@ -660,13 +623,11 @@ private fun SettingsSwitchRow(
 @Composable
 private fun SettingsActionRow(
     icon: ImageVector,
-    iconTint: Color,
-    iconBg: Color,
     title: String,
     subtitle: String,
     onClick: () -> Unit,
     showChevron: Boolean = true,
-    trailingBadgeDotColor: Color? = null,
+    trailingDotColor: Color? = null,
 ) {
     Row(
         modifier = Modifier
@@ -675,7 +636,10 @@ private fun SettingsActionRow(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BrimIconWell(icon = icon, tint = iconTint, containerColor = iconBg)
+        BrimIconWell(
+            icon = icon,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, style = MaterialTheme.typography.titleSmall)
@@ -685,13 +649,11 @@ private fun SettingsActionRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (trailingBadgeDotColor != null) {
-            Box(
-                modifier = Modifier
-                    .padding(end = 6.dp)
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(trailingBadgeDotColor),
+        if (trailingDotColor != null) {
+            BrimStatusDot(
+                color = trailingDotColor,
+                size = 7.dp,
+                modifier = Modifier.padding(end = 8.dp),
             )
         }
         if (showChevron) {

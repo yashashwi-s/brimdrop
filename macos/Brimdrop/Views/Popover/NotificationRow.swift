@@ -24,15 +24,15 @@ struct NotificationsSection: View {
             .padding(.horizontal, 14)
 
             if notifications.isEmpty {
-                emptyStateCard
-                    .padding(.horizontal, 12)
+                emptyStateView
+                    .padding(.horizontal, 14)
             } else {
-                BrimSettingsCard(cornerRadius: 11) {
+                BrimSettingsCard(cornerRadius: 9) {
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(notifications.enumerated()), id: \.element.id) { idx, item in
                                 if idx > 0 {
-                                    BrimDivider(leadingInset: 40)
+                                    BrimDivider(leadingInset: 38)
                                 }
                                 NotificationRow(
                                     bridge: bridge,
@@ -49,37 +49,24 @@ struct NotificationsSection: View {
                     }
                     .frame(maxHeight: 204)
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 14)
             }
         }
         .padding(.vertical, 10)
     }
 
-    private var emptyStateCard: some View {
-        BrimSettingsCard(cornerRadius: 11) {
-            VStack(spacing: 6) {
-                ZStack {
-                    Circle()
-                        .fill(Brim.emerald.opacity(0.12))
-                        .frame(width: 26, height: 26)
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11.5, weight: .bold))
-                        .foregroundStyle(Brim.emerald)
-                }
+    private var emptyStateView: some View {
+        VStack(spacing: 4) {
+            Text("All caught up")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
 
-                Text("All caught up")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-
-                Text("Phone notifications appear here automatically")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
-            .padding(.horizontal, 12)
+            Text("Phone notifications appear here automatically")
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 18)
     }
 }
 
@@ -102,26 +89,27 @@ private struct NotificationRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 9) {
-                if item.isOtpRedacted {
-                    BrimIconWell(systemName: "lock.shield.fill", tint: Brim.amber, size: 22, iconSize: 10.5)
-                        .padding(.top, 1)
-                } else {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Brim.surfaceWell)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Brim.surfaceWell)
+                    if item.isOtpRedacted {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    } else {
                         Text(appInitial.isEmpty ? "A" : appInitial)
-                            .font(.system(size: 10.5, weight: .bold))
+                            .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.secondary)
                     }
-                    .frame(width: 22, height: 22)
-                    .padding(.top, 1)
                 }
+                .frame(width: 20, height: 20)
+                .padding(.top, 1)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         Text("\(item.appName) · \(BrimTimeFormatter.compactRelative(from: item.timestamp, now: now))")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(item.isOtpRedacted ? Brim.amber : .secondary)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
 
                         Spacer(minLength: 4)
@@ -132,13 +120,13 @@ private struct NotificationRow: View {
                     }
 
                     if item.isOtpRedacted {
-                        Text("Verification code shielded on phone")
+                        Text("Verification code hidden on phone")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     } else {
                         if !item.title.isEmpty {
                             Text(item.title)
-                                .font(.system(size: 12.5, weight: .semibold))
+                                .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                         }
@@ -168,10 +156,10 @@ private struct NotificationRow: View {
                         .font(.system(size: 12))
                         .padding(.horizontal, 9)
                         .frame(height: 28)
-                        .background(Brim.surfaceWell, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .background(Brim.surfaceWell, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .overlay {
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(Brim.borderSubtle, lineWidth: 0.75)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(Brim.borderSubtle, lineWidth: 0.5)
                         }
                         .focused($replyFocused)
                         .onSubmit {
@@ -188,7 +176,7 @@ private struct NotificationRow: View {
                     .buttonStyle(BrimPrimaryButtonStyle(height: 28))
                     .disabled(replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .padding(.leading, 31)
+                .padding(.leading, 29)
             }
         }
         .padding(.horizontal, 10)
@@ -230,7 +218,7 @@ private struct NotificationRow: View {
                 }
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9.5, weight: .bold))
+                    .font(.system(size: 9.5, weight: .semibold))
             }
             .buttonStyle(BrimIconButtonStyle(size: 20))
             .help("Dismiss")

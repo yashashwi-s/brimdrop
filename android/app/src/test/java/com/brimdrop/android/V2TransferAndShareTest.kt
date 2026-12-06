@@ -1,21 +1,31 @@
 package com.brimdrop.android
 
+import android.content.ContextWrapper
 import android.content.Intent
 import com.brimdrop.android.bridge.CoreRepository
 import com.brimdrop.android.bridge.DemoBrimdropEngineClient
 import com.brimdrop.android.bridge.TransferPhase
+import com.brimdrop.android.service.ClipboardSyncHelper
+import com.brimdrop.android.service.ClipboardSyncResult
+import com.brimdrop.android.service.LocalClipboardCapture
 import com.brimdrop.android.transfer.FileTransferManager
 import com.brimdrop.android.transfer.ReceivedFileExporter
+import com.brimdrop.android.ui.screens.formatCompactClipboardSubtitle
 import java.io.File
+import java.util.Base64
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.brimdrop_ffi.ClipboardHistoryRecord
+import uniffi.brimdrop_ffi.FfiClipboardState
+import uniffi.brimdrop_ffi.FfiClipboardSyncOutcome
 import uniffi.brimdrop_ffi.FfiEventKind
 import uniffi.brimdrop_ffi.FfiFolderFileEntry
 
@@ -289,5 +299,152 @@ class V2TransferAndShareTest {
                 extraText = "ignored",
             ),
         )
+    }
+
+    @Test
+    fun incomingBinaryClipboardDecodesImageFromHistoryWithoutWritingLiteralMimeText() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val demo = DemoBrimdropEngineClient()
+        var appliedText: String? = null
+        var appliedImageBytes: ByteArray? = null
+        var appliedImageMime: String? = null
+        var appliedImageSha: String? = null
+
+        val fakeContext = ContextWrapper(null)
+        val repo = CoreRepository(
+            nativeFactory = { demo },
+            demoClient = demo,
+            ioDispatcher = dispatcher,
+            initialDemoMode = true,
+            appContext = null,
+            remoteTextClipboardApplier = { _, text, _ ->
+                appliedText = text
+                true
+            },
+            remoteImageClipboardApplier = { _, bytes, mime, sha ->
+                appliedImageBytes = bytes
+                appliedImageMime = mime
+                appliedImageSha = sha
+                true
+            },
+        )
+        assertTrue(repo.initialize().isSuccess)
+        repo.pollEvents()
+
+        val pngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4)
+        val sha = ClipboardSyncHelper.computeSha256Hex(pngBytes)
+        val b64 = Base64.getEncoder().encodeToString(pngBytes)
+
+        demo.seedRemoteClipboardHistoryForTest(
+            record = ClipboardHistoryRecord(
+                id = "clip-img-1",
+                mimeType = "image/png",
+                text = null,
+                payloadB64 = b64,
+                sha256Hex = sha,
+                timestampUnix = 1_800_000_000UL,
+            ),
+        )
+        // Mirror exact Rust CoreEvent: body is "[image/png]" while payloadJson has has_binary=true!
+        demo.enqueueTestEvent(
+            kind = FfiEventKind.CLIPBOARD_RECEIVED,
+            title = "Clipboard updated",
+            body = "[image/png]",
+            payloadJson = """{"id":"clip-img-1","mime_type":"image/png","sha256_hex":"$sha","has_binary":true,"updated_at_ms":1800000000000}""",
+        )
+        val drained = repo.pollEvents()
+        repo.handleIncomingMacActionEvents(fakeContext, drained)
+
+        assertNull("Binary clip must NEVER write literal '[image/png]' to text clipboard", appliedText)
+        assertNotNull("Expected decoded image bytes to be applied", appliedImageBytes)
+        assertArrayEquals(pngBytes, appliedImageBytes)
+        assertEquals("image/png", appliedImageMime)
+        assertEquals(sha, appliedImageSha)
+        assertEquals("Photo", repo.uiState.value.lastClipboardText)
+    }
+
+    @Test
+    fun outgoingImageClipboardRoundTripPreviewFormattingAndCachePruning() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val demo = DemoBrimdropEngineClient()
+        val repo = CoreRepository(
+            nativeFactory = { demo },
+            demoClient = demo,
+            ioDispatcher = dispatcher,
+            initialDemoMode = true,
+        )
+        assertTrue(repo.initialize().isSuccess)
+        val devId = DemoBrimdropEngineClient.DEMO_MAC_DEVICE_ID
+
+        val jpegBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 9, 8, 7, 6)
+        val pushRes = ClipboardSyncHelper.pushCapturedClipboard(
+            repository = repo,
+            deviceId = devId,
+            captured = LocalClipboardCapture.ReadyImage(
+                bytes = jpegBytes,
+                mimeType = "image/jpeg",
+                updatedAtMs = System.currentTimeMillis(),
+                label = "Photo",
+            ),
+        )
+        assertEquals(ClipboardSyncResult.Sent, pushRes)
+
+        val history = repo.clipboardHistory(devId)
+        assertEquals(1, history.size)
+        assertEquals("image/jpeg", history.last().mimeType)
+        assertArrayEquals(jpegBytes, ClipboardSyncHelper.decodeBase64Payload(history.last().payloadB64))
+
+        // Duplicate image push returns UNCHANGED
+        val dupOutcome = repo.setLocalClipboardImage(
+            deviceId = devId,
+            mimeType = "image/jpeg",
+            payloadB64 = Base64.getEncoder().encodeToString(jpegBytes),
+        ).getOrThrow()
+        assertEquals(FfiClipboardSyncOutcome.UNCHANGED, dupOutcome)
+
+        // Photo preview formatting never exposes raw "[image/png]"
+        assertEquals("Photo", ClipboardSyncHelper.formatDisplayPreview("image/png", "[image/png]"))
+        assertEquals("Photo", ClipboardSyncHelper.formatDisplayPreview("text/plain", "[image/jpeg]"))
+        assertEquals("hello world", ClipboardSyncHelper.formatDisplayPreview("text/plain", "hello\nworld"))
+
+        val imageClipState = FfiClipboardState(
+            mimeType = "image/png",
+            preview = "[image/png]",
+            sha256Hex = "abc",
+            updatedAtMs = System.currentTimeMillis(),
+            originIsLocal = false,
+            peerInSync = true,
+            lastSyncedAtMs = System.currentTimeMillis(),
+        )
+        assertEquals(
+            "Photo · just now",
+            formatCompactClipboardSubtitle(autoSyncEnabled = true, state = imageClipState, isConnected = true),
+        )
+
+        // File extensions & echo suppression
+        assertEquals("jpg", ClipboardSyncHelper.fileExtensionForMime("image/jpeg"))
+        assertEquals("webp", ClipboardSyncHelper.fileExtensionForMime("image/webp"))
+        assertEquals("png", ClipboardSyncHelper.fileExtensionForMime("image/png"))
+        ClipboardSyncHelper.recordAppliedRemoteImageBytes(jpegBytes)
+        assertTrue(ClipboardSyncHelper.isRecentlyAppliedRemoteBytes(jpegBytes))
+        assertFalse(ClipboardSyncHelper.isRecentlyAppliedRemoteBytes(byteArrayOf(1, 2, 3)))
+
+        // Cache pruning keeps only latest 3 files
+        val tmpDir = File(System.getProperty("java.io.tmpdir"), "brimdrop_clip_prune_${System.nanoTime()}").apply {
+            mkdirs()
+        }
+        try {
+            val files = (1..5).map { idx ->
+                File(tmpDir, "clip_$idx.png").apply {
+                    writeBytes(byteArrayOf(idx.toByte()))
+                    setLastModified(1_000L * idx)
+                }
+            }
+            ClipboardSyncHelper.pruneClipboardCacheDir(tmpDir, keepFile = files.last(), maxFiles = 3)
+            val remaining = tmpDir.listFiles()?.map { it.name }?.sorted().orEmpty()
+            assertEquals(listOf("clip_3.png", "clip_4.png", "clip_5.png"), remaining)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
     }
 }

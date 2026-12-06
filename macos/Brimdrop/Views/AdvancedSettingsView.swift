@@ -18,29 +18,20 @@ struct AdvancedSettingsView: View {
 
             RoutesSettingsView(bridge: bridge)
 
-            // Troubleshooting & Identity
             VStack(alignment: .leading, spacing: 8) {
                 BrimSettingsSectionHeader(title: "Troubleshooting & Identity")
 
                 BrimSettingsCard {
-                    // Row 1: Loopback Self-Test
                     BrimSettingsRow(
                         icon: "waveform.path.ecg",
-                        tint: Brim.cyan,
                         title: "Loopback Self-Test",
                         subtitle: "Verifies local QUIC encryption and SHA-256 transfer integrity."
                     ) {
                         HStack(spacing: 8) {
                             if let testStatusMessage {
                                 Text(testStatusMessage)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(testFailed ? Brim.danger : Brim.emerald)
-                                    .padding(.horizontal, 7)
-                                    .frame(height: 22)
-                                    .background(
-                                        (testFailed ? Brim.danger : Brim.emerald).opacity(0.12),
-                                        in: Capsule()
-                                    )
+                                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(testFailed ? Brim.danger : .secondary)
                             }
 
                             Button {
@@ -58,34 +49,30 @@ struct AdvancedSettingsView: View {
                         }
                     }
 
-                    BrimDivider(leadingInset: 54)
+                    BrimDivider(leadingInset: 52)
 
-                    // Row 2: Support Diagnostics JSON
                     BrimSettingsRow(
                         icon: "doc.text.magnifyingglass",
-                        tint: .secondary,
                         title: "Support Diagnostics",
                         subtitle: "Copies zero-PII connection telemetry JSON to your clipboard."
                     ) {
-                        Button(copiedSupportInfo ? "Copied ✓" : "Copy JSON") {
+                        Button(copiedSupportInfo ? "Copied" : "Copy JSON") {
                             copySupportInfo()
                         }
-                        .buttonStyle(BrimPillButtonStyle(tone: copiedSupportInfo ? .accent : .neutral))
+                        .buttonStyle(BrimPillButtonStyle())
                     }
 
-                    BrimDivider(leadingInset: 54)
+                    BrimDivider(leadingInset: 52)
 
-                    // Row 3: This Mac Node ID
                     BrimSettingsRow(
                         icon: "cpu",
-                        tint: .secondary,
                         title: "This Mac Node ID",
                         subtitle: formattedLocalNodeId
                     ) {
-                        Button(copiedNodeId ? "Copied ✓" : "Copy") {
+                        Button(copiedNodeId ? "Copied" : "Copy") {
                             copyNodeId()
                         }
-                        .buttonStyle(BrimPillButtonStyle(tone: copiedNodeId ? .accent : .neutral))
+                        .buttonStyle(BrimPillButtonStyle())
                         .disabled(bridge.localNodeId().isEmpty)
                     }
                 }

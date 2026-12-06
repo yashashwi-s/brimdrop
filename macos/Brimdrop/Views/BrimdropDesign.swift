@@ -3,115 +3,69 @@ import CoreGraphics
 import Foundation
 import SwiftUI
 
-// MARK: - Brimdrop Design Tokens (Precision Industrial / Native macOS Sonoma & Sequoia)
+// MARK: - Brimdrop Design Tokens (Calm Apple-Native Monochrome)
 
 public enum Brim {
-    // MARK: Brand & Semantic Colors
+    // MARK: Restrained Monochrome Palette
 
-    /// Display orange (#FF4D1A) for shapes, brand mark, progress bar, drop outline, offer urgency.
-    /// Never use for body or button text on white/light backgrounds.
-    public static let accent = Color(red: 1.0, green: 0.302, blue: 0.102)
-
-    /// High-contrast orange fill (#D63A0A) for primary filled buttons with white label (4.7:1 WCAG AA).
-    public static let accentFill = Color(red: 0.839, green: 0.227, blue: 0.039)
-
-    /// Adaptive orange text/icon accent (#D63A0A light / #FF6A3D dark, >= 4.7:1).
-    public static let accentText = adaptiveColor(
-        light: NSColor(srgbRed: 0.839, green: 0.227, blue: 0.039, alpha: 1.0),
-        dark: NSColor(srgbRed: 1.0, green: 0.416, blue: 0.239, alpha: 1.0)
+    /// High-contrast inverted monochrome CTA fill (#18181B light / #F4F4F5 dark).
+    public static let primaryButtonBg = adaptiveColor(
+        light: NSColor(srgbRed: 0.094, green: 0.094, blue: 0.106, alpha: 1.0),
+        dark: NSColor(srgbRed: 0.957, green: 0.957, blue: 0.965, alpha: 1.0)
     )
 
-    /// Live connected / verified / healthy battery emerald (#059669 light / #10B981 dark).
-    public static let emerald = adaptiveColor(
-        light: NSColor(srgbRed: 0.020, green: 0.588, blue: 0.412, alpha: 1.0),
-        dark: NSColor(srgbRed: 0.063, green: 0.725, blue: 0.506, alpha: 1.0)
+    /// High-contrast inverted monochrome CTA text (#FFFFFF light / #111113 dark).
+    public static let primaryButtonFg = adaptiveColor(
+        light: NSColor.white,
+        dark: NSColor(srgbRed: 0.067, green: 0.067, blue: 0.075, alpha: 1.0)
     )
 
-    /// Waiting-for-accept / connecting / OTP shield amber (#D97706 light / #F59E0B dark).
-    public static let amber = adaptiveColor(
-        light: NSColor(srgbRed: 0.851, green: 0.467, blue: 0.024, alpha: 1.0),
-        dark: NSColor(srgbRed: 0.961, green: 0.620, blue: 0.043, alpha: 1.0)
-    )
+    /// Quiet Apple system green — strictly for the tiny 6pt connected status dot.
+    public static let statusOnline = Color(nsColor: .systemGreen).opacity(0.85)
 
-    /// Peer link / clipboard / diagnostic cyan (#0891B2 light / #06B6D4 dark).
-    public static let cyan = adaptiveColor(
-        light: NSColor(srgbRed: 0.031, green: 0.569, blue: 0.698, alpha: 1.0),
-        dark: NSColor(srgbRed: 0.024, green: 0.714, blue: 0.831, alpha: 1.0)
-    )
+    /// Quiet muted amber — strictly for tiny connecting/waiting dots.
+    public static let statusWarning = Color(nsColor: .systemOrange).opacity(0.80)
 
-    /// Direct reachable cobalt (#2563EB light / #3B82F6 dark).
-    public static let cobalt = adaptiveColor(
-        light: NSColor(srgbRed: 0.145, green: 0.388, blue: 0.922, alpha: 1.0),
-        dark: NSColor(srgbRed: 0.231, green: 0.510, blue: 0.965, alpha: 1.0)
-    )
+    /// Quiet muted system red — strictly for destructive text/icons (never loud neon fills).
+    public static let danger = Color(nsColor: .systemRed).opacity(0.88)
 
-    /// Destructive / Stop ringing / Transfer error crimson (#DC2626 light / #EF4444 dark).
-    public static let danger = adaptiveColor(
-        light: NSColor(srgbRed: 0.863, green: 0.149, blue: 0.149, alpha: 1.0),
-        dark: NSColor(srgbRed: 0.937, green: 0.267, blue: 0.267, alpha: 1.0)
-    )
+    // MARK: Neutral Layered Surfaces
 
-    // MARK: Layered Elevation Surfaces
-
-    /// Settings right-hand detail canvas background (cool alabaster / obsidian graphite).
+    /// Settings right-hand detail canvas background (Apple alabaster / dark graphite).
     public static let canvasBackground = adaptiveColor(
-        light: NSColor(srgbRed: 0.961, green: 0.969, blue: 0.980, alpha: 1.0),
-        dark: NSColor(srgbRed: 0.086, green: 0.098, blue: 0.118, alpha: 1.0)
+        light: NSColor(srgbRed: 0.961, green: 0.961, blue: 0.969, alpha: 1.0),
+        dark: NSColor(srgbRed: 0.086, green: 0.086, blue: 0.094, alpha: 1.0)
     )
 
-    /// Elevated card islands over popover vibrancy or Settings canvas.
+    /// Quiet elevated card surface over popover vibrancy or Settings canvas.
     public static let surfaceCard = adaptiveColor(
         light: NSColor.white.withAlphaComponent(0.76),
-        dark: NSColor.white.withAlphaComponent(0.055)
+        dark: NSColor.white.withAlphaComponent(0.048)
     )
 
-    /// Raised interactive controls (pills, triggers, hero wells).
+    /// Raised interactive surface for hover/focused cards and buttons.
     public static let surfaceCardElevated = adaptiveColor(
         light: NSColor.white.withAlphaComponent(0.95),
         dark: NSColor.white.withAlphaComponent(0.085)
     )
 
-    /// Recessed surface well for drop zones, icon sockets, and progress tracks.
-    public static let surfaceWell = adaptiveColor(
-        light: NSColor(srgbRed: 0.059, green: 0.090, blue: 0.165, alpha: 0.045),
-        dark: NSColor.black.withAlphaComponent(0.24)
-    )
+    /// Subtle recessed well for icon sockets, progress tracks, and metric tiles.
+    public static let surfaceWell = Color.primary.opacity(0.05)
 
-    /// 0.5pt top-edge inner specular highlight on cards and raised buttons.
-    public static let specularTop = adaptiveColor(
-        light: NSColor.white.withAlphaComponent(0.85),
-        dark: NSColor.white.withAlphaComponent(0.10)
-    )
+    /// Crisp 0.5pt card border.
+    public static let borderSubtle = Color.primary.opacity(0.10)
 
-    /// Crisp subtle card border.
-    public static let borderSubtle = adaptiveColor(
-        light: NSColor.black.withAlphaComponent(0.08),
-        dark: NSColor.white.withAlphaComponent(0.09)
-    )
-
-    /// Quiet flat fill for subtle hover rows and secondary pills.
-    public static let fillQuiet = adaptiveColor(
-        light: NSColor.labelColor.withAlphaComponent(0.048),
-        dark: NSColor.labelColor.withAlphaComponent(0.068)
-    )
+    /// Quiet flat fill for buttons and subtle rows.
+    public static let fillQuiet = Color.primary.opacity(0.055)
 
     /// Hover state over quiet fills or plain rows.
-    public static let fillHover = adaptiveColor(
-        light: NSColor.labelColor.withAlphaComponent(0.085),
-        dark: NSColor.labelColor.withAlphaComponent(0.115)
-    )
+    public static let fillHover = Color.primary.opacity(0.095)
 
     /// Pressed state over quiet fills.
-    public static let fillPressed = adaptiveColor(
-        light: NSColor.labelColor.withAlphaComponent(0.13),
-        dark: NSColor.labelColor.withAlphaComponent(0.16)
-    )
+    public static let fillPressed = Color.primary.opacity(0.135)
 
     /// Crisp 0.5pt hairline divider.
-    public static let hairline = adaptiveColor(
-        light: NSColor.labelColor.withAlphaComponent(0.08),
-        dark: NSColor.labelColor.withAlphaComponent(0.10)
-    )
+    public static let hairline = Color.primary.opacity(0.08)
 
     // MARK: 4pt Spacing Grid
 
@@ -122,13 +76,13 @@ public enum Brim {
 
     // MARK: Popover Dimensions
 
-    public static let popoverWidth: CGFloat = 376
+    public static let popoverWidth: CGFloat = 368
     public static let popoverMaxHeight: CGFloat = 620
 
     // MARK: Motion (Honors Reduce Motion)
 
     public static func snap(reduceMotion: Bool) -> Animation? {
-        reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84)
+        reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.86)
     }
 
     public static func fade(reduceMotion: Bool) -> Animation? {
@@ -161,7 +115,7 @@ struct BrimSectionLabel: View {
     var body: some View {
         Text(title.uppercased())
             .font(.system(size: 10.5, weight: .semibold))
-            .tracking(0.65)
+            .tracking(0.55)
             .foregroundStyle(.secondary)
     }
 }
@@ -185,12 +139,12 @@ struct BrimSectionHeader<Trailing: View>: View {
         HStack(spacing: 6) {
             Text(title.uppercased())
                 .font(.system(size: 10.5, weight: .semibold))
-                .tracking(0.65)
+                .tracking(0.55)
                 .foregroundStyle(.secondary)
 
             if let count, count > 0 {
                 Text("\(count)")
-                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    .font(.system(size: 10, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
@@ -204,44 +158,10 @@ struct BrimSectionHeader<Trailing: View>: View {
     }
 }
 
-/// Live status indicator dot with a refined concentric breathing ring when active.
-struct BrimPulsingDot: View {
-    let color: Color
-    var size: CGFloat = 7
-    var isPulsing: Bool = true
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulse = false
-
-    var body: some View {
-        ZStack {
-            if isPulsing && !reduceMotion {
-                Circle()
-                    .fill(color.opacity(pulse ? 0.0 : 0.42))
-                    .frame(width: size * (pulse ? 2.25 : 1.0), height: size * (pulse ? 2.25 : 1.0))
-                    .animation(.easeOut(duration: 1.7).repeatForever(autoreverses: false), value: pulse)
-            }
-            Circle()
-                .fill(color)
-                .frame(width: size, height: size)
-        }
-        .frame(width: size * 2.2, height: size * 2.2)
-        .onAppear {
-            if isPulsing && !reduceMotion {
-                pulse = true
-            }
-        }
-        .onChange(of: isPulsing) { _, active in
-            pulse = active && !reduceMotion
-        }
-    }
-}
-
-/// Precision 5pt capsule progress track supporting determinate fill and smooth animated indeterminate pulse.
+/// Sleek 3pt monochrome capsule progress track (determinate or subtle indeterminate shimmer).
 struct BrimProgressTrack: View {
     var progress: Double? = nil
-    var tint: Color = Brim.accent
-    var height: CGFloat = 5
+    var height: CGFloat = 3
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shimmerPhase: CGFloat = -0.35
@@ -251,12 +171,12 @@ struct BrimProgressTrack: View {
             let width = max(1, geo.size.width)
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Brim.surfaceWell)
+                    .fill(Color.primary.opacity(0.10))
 
                 if let progress {
                     let clamped = min(max(progress, 0.02), 1.0)
                     Capsule()
-                        .fill(tint)
+                        .fill(Color.primary.opacity(0.80))
                         .frame(width: max(height, width * clamped))
                         .animation(Brim.fade(reduceMotion: reduceMotion), value: clamped)
                 } else {
@@ -264,7 +184,11 @@ struct BrimProgressTrack: View {
                     Capsule()
                         .fill(
                             LinearGradient(
-                                colors: [tint.opacity(0.25), tint, tint.opacity(0.25)],
+                                colors: [
+                                    Color.primary.opacity(0.14),
+                                    Color.primary.opacity(0.55),
+                                    Color.primary.opacity(0.14),
+                                ],
                                 startPoint: .leading,
                                 endPoint: .trailing
                             )
@@ -286,30 +210,30 @@ struct BrimProgressTrack: View {
     }
 }
 
-/// Tinted SF Symbol icon well used across Settings cards and Hero strips.
+/// Calm monochrome SF Symbol socket used across Settings cards (zero neon/rainbow fills).
 struct BrimIconWell: View {
     let systemName: String
-    let tint: Color
-    var size: CGFloat = 28
-    var iconSize: CGFloat = 13
+    var size: CGFloat = 26
+    var iconSize: CGFloat = 12.5
+    var emphasized: Bool = false
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
-                .fill(tint.opacity(0.13))
-            RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
-                .strokeBorder(tint.opacity(0.22), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+                .fill(Brim.surfaceWell)
+            RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+                .strokeBorder(Brim.hairline, lineWidth: 0.5)
             Image(systemName: systemName)
-                .font(.system(size: iconSize, weight: .semibold))
-                .foregroundStyle(tint)
+                .font(.system(size: iconSize, weight: .medium))
+                .foregroundStyle(emphasized ? .primary : .secondary)
         }
         .frame(width: size, height: size)
     }
 }
 
-/// Elevated layered card container with crisp border + subtle top-edge specular hairline.
+/// Calm grouped card container with 0.5pt neutral border.
 struct BrimSettingsCard<Content: View>: View {
-    var cornerRadius: CGFloat = 12
+    var cornerRadius: CGFloat = 10
     @ViewBuilder var content: () -> Content
 
     var body: some View {
@@ -322,14 +246,7 @@ struct BrimSettingsCard<Content: View>: View {
         }
         .overlay {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [Brim.specularTop, Brim.borderSubtle],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.75
-                )
+                .strokeBorder(Brim.borderSubtle, lineWidth: 0.5)
         }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
@@ -342,8 +259,8 @@ struct BrimSettingsPaneHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.system(size: 20, weight: .semibold))
-                .tracking(-0.3)
+                .font(.system(size: 19, weight: .semibold))
+                .tracking(-0.25)
                 .foregroundStyle(.primary)
             Text(subtitle)
                 .font(.system(size: 12.5))
@@ -358,7 +275,7 @@ struct BrimSettingsSectionHeader: View {
     var body: some View {
         Text(title.uppercased())
             .font(.system(size: 10.5, weight: .semibold))
-            .tracking(0.65)
+            .tracking(0.55)
             .foregroundStyle(.secondary)
             .padding(.leading, 4)
     }
@@ -366,18 +283,17 @@ struct BrimSettingsSectionHeader: View {
 
 struct BrimSettingsRow<Trailing: View>: View {
     let icon: String
-    let tint: Color
     let title: String
     let subtitle: String
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
         HStack(spacing: 12) {
-            BrimIconWell(systemName: icon, tint: tint)
+            BrimIconWell(systemName: icon)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.primary)
                 Text(subtitle)
                     .font(.system(size: 11.5))
@@ -394,9 +310,9 @@ struct BrimSettingsRow<Trailing: View>: View {
     }
 }
 
-// MARK: - Tactile Button Styles
+// MARK: - Monochrome Native Button Styles
 
-/// Elevated surface trigger tile used for Drop Zone actions & quick actions.
+/// Clean flat monochrome tile button for popover actions (Files / Folder / Link).
 struct BrimTileButtonStyle: ButtonStyle {
     var isActive: Bool = false
     var height: CGFloat = 34
@@ -406,7 +322,7 @@ struct BrimTileButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(isActive ? Brim.accentText : .primary)
+            .foregroundStyle(.primary)
             .frame(maxWidth: .infinity)
             .frame(height: height)
             .background {
@@ -416,13 +332,11 @@ struct BrimTileButtonStyle: ButtonStyle {
             .overlay {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(
-                        isActive ? Brim.accent.opacity(0.45) : (isHovered ? Brim.borderSubtle.opacity(1.5) : Brim.borderSubtle),
-                        lineWidth: isActive ? 1.0 : 0.75
+                        isActive ? Color.primary.opacity(0.26) : Brim.borderSubtle,
+                        lineWidth: isActive ? 0.75 : 0.5
                     )
             }
-            .shadow(color: Color.black.opacity(isHovered ? 0.08 : 0.04), radius: isHovered ? 3 : 1.5, y: 1)
-            .opacity(isEnabled ? 1.0 : 0.42)
-            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+            .opacity(isEnabled ? 1.0 : 0.40)
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .onHover { hovering in
                 isHovered = hovering
@@ -430,17 +344,17 @@ struct BrimTileButtonStyle: ButtonStyle {
     }
 
     private func backgroundColor(isPressed: Bool) -> Color {
-        if isActive {
-            return Brim.accent.opacity(isPressed ? 0.18 : 0.12)
-        }
         if isPressed {
             return Brim.fillPressed
         }
-        return isHovered ? Brim.surfaceCardElevated : Brim.surfaceCard
+        if isActive {
+            return Color.primary.opacity(0.11)
+        }
+        return isHovered ? Brim.fillHover : Brim.fillQuiet
     }
 }
 
-/// Compact tactile surface pill button (replaces generic stock `.bordered` controls).
+/// Compact calm monochrome button for utility controls (Reveal / Choose / Reconnect / Quit).
 struct BrimPillButtonStyle: ButtonStyle {
     var tone: Tone = .neutral
     var compact: Bool = false
@@ -449,8 +363,8 @@ struct BrimPillButtonStyle: ButtonStyle {
 
     enum Tone {
         case neutral
-        case accent
-        case danger
+        case prominent
+        case destructive
     }
 
     func makeBody(configuration: Configuration) -> some View {
@@ -458,17 +372,16 @@ struct BrimPillButtonStyle: ButtonStyle {
             .font(.system(size: compact ? 11.5 : 12, weight: .medium))
             .foregroundStyle(foregroundColor)
             .padding(.horizontal, compact ? 9 : 11)
-            .frame(height: compact ? 24 : 28)
+            .frame(height: compact ? 24 : 27)
             .background {
                 RoundedRectangle(cornerRadius: compact ? 6 : 7, style: .continuous)
                     .fill(backgroundColor(isPressed: configuration.isPressed))
             }
             .overlay {
                 RoundedRectangle(cornerRadius: compact ? 6 : 7, style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: 0.75)
+                    .strokeBorder(borderColor, lineWidth: 0.5)
             }
-            .opacity(isEnabled ? 1.0 : 0.42)
-            .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
+            .opacity(isEnabled ? 1.0 : 0.40)
             .contentShape(RoundedRectangle(cornerRadius: compact ? 6 : 7, style: .continuous))
             .onHover { hovering in
                 isHovered = hovering
@@ -478,16 +391,16 @@ struct BrimPillButtonStyle: ButtonStyle {
     private var foregroundColor: Color {
         switch tone {
         case .neutral: return .primary
-        case .accent: return Brim.accentText
-        case .danger: return Brim.danger
+        case .prominent: return Brim.primaryButtonFg
+        case .destructive: return Brim.danger
         }
     }
 
     private var borderColor: Color {
         switch tone {
         case .neutral: return Brim.borderSubtle
-        case .accent: return Brim.accent.opacity(0.35)
-        case .danger: return Brim.danger.opacity(0.32)
+        case .prominent: return Color.clear
+        case .destructive: return Color(nsColor: .systemRed).opacity(0.22)
         }
     }
 
@@ -495,19 +408,18 @@ struct BrimPillButtonStyle: ButtonStyle {
         switch tone {
         case .neutral:
             if isPressed { return Brim.fillPressed }
-            return isHovered ? Brim.surfaceCardElevated : Brim.surfaceCard
-        case .accent:
-            return Brim.accent.opacity(isPressed ? 0.22 : (isHovered ? 0.16 : 0.11))
-        case .danger:
-            return Brim.danger.opacity(isPressed ? 0.20 : (isHovered ? 0.14 : 0.08))
+            return isHovered ? Brim.fillHover : Brim.fillQuiet
+        case .prominent:
+            return Brim.primaryButtonBg.opacity(isPressed ? 0.80 : (isHovered ? 0.90 : 1.0))
+        case .destructive:
+            return Color(nsColor: .systemRed).opacity(isPressed ? 0.14 : (isHovered ? 0.10 : 0.06))
         }
     }
 }
 
-/// Borderless icon button with subtle hover well and optional active pill tint (28×28 hit target).
+/// Borderless monochrome toolbar icon button (28×28 hit target).
 struct BrimIconButtonStyle: ButtonStyle {
-    var isTinted: Bool = false
-    var activeTint: Color = Brim.accent
+    var isActive: Bool = false
     var size: CGFloat = 28
     @State private var isHovered = false
     @Environment(\.isEnabled) private var isEnabled
@@ -515,92 +427,85 @@ struct BrimIconButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .frame(width: size, height: size)
-            .foregroundStyle(isTinted ? activeTint : (isHovered ? .primary : .secondary))
+            .foregroundStyle(isActive || isHovered ? .primary : .secondary)
             .background {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(backgroundColor(isPressed: configuration.isPressed))
             }
             .overlay {
-                if isTinted {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(activeTint.opacity(0.35), lineWidth: 0.85)
+                if isActive {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5)
                 }
             }
-            .opacity(isEnabled ? 1.0 : 0.38)
-            .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .opacity(isEnabled ? 1.0 : 0.35)
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .onHover { hovering in
                 isHovered = hovering
             }
     }
 
     private func backgroundColor(isPressed: Bool) -> Color {
-        if isTinted {
-            return activeTint.opacity(isPressed ? 0.22 : (isHovered ? 0.18 : 0.14))
-        }
         if isPressed {
             return Brim.fillPressed
+        }
+        if isActive {
+            return Color.primary.opacity(isHovered ? 0.14 : 0.10)
         }
         return isHovered ? Brim.fillHover : Color.clear
     }
 }
 
-/// Solid orange primary CTA button with guaranteed 4.7:1 white-on-#D63A0A contrast.
+/// High-contrast monochrome inverted primary CTA button (Apple / Linear aesthetic).
 struct BrimPrimaryButtonStyle: ButtonStyle {
-    var height: CGFloat = 32
+    var height: CGFloat = 31
     @State private var isHovered = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12.5, weight: .semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(Brim.primaryButtonFg)
             .padding(.horizontal, 14)
             .frame(height: height)
             .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Brim.accentFill.opacity(configuration.isPressed ? 0.84 : (isHovered ? 0.93 : 1.0)))
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Brim.primaryButtonBg.opacity(configuration.isPressed ? 0.78 : (isHovered ? 0.90 : 1.0)))
             }
-            .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
-            }
-            .opacity(isEnabled ? 1.0 : 0.45)
-            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .opacity(isEnabled ? 1.0 : 0.40)
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .onHover { hovering in
                 isHovered = hovering
             }
     }
 }
 
-/// Full-height neutral secondary button paired with `BrimPrimaryButtonStyle` (e.g. Decline / Accept).
+/// Calm neutral secondary button paired with `BrimPrimaryButtonStyle` (e.g. Decline / Accept).
 struct BrimSecondaryButtonStyle: ButtonStyle {
-    var height: CGFloat = 32
+    var height: CGFloat = 31
     @State private var isHovered = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12.5, weight: .semibold))
+            .font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(.primary)
             .padding(.horizontal, 14)
             .frame(height: height)
             .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(
                         configuration.isPressed
                             ? Brim.fillPressed
-                            : (isHovered ? Brim.surfaceCardElevated : Brim.surfaceCard)
+                            : (isHovered ? Brim.fillHover : Brim.fillQuiet)
                     )
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Brim.borderSubtle, lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(Brim.borderSubtle, lineWidth: 0.5)
             }
-            .opacity(isEnabled ? 1.0 : 0.45)
-            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .opacity(isEnabled ? 1.0 : 0.40)
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .onHover { hovering in
                 isHovered = hovering
             }
@@ -641,10 +546,10 @@ struct BrimBrandMark: View {
         } else {
             ZStack {
                 RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-                    .fill(Brim.accent)
+                    .fill(Brim.primaryButtonBg)
                 Image(systemName: "iphone.and.arrow.forward")
                     .font(.system(size: size * 0.44, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Brim.primaryButtonFg)
             }
             .frame(width: size, height: size)
         }
